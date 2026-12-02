@@ -1,10 +1,10 @@
 # PrintLog 3D — Technical and Functional Specification (MVP)
 
 **Version:** 1.8 (v1.7 + sixth QA pass fixes: test isolation, app/engine lifecycle, UI texts, PDF texts, parsing, CLI)  
-**Canonical location:** `_docs/spec.md` (this file is moved there in M0.1; no other copy of the spec is kept in the repository).  
+**Canonical location:** `_docs/spec/` (this file is split there in M0.1 per decision D5: `index.md`, `architecture.md` (§1–§2), `data-model.md` (§3), `pricing-and-pdf.md` (§4), `ui.md` (§5–§6), `testing.md` (§7), `scope.md` (§8), `roadmap.md` (§9), `backlog.md` (§10), `changelog.md` (§11), plus `acceptance-cases.md`; section numbers are kept in the headings so `§` references stay valid; each topic exists in exactly one file).  
 **Target Stack:** Python 3.12+, `uv`, FastAPI, NiceGUI 3.x, SQLAlchemy 2.0, Alembic, `pydantic-settings`, `python-multipart`, `fpdf2`, `argon2-cffi`, `Pillow`, `tzdata` (dev: `pytest`, `httpx`, `pytest-mock`, `pypdf`). `uvicorn` comes with NiceGUI. This list is closed: any new dependency requires explicit approval recorded in the task (rule stated in `AGENTS.md`).  
 **Version pinning:** `pyproject.toml` pins `nicegui>=3,<4`; every other runtime dependency gets a lower bound equal to the version resolved in M0.1 and an upper bound at the next major version (e.g., `pydantic>=2.x,<3`, `sqlalchemy>=2.0,<2.1`). `AGENTS.md` tells agents to check the documentation of the **installed** version (`uv pip show <pkg>`) before using an API, because NiceGUI 3 changed APIs from 2.x (e.g., `ui.upload` events).  
-**Development & Deployment Context:** Solo personal use with optional future piece sales; MVP in at most 2 weeks at ~4 h/day (~40 h over 10 working days, including human review of agent output); portable across SQLite (local/tests) and PostgreSQL (roadmap P1 Docker/PostgreSQL CI, P4 monitoring).  
+**Development & Deployment Context:** Solo personal use with optional future piece sales; MVP in ~12 working days at ~4 h/day (~47 h: the ~40 h functional MVP plus ~7 h added by decisions D3–D6; including human review of agent output); portable across SQLite (local/tests) and PostgreSQL (roadmap P1 Docker/PostgreSQL CI, P4 monitoring; scorecard criteria 7–12 are post-MVP by decision D1).  
 **Reading note (v1.7):** the MVP has no REST API (§6, §8). Where §1–§5 say a value "returns `422`" with a `type`/code, it means the schema raises `pydantic.ValidationError` or the service raises `DomainError` with that type/code, which the UI translates (§1.1 *Error Model*); "returns `404`" means `NotFoundError`. `PATCH` means a partial update through the service with a `*Update` schema (`model_dump(exclude_unset=True)`), and `loc: ["body", "<field>"]` means the error refers to `<field>` (`loc: ["body"]`: no specific field).
 
 ---
@@ -13,19 +13,19 @@
 
 ### 1.1. System Architecture
 * **Package & Environment Management:** Python 3.12+ managed exclusively with `uv` (`pyproject.toml` and `uv.lock`). The package is installed in editable mode by `uv`, so the repository root can be computed from the package location.
-* **Single-Command Startup:** `uv run printlog` creates `data/` (under `PRINTLOG_HOME`, see §1.2) if it does not exist, applies Alembic migrations, and starts the application on `HOST`:`PORT`. At startup it logs the effective absolute paths of the database, the upload directory, and the `.env` file. Startup exits with an error naming the offending variable if `SECRET_KEY` or `STORAGE_SECRET` is missing or shorter than 32 characters, or if `TIMEZONE` is not a valid IANA zone. Migrations live inside the package (`src/printlog/migrations/`) and are run programmatically (an Alembic `Config` built in code with an absolute `script_location`), so the command works from any working directory. The root `alembic.ini` is only for developer use of the `alembic` CLI.
+* **Single-Command Startup:** `uv run printlog` creates `data/` (under `PRINTLOG_HOME`, see §1.2) if it does not exist, applies Alembic migrations, and starts the application on `HOST`:`PORT`. At startup it logs the effective absolute paths of the database, the upload directory, and the `.env` file. **First run (decision D6):** if `SECRET_KEY` or `STORAGE_SECRET` is missing (unset in the environment and in `.env`), `run()` generates it with `secrets.token_urlsafe(32)`, appends it to `<PRINTLOG_HOME>/.env` (creating the file), and logs one `WARNING` naming the variable and the file (never the value). After migrations, if the `users` table is empty and both `PRINTLOG_ADMIN_USER` and `PRINTLOG_PASSWORD` are set, it creates that user with the `create-admin` rules (an invalid username or password exits `1`); if the table is empty and they are not set, it logs one `WARNING` with the command `uv run python -m printlog.cli create-admin <username>`. Both are no-ops when secrets or users already exist. Details: after appending to `.env`, `run()` calls `get_settings.cache_clear()` before validating and importing `printlog.main`; if `.env` cannot be written, it exits `1` with one line naming the file and the variable (no traceback). `PRINTLOG_ADMIN_USER` and `PRINTLOG_PASSWORD` are read **only from the process environment** (like `PRINTLOG_HOME`), never from or into `.env`; if only one of them is set, `run()` logs one `WARNING` naming the missing one plus the `create-admin` hint and continues. `.env.example` lists both secrets **commented out** (`# SECRET_KEY=`), so copying it never produces an empty (short) secret, and lists the two admin variables as comments. Startup exits with an error naming the offending variable if `SECRET_KEY` or `STORAGE_SECRET` is **set but** shorter than 32 characters, or if `TIMEZONE` is not a valid IANA zone. Migrations live inside the package (`src/printlog/migrations/`) and are run programmatically (an Alembic `Config` built in code with an absolute `script_location`), so the command works from any working directory. The root `alembic.ini` is only for developer use of the `alembic` CLI.
 * **Where migrations run:** only in the `printlog.entry:run()` entrypoint and in the CLI (§1.1 *Authentication*), never at import time and never in the FastAPI `lifespan`. Tests build their schema with `Base.metadata.create_all`; the migration test (§7) covers Alembic separately.
-* **App lifecycle:** `printlog.main` builds the FastAPI `app` **once, at module level**: it includes the image route, adds the auth middleware, and then calls `ui.run_with(...)` last (NiceGUI mounts at `/` and would shadow routes registered after it). Building the app opens no database connection and runs no migrations, but `ui.run_with` reads `get_settings().storage_secret` when `printlog.main` is imported. The entrypoint therefore lives in a separate module: `printlog.entry:run()` (the `printlog` script) validates settings (`require_web_secrets()`), applies migrations, and only **then** imports `printlog.main` and starts `uvicorn` with its `app` object (no reload). A missing or short secret exits `1` with one line naming the variable and no traceback (tested). Tests import the same `app`; `ui.run_with` is never called a second time in a process. `tests/conftest.py` sets fixed dummy `SECRET_KEY`/`STORAGE_SECRET` (≥ 32 characters) and `NICEGUI_STORAGE_PATH` at module top level, before anything imports `printlog.main` (§7).
+* **App lifecycle:** `printlog.main` builds the FastAPI `app` **once, at module level**: it includes the image route, adds the auth middleware, and then calls `ui.run_with(...)` last (NiceGUI mounts at `/` and would shadow routes registered after it). Building the app opens no database connection and runs no migrations, but `ui.run_with` reads `get_settings().storage_secret` when `printlog.main` is imported. The entrypoint therefore lives in a separate module: `printlog.entry:run()` (the `printlog` script) validates settings (`require_web_secrets()`), applies migrations, and only **then** imports `printlog.main` and starts `uvicorn` with its `app` object (no reload). A secret that is **set but shorter than 32 characters** (including an empty value) exits `1` with one line naming the variable and no traceback (tested); a missing one is generated (§1.1 *Single-Command Startup*, decision D6). Tests import the same `app`; `ui.run_with` is never called a second time in a process. The auth middleware is registered on **NiceGUI's own app** (`from nicegui import app as nicegui_app; nicegui_app.add_middleware(...)`), so it runs both under the parent app and under the `nicegui.testing` `User` fixture; the image route stays on the parent app (it authenticates by signature). Page functions are registered by an idempotent `ui.pages.register_pages()`, so a per-test reset by the `User` plugin can re-register them without calling `ui.run_with` again. `tests/conftest.py` sets fixed dummy `SECRET_KEY`/`STORAGE_SECRET` (≥ 32 characters) and `NICEGUI_STORAGE_PATH` at module top level, before anything imports `printlog.main` (§7).
 * **NiceGUI storage path:** NiceGUI reads `NICEGUI_STORAGE_PATH` when it is imported and otherwise resolves `.nicegui/` against the current working directory. `entry.py` therefore runs `os.environ.setdefault("NICEGUI_STORAGE_PATH", str(config.nicegui_storage_path(home)))` **before** importing `printlog.main` (and with it `nicegui`), and the startup log includes this path. `config.nicegui_storage_path(home)` is a pure function returning `home / ".nicegui"` (unit-tested). `cli.py` never imports `nicegui`.
 * **Settings access:** `config.get_settings()` is decorated with `@lru_cache`. There is **one** override mechanism: services, the UI, and the image route all read the same cached object, and tests change it only through a `settings` fixture in `tests/conftest.py` that sets environment variables with `monkeypatch` and calls `get_settings.cache_clear()` before and after each test. The fixture **always** sets `PRINTLOG_HOME` to a `tmp_path` directory, so the developer's `<repo>/.env` is never read by tests (a test with a "trap" `.env` in the repository root, e.g., `DEFAULT_KWH_COST=999`, asserts it). `app.dependency_overrides` is **not** used for settings (it would not reach services or the UI). Services read `upload_dir`, `default_kwh_cost`, `business_name`, `timezone`, and `secret_key` from `get_settings()` at call time, never at import time.
 * **Logging:** standard-library `logging`, one logger per module named `printlog.<module>` (e.g., `printlog.services.storage`). `run()` calls the single function `logging_setup.configure_logging()`, which configures the root `printlog` logger at `INFO` with the format `%(asctime)s %(levelname)s %(name)s %(message)s` (a later JSON formatter replaces only this function, never logger names or call sites). Every "a warning is logged" rule in this spec means one `WARNING` record on the logger of the module that detects the condition; tests verify it with `caplog` (logger name + level).
-* **No customer data or credentials in logs (and later telemetry):** log records carry ids (`job_id`, `user_id`, `printer_id`, `filament_id`), codes, counts, and durations only. They never contain `client_name`, `part_name`, `notes`, `failure_reason`, usernames, passwords, secrets, `sig` values, or full signed URLs. A unit test runs a job save, a failed login, and a PDF generation with marker strings in those fields and asserts that no `caplog` record contains them.
+* **No customer data or credentials in logs (and later telemetry):** log records carry ids (`job_id`, `user_id`, `printer_id`, `filament_id`), codes, counts, and durations only. They never contain `client_name`, `part_name`, `notes`, `failure_reason`, usernames, passwords, secrets, `sig` values, or full signed URLs. A parametrized unit test (helper `assert_no_markers(caplog, markers)` in `tests/helpers.py`, created in `M1.2b`) runs a failed login (`M1.2b`), a job save (`M3.3a`), and a PDF generation (`M4.1`) with marker strings in those fields, including an emoji-only `part_name` for the PDF case, and asserts that no `caplog` record contains them; each task adds its case.
 * **Instrumentation seam:** `@require_user` (§1.1 *Two layers of protection*) is the single wrapper around every mutating UI handler; any per-action cross-cutting concern (timing, a later trace span and `trace_id`, error counting) is added there, and context needed inside `run.io_bound` is passed with `contextvars.copy_context()`.
 * **Backend & Frontend Integration:** NiceGUI runs mounted on a FastAPI process (`ui.run_with(app, storage_secret=settings.storage_secret)`). Besides the NiceGUI pages, FastAPI serves exactly one route, the signed image route (§6). There is no REST API in the MVP (§8), and FastAPI's automatic docs are disabled.
-* **UI ↔ Backend Boundary:** NiceGUI pages and components call the application `services/` layer directly (never raw SQL or HTTP). UI modules import service modules as a whole (e.g., `from printlog.services import print_job as job_service`) so future UI tests (post-MVP) can patch `printlog.ui.<page>.job_service.<function>`.
+* **UI ↔ Backend Boundary:** NiceGUI pages and components call the application `services/` layer directly (never raw SQL or HTTP). UI modules import service modules as a whole (e.g., `from printlog.services import print_job as job_service`) so UI tests (§7) can patch `printlog.ui.<page>.job_service.<function>`.
 * **Validation Boundary (single source of truth):**
   * Pydantic **input schemas** in `schemas/` (e.g., `PrintJobCreate`, `PrintJobUpdate`, `PrinterCreate`, `QuoteRequest`) are the only place where field validation happens: trimming, non-empty checks, lengths, bounds, and rounding.
-  * Trimming and rounding are written once as reusable `Annotated` types in `schemas/types.py` (`TrimmedStr`, `Money`, `Grams`, `Percent`) and reused by every schema.
+  * Trimming and rounding are written once as reusable `Annotated` types in `schemas/types.py` (`TrimmedStr`, `Money`, `Grams`; plus `Percent`, a non-rounding `StrictInt` `0`–`100`) and reused by every schema. `DEFAULT_KWH_COST` in settings reuses the `Money` validator.
   * Services receive these schema objects, never loose keyword arguments. The UI builds the same schema from the form values and catches `pydantic.ValidationError`.
   * Input schemas use `model_config = ConfigDict(extra="forbid")`: unknown fields (e.g., `production_cost` in a `PrintJobCreate`) raise a validation error with type `extra_forbidden`.
   * **Float → Decimal:** callers (tests, a future API) may pass `float` values. Every `BeforeValidator` that produces a `Decimal` rejects `bool`, converts `float` with `Decimal(repr(v))` (never `Decimal(v)` directly, which would turn `27.3` into `27.3000000000000007…` and round it up to `27.4`), and accepts `int`, `str`, and `Decimal` as they are.
@@ -57,7 +57,7 @@
   * Commands:
     * `create-admin` — creates a user; if the username already exists, reports an error and exits with code `1`.
     * `set-password` — exits with code `1` if the user does not exist.
-    * Both commands read the password with `getpass`, asking twice for confirmation, or — for non-interactive use and tests — from the `PRINTLOG_PASSWORD` environment variable. When `PRINTLOG_PASSWORD` is set, it is used without prompting, even on a TTY; set to an empty string still counts as set (and fails the length rule). Passwords must be at least `10` characters; mismatched or too-short passwords exit with code `1`.
+    * Both commands read the password with `getpass`, asking twice for confirmation, or — for non-interactive use and tests — from the `PRINTLOG_PASSWORD` environment variable. When `PRINTLOG_PASSWORD` is set, it is used without prompting, even on a TTY; set to an empty string still counts as set (and fails the length rule). Passwords are never trimmed (CLI, `PRINTLOG_PASSWORD`, login) and must be at least `10` characters, counting every character; mismatched or too-short passwords exit with code `1`.
     * `set-password` increments the user's `token_version`, which revokes every existing UI session of that user.
   * Wrong credentials show the generic login error *"Usuario o contraseña incorrectos."*
   * **Per-request check:** On every UI page load and mutating UI event, the server verifies that the user exists, the `token_version` in the session matches the database, and the session has not expired. Any failure → redirect to `/login`.
@@ -70,12 +70,12 @@
     * *(Accepted MVP limitations: non-mutating websocket events (pagination of the view, filter changes, opening a modal, live previews) do not re-run the per-request check, so a tab whose session expired or was revoked keeps showing data until the next page load or mutating action. NiceGUI's upload POST lives under the public `/_nicegui` prefix, and receiving the file into memory is not mutating, so it is not authenticated; the file is only stored by a guarded save. Both are acceptable because the app listens on `127.0.0.1` by default; `.env.example` and `README.md` mention them next to the `0.0.0.0` warning.)*
 * **PDF Generation & Image Storage:**
   * **PDF:** `fpdf2` (pure Python, no GTK/Pango native dependencies, works reliably on Windows and Linux/Docker) with embedded images and tables. Uses the embedded **DejaVu Sans** TTF font (regular + bold, bundled with its license in `src/printlog/assets/fonts/`) so accents, `ñ`, `—`, typographic quotes, and Latin, Greek, and Cyrillic text render without sanitizing input.
-    * **Missing glyphs:** the MVP relies on fpdf2's own handling of characters the font lacks (color emojis, CJK, …): they are not rendered, and fpdf2 logs its own warning. PDF generation never fails because of a missing glyph, and the original text remains intact in the database. If the installed fpdf2 raises instead, `pdf_generator.py` removes characters missing from the font before writing them, and the decision is recorded in `_docs/lessons.md`. (The `fontTools` cmap filter with its own warning is post-MVP, §8.)
+    * **Missing glyphs:** the MVP relies on fpdf2's own handling of characters the font lacks (color emojis, CJK, …): they are not rendered. fpdf2's own warning names the missing characters (customer text), so `configure_logging()` sets the `fpdf` logger to `ERROR`, and `pdf_generator.py` logs its own `WARNING` with `job_id` and the **count** of missing glyphs (never the characters). PDF generation never fails because of a missing glyph, and the original text remains intact in the database. If the installed fpdf2 raises instead, `pdf_generator.py` removes characters missing from the font before writing them, and the decision is recorded in `_docs/lessons.md`. (The `fontTools` cmap filter with its own warning is post-MVP, §8.)
     * Scripts that need shaping or right-to-left layout (e.g., Arabic, Hebrew) may have glyphs in DejaVu Sans and are then written unshaped, left to right. This is an accepted MVP limitation (§8).
   * **Images (optional):** A print job may have zero or one image (a photo of the part, a render of the 3D model, or a screenshot). Images are stored locally under `UPLOAD_DIR` (default `data/uploads`) using UUID filenames (`<uuid>.jpg`).
     * **Input methods:** file upload only (`ui.upload` in the job modal). Clipboard paste is out of scope for the MVP (§8). If `ui.upload` rejects a file on the client for exceeding `max_file_size` (`on_rejected`), the UI shows the standard image error message below.
     * Accepted images: `JPG`, `PNG`, `WebP` (validated by inspecting actual image content via `Pillow`, not file extension alone: after `Image.open()` and before `load()`, `img.format` must be one of `{"JPEG", "MPO", "PNG", "WEBP"}`; `MPO`, the multi-picture JPEG many phones produce, is treated as JPEG and only its first frame is used; every other format Pillow can open, such as GIF, BMP, TIFF, or AVIF, is rejected with `invalid_image`), up to `10 MB` (= 10 MiB = `10 × 1024 × 1024` bytes; the NiceGUI `ui.upload` uses the same `max_file_size`). `HEIC` is rejected with the standard image error message (HEIC support is post-MVP).
-    * In the UI, uploaded bytes are kept in memory in the modal state and written to disk only when the job is saved; cancelling the modal discards them, so no file is written for unsaved jobs. The modal shows a thumbnail preview of the pending image with a **Quitar imagen** action; uploading another image replaces the pending one (last one wins). When the bytes arrive, the modal runs only the cheap format check (`Image.open()` + `img.format` whitelist, no `load()`, nothing written); a failure shows the `invalid_image` message below the upload control and keeps the previous intent. The full processing still runs on **Guardar**, where a failure shows the same message in the same place.
+    * In the UI, uploaded bytes are kept in memory in the modal state and written to disk only when the job is saved; cancelling the modal discards them, so no file is written for unsaved jobs. The modal shows a thumbnail preview of the pending image with a **Quitar imagen** action, which always means "no image after **Guardar**" (intent `remove` when the job has a saved image, otherwise no pending image; to get the saved image back the user clicks **Cancelar**); uploading another image replaces the pending one (last one wins). When the bytes arrive, the modal runs only the cheap format check (`Image.open()` + `img.format` whitelist, no `load()`, nothing written); a failure shows the `invalid_image` message below the upload control and keeps the previous intent. The full processing still runs on **Guardar**, where a failure shows the same message in the same place.
     * **Pending image state in the modal:** the modal keeps one of three intents for the image: `keep` (default when editing: leave the saved image as is), `replace` (new bytes pending), or `remove` (the user clicked **Quitar imagen** on the saved image). Nothing is written or deleted until **Guardar**; **Cancelar** discards the intent, so a saved image survives *Quitar imagen → Cancelar*. On save, the job service receives the intent together with the job schema and applies it in the same operation (save order below).
     * **Processing on save (`Pillow`):**
       * Decompression bombs: `Image.MAX_IMAGE_PIXELS` is set to `50_000_000`, and `DecompressionBombWarning` is treated as an error (`warnings.catch_warnings()` around opening).
@@ -113,6 +113,7 @@ Configured via `pydantic-settings` (`.env` / environment variables):
 * `DEFAULT_KWH_COST` (default `150`; integer ARS, decimals rounded up; `0`–`10000`, validated whenever settings load)
 * `BUSINESS_NAME` (default `"3D Print Studio"`; trimmed, `1`–`100` characters, validated whenever settings load; included at its maximum length in the single-page PDF test, §4.4)
 * `TIMEZONE` (default `"America/Argentina/Mendoza"`; validated whenever settings load)
+* `PRINTLOG_ADMIN_USER`, `PRINTLOG_PASSWORD` (optional; first-run admin seeding and CLI password input; read **only from the process environment**, never from `.env`, so no plaintext admin password stays on disk; see §1.1)
 
 `.env.example` documents how to generate secrets: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
@@ -148,6 +149,9 @@ printlog-3d/
 │       ├── backlog-reviewer.md
 │       └── acceptance-reviewer.md
 ├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   └── task.md                # mirrors _docs/task-template.md
+│   ├── pull_request_template.md   # 'Closes #n', tests, checklist items
 │   └── workflows/
 │       └── tests.yml
 ├── _docs/
@@ -156,7 +160,7 @@ printlog-3d/
 │   ├── process.md
 │   ├── task-template.md
 │   ├── lessons.md
-│   └── spec.md                    # canonical spec (single file)
+│   └── spec/                      # canonical spec, one file per topic (decision D5)
 ├── data/                          # NOT in the repository: created at startup, git-ignored
 │   └── uploads/
 ├── src/
@@ -217,7 +221,8 @@ printlog-3d/
 ├── tests/
 │   ├── conftest.py
 │   ├── unit/
-│   └── integration/               # services against the test DB + image route
+│   ├── integration/               # services against the test DB + image route
+│   └── ui/                        # NiceGUI User-fixture tests (decision D3)
 ├── .env.example
 ├── .gitattributes
 ├── .gitignore
@@ -271,7 +276,7 @@ printlog-3d/
 * `created_at`: `DateTime(timezone=True)` (not null, UTC)
 
 #### `print_jobs`
-* `id`: `Integer` (PK)
+* `id`: `Integer` (PK; `sqlite_autoincrement=True`, so SQLite never reuses the id of a deleted job and a stale tab gets `not_found` instead of editing a newer job)
 * `part_name`: `String(150)` (not null)
 * `printer_id`: `Integer` (FK `printers.id`, not null)
 * `filament_id`: `Integer` (FK `filaments.id`, not null)
@@ -476,14 +481,14 @@ All visible text is in Spanish (es-AR).
      * Ordered by print date, newest first (`printed_at DESC, id DESC`).
      * **List limit (no pagination in the MVP, §8):** the list shows the `200` most recent jobs matching the filter. When more exist, a note below the list says *"Mostrando los 200 trabajos más recientes."* After a save or delete (or a `not_found` reload), the list reloads keeping the current status filter. The job service provides `list_jobs(db, status, limit=200)` and `count_jobs(db, status)`.
      * Columns: thumbnail (placeholder if the image file is missing), print date, part name, filament summary (snapshot), grams, duration, status (`OK`/`FAILED`), `production_cost`, and `2x/3x/4x` prices (or `—` when `FAILED`).
-     * Filter by status: **Todos**, `OK`, `FAILED`.
+     * Filter by status: **Todos**, `OK`, `FAILED`. Every page load starts on **Todos**; the filter is kept only across in-page reloads (save, delete, `not_found`), not across a browser reload.
      * Thumbnails use `<img loading="lazy">` with the signed image URL (§1.1 *Serving*); they are the stored 1600 px JPEGs (separate thumbnail files are post-MVP).
      * **States (in priority order):**
        1. **No active catalog:** if there is no active printer **or** no active filament, the dashboard shows *"Necesitás al menos una impresora y un filamento activos."* with a **Ir a Catálogos** button, and every **Nueva impresión** button is disabled. The job list (if any) is still shown below the message.
        2. **Empty state:** otherwise, when there are no matching jobs, show a message and a **Nueva impresión** button. The message is *"Todavía no registraste impresiones."* when there are no jobs at all, and *"No hay trabajos con este filtro."* when only the status filter leaves the list empty.
    * **New / Edit Job Modal:**
      * Fields: part name, printer select, filament select, grams used, print time in minutes, print date and time (`printed_at`, defaults to now, in `TIMEZONE`), status (`OK`/`FAILED`), conditional `failure_reason` (required when `FAILED`), and notes.
-     * **Printed date and time:** a `ui.input` with a date picker plus a `ui.input` with a time picker (`HH:mm`, 24 h), both in `TIMEZONE`; minute precision. The date input shows and accepts `dd/mm/aaaa` (the picker uses the matching Quasar mask `DD/MM/YYYY`). Typed text that is not a valid date or time shows *"Ingresá una fecha válida (dd/mm/aaaa)."* / *"Ingresá una hora válida (HH:mm)."* next to the field and does not save. These are UI parse messages in `ui/messages.py`, not `ErrorCode` members. Parsing is a pure function in `ui/parsing.py` with a unit test.
+     * **Printed date and time:** a `ui.input` with a date picker plus a `ui.input` with a time picker (`HH:mm`, 24 h), both in `TIMEZONE`; minute precision. The date input shows and accepts `dd/mm/aaaa` (the picker uses the matching Quasar mask `DD/MM/YYYY`). Any `printed_at` error (parse, `timezone_aware`, `printed_at_in_future`) is shown below the **date** input, and the time input only gets the error state. Typed text that is not a valid date or time shows *"Ingresá una fecha válida (dd/mm/aaaa)."* / *"Ingresá una hora válida (HH:mm)."* next to the field and does not save. These are UI parse messages in `ui/messages.py`, not `ErrorCode` members. Parsing is a pure function in `ui/parsing.py` with a unit test.
      * **Optional image:** file upload only (`JPG/PNG/WebP`, `<= 10 MB`). A thumbnail preview of the pending or saved image is shown with **Quitar imagen**. Image changes follow the `keep`/`replace`/`remove` intent of §1.1 and are applied only on **Guardar**; **Cancelar** leaves the saved image untouched.
      * **Live preview** of `production_cost` and the `2x/3x/4x` tiers. The preview calls `pricing.compute_job_costs()` (§4.2), the same function the save path uses (existing snapshots when printer and filament are unchanged; current catalog values otherwise), so the previewed values match what is saved. While any input needed for the cost is empty or invalid, the preview shows `—` in every value instead of a number. With status `FAILED`, it shows `production_cost` and `—` for the three tiers (as the list does).
      * **Defaults:** on create, printer and filament are empty unless exactly one active item exists, which is then preselected; status `OK`.
@@ -492,7 +497,7 @@ All visible text is in Spanish (es-AR).
    * **Row Actions:**
      * **Edit.**
      * **Delete:** deletes the job and its image; requires confirmation.
-     * **Quote PDF:** enabled for `OK` jobs. Opens a modal with client name, quantity (integer `1`–`1000`), tier `2x/3x/4x/custom` plus a custom price when `custom`, discount (integer `0`–`100`), a live total preview, and `.pdf` download. Defaults: client name empty, quantity `1`, tier `3x`, discount `0`. While quantity, discount, or (for `custom`) the custom price is empty or invalid, the live total shows `—`. The live total calls the same pure quote function (`pricing.compute_quote()`) that the PDF service uses. The UI generates the PDF by calling the PDF service and delivers the bytes with NiceGUI's download API (e.g., `ui.download.content(...)`; check the installed version), using the filename of §4.4.
+     * **Quote PDF:** enabled for `OK` jobs. Opens a modal with client name, quantity (integer `1`–`1000`), tier `2x/3x/4x/custom` plus a custom price when `custom`, discount (integer `0`–`100`), a live total preview, and `.pdf` download. Defaults: client name empty, quantity `1`, tier `3x`, discount `0`. While quantity, discount, or (for `custom`) the custom price is empty or invalid, the live total shows `—`. The live total calls the same pure quote function (`pricing.compute_quote()`) that the PDF service uses. On **Descargar**, the PDF service reads the job again: the PDF always uses the stored values at that moment (if the job changed to `FAILED` meanwhile, `failed_job_quote` is shown as a notify; if it was deleted, `not_found`). The UI generates the PDF by calling the PDF service and delivers the bytes with NiceGUI's download API (e.g., `ui.download.content(...)`; check the installed version), using the filename of §4.4.
    * **Mutating handlers** are the ones that write to the database or disk or produce a file: save (including any image change), delete, generate PDF (also in `/catalogs`: save, deactivate, reactivate). They are wrapped with `@require_user` (§1.1) and run their service call in `run.io_bound` (§1.1 *Event loop*). Opening a modal, changing a filter, the live previews, clicking **Quitar imagen**, and receiving an uploaded image into memory are not mutating.
    * **No double submit:** disabling a button on the server does not stop click events the browser already sent, so every mutating handler is protected by an **in-flight guard**:
      * On entry, if the guard flag of that modal or row action is already set, the handler returns immediately without doing anything. Otherwise it sets the flag and disables its button.
@@ -560,6 +565,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * **Database:** `Decimal` round-trip of `grams_used`; SQLite foreign-key enforcement; `UTCDateTime` round-trip returns aware UTC (§1.3); the longest possible `filament_label_snapshot` (204 characters) fits its column.
   * **Middleware** (through the `client` fixture, so they live in `tests/integration/`): `GET /login` → `200` without a session; `GET /_nicegui_ws/socket.io/?EIO=4&transport=polling` is not redirected; `GET /` without a session → redirect to `/login`; a session whose `token_version` no longer matches → redirect to `/login`.
   * **No customer data in logs:** the marker-string test of §1.1.
+  * **First run (D6; in `tests/integration/`, since it writes files and runs migrations):** missing secrets are generated into `<PRINTLOG_HOME>/.env` (value not logged) and reused on the next run; an empty `users` table with `PRINTLOG_ADMIN_USER`/`PRINTLOG_PASSWORD` creates the admin, and without them the `create-admin` command is logged; only one of the two set → `WARNING` naming the missing one; a short secret that is set still exits `1`; an unwritable `.env` exits `1` naming the file.
   * **Logging:** each "a warning is logged" rule is asserted with `caplog` (logger name + `WARNING`).
   * **Auth:**
     * Password hashing and verification.
@@ -569,7 +575,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * `create-admin` and `set-password`, including password input via `PRINTLOG_PASSWORD`, too-short and mismatched passwords (exit `1`), an existing username on `create-admin` (exit `1`), a missing user on `set-password` (exit `1`), and `set-password` incrementing `token_version`.
     * Username rules: lowercase storage, case-insensitive lookup, invalid usernames.
     * Running on an empty database (the CLI applies migrations) without `SECRET_KEY`/`STORAGE_SECRET`.
-  * **Configuration:** relative paths resolve against `PRINTLOG_HOME` when the working directory is a different `tmp_path`; `config.nicegui_storage_path(home)` returns `<home>/.nicegui`; `PORT` and `SESSION_EXPIRE_MINUTES` bounds; `run()` with a missing `STORAGE_SECRET` exits `1` naming it (no traceback).
+  * **Configuration:** relative paths resolve against `PRINTLOG_HOME` when the working directory is a different `tmp_path`; `config.nicegui_storage_path(home)` returns `<home>/.nicegui`; `PORT` and `SESSION_EXPIRE_MINUTES` bounds; `run()` with a 31-character `STORAGE_SECRET` exits `1` naming it (no traceback).
   * **Images:**
     * Validation, resize, and cleanup, including the save order (a failed commit deletes the new file).
     * Animated image (first frame), CMYK, palette/transparent, and 16-bit grayscale PNG images, MPO accepted as JPEG.
@@ -594,7 +600,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * Delete removes the image file.
   * **Quotes:** `failed_job_quote` on a `FAILED` job; `zero_unit_price`; filename with slug and date.
   * **Image route:** valid signed URL → `200` `image/jpeg` with `Cache-Control: private, max-age=86400`; invalid or expired `sig` → `401`; `v` not equal to the current image → `404`; missing file on disk → `404` (warning logged).
-* **UI tests:** there are no automated UI tests (`nicegui.testing`) in the MVP (§8). UI logic that can be wrong (parsing, formatting, messages, the in-flight guard, `@require_user` check logic, signed URLs, pending-image intents) lives in pure functions or services covered by tests. The rest is covered by the manual checklist below.
+* **UI tests (`tests/ui/`, decision D3):** a small automated suite with NiceGUI's `User` fixture (`nicegui.testing`, plugin `nicegui.testing.user_plugin`; no new dependency), run by the same `uv run pytest` against the test database: (1) `/` without a session ends on `/login`; (2) logging in with a CLI-created user ends on `/` with the header visible; (3) with no active printer, the *"Necesitás al menos…"* message is shown and **Nueva impresión** is disabled; (4) creating a job through the modal (typing es-AR values) shows it in the list with its `production_cost`; (5) the quote modal of an `OK` job triggers a download whose filename matches §4.4. UI tests create their user through `services/user.py` (not by running the CLI). **Fallback** if the M1.1c smoke check shows that the `User` tests and the `client` tests cannot share one pytest process: `tests/ui/` runs in a second pytest process, both chained by the single command `uv run python -m tests.run_all` (runs `pytest --ignore=tests/ui` then `pytest tests/ui`, exits non-zero if either fails), which CI, `AGENTS.md`, and `README.md` then use; the decision is recorded in `_docs/lessons.md`. UI logic that can be wrong (parsing, formatting, messages, the in-flight guard, `@require_user` check logic, signed URLs, pending-image intents) still lives in pure functions or services covered by unit tests. The rest is covered by the manual checklist below.
 * **Manual UI Checklist (minimum content of `_docs/process.md`):** one verifiable item per line below, each with its expected result.
   * **Run log:** `_docs/process.md` has a table with one row per checklist run: date, commit SHA, OS, browser, **full or partial** (a partial run lists the item numbers it covered), the number of each failed item (if any), and who ran it. The manual Windows `uv run pytest` runs (see *CI*) are logged in the same table.
   * **Re-runs:** at least one **full** run with no failed items is required during M4.2. A fix made after that run only requires a **partial** run of the items whose area the fix touched, on the commit with the fix. The DoD is met when every item's most recent run passed and the final MVP commit has a run (full or partial) covering every fix made after the last full run.
@@ -610,7 +616,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   9. Quote PDF download with discount; a job without an image produces a PDF with no empty image space.
   10. Delete confirmation; deleting a job in one tab and then trying to edit it in another shows the "ya no existe" message and refreshes the list.
   11. Starting the app from a different working directory keeps the same session store (`<PRINTLOG_HOME>/.nicegui`) and the same database.
-* **Spikes:** none remain in v1.7. The M1.2 PDF spike was removed together with the `fontTools` glyph filter (§1.1 *PDF*).
+* **Spikes:** one: the M1.1c NiceGUI 3 smoke check (its fallback is defined in *UI tests* above). The M1.2 PDF spike was removed together with the `fontTools` glyph filter (§1.1 *PDF*).
 
 ---
 
@@ -625,7 +631,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * Reading the NiceGUI session from the image route (the MVP uses signed URLs).
   * `refresh_snapshots` and the **Recalcular con precios actuales** checkbox.
   * Windows CI (the MVP has one manual Windows run).
-  * Automated UI tests with `nicegui.testing`.
+  * ~~Automated UI tests with `nicegui.testing`~~ (restored as a small suite by decision D3, §7).
 * **Cut on day 0 (v1.7):**
   * The REST API: `/api/v1` CRUD for printers, filaments, and jobs, `PUT`/`DELETE /jobs/{id}/image`, `POST /jobs/{id}/quote-pdf`, JWT login (`PyJWT`, `JWT_EXPIRE_MINUTES`), Bearer auth on the image route, OpenAPI docs, the HTTP error mapping, and API tests. The services already have the shape a future API needs.
   * CLI commands `rename-user`, `activate-user`, `deactivate-user`, and `delete-user`, `users.is_active`, and the last-active-user guard.
@@ -640,23 +646,25 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
 * Persisted/numbered quotes and separate thumbnail files.
 * PDF text shaping and right-to-left layout for complex scripts (e.g., Arabic, Hebrew) and CJK fonts.
 * Playwright end-to-end browser tests.
-* `Dockerfile`, `docker-compose.yml` with PostgreSQL, CI/CD beyond the basic MVP test workflow, public deployment, observability, alerting, and on-call response (see *Production roadmap (after the MVP)*).
+* `Dockerfile`, `docker-compose.yml` with PostgreSQL, CI/CD beyond the basic MVP test workflow, public deployment, observability, alerting, and on-call response: scorecard criteria 7–12, later course modules (decisions D1, D2; see *Production roadmap (after the MVP)*).
 
 ### Definition of Done (MVP)
-- [ ] `uv run printlog` creates `data/` if needed, applies Alembic migrations from an empty database (from any working directory, with paths resolved against `PRINTLOG_HOME` and logged at startup), and starts the application on `HOST`:`PORT` (default `127.0.0.1:8080`); missing or too-short `SECRET_KEY`/`STORAGE_SECRET` and invalid `TIMEZONE` produce an error naming the variable.
+- [ ] `uv run printlog` creates `data/` if needed, applies Alembic migrations from an empty database (from any working directory, with paths resolved against `PRINTLOG_HOME` and logged at startup), and starts the application on `HOST`:`PORT` (default `127.0.0.1:8080`); a set-but-short `SECRET_KEY`/`STORAGE_SECRET` and an invalid `TIMEZONE` produce an error naming the variable (missing secrets are generated, decision D6).
 - [ ] Users can be created and re-passworded via CLI (`create-admin`, `set-password`, `argon2-cffi`), which applies migrations itself and does not require web secrets. Duplicate usernames exit with code `1`. `set-password` revokes existing UI sessions. Login/logout and the absolute 24 h session expiry work in NiceGUI (including on websocket events via `@require_user`).
 - [ ] Printers and filaments can be created, edited, deactivated, and reactivated via the UI (no physical delete); inactive items appear at the bottom of `/catalogs`; editing a catalog item does not change existing jobs.
 - [ ] Print jobs can be created, edited (partial update with the defined status transitions), filtered (`OK`/`FAILED`), and deleted (removing the disk image) from the UI. Their optional image can be uploaded, replaced, and removed (applied on **Guardar** only). Thumbnails load through signed URLs. All of this follows the six-snapshot, trimmed `failure_reason`, inactive catalog selection, image processing, missing-file, `printed_at` ordering, 200-job list limit, empty-state, and delete-confirmation rules.
 - [ ] The UI parses numbers in es-AR format per the §5 reference table (`,` decimal, `.` thousands in groups of 3, a dot hint otherwise), shows the interpreted value below each numeric input, shows every validation error in Spanish, blocks job creation with a clear message when no active printer or filament exists, prevents double submits with the in-flight guard, and runs mutating work off the event loop (`run.io_bound`).
 - [ ] Quote PDFs generate in `ARS` whole numbers (`$ 7.118` format) with the DejaVu font (unsupported glyphs never make generation fail), the image only when the job has one (no empty space otherwise, `80 × 90 mm` box), a single page at maximum input lengths, `2x/3x/4x/custom` tier handling, quantity bounds (`1`–`1000`), integer discount support (`0`–`100`), zero-price rejection, and the slug fallback.
-- [ ] `uv run pytest` passes 100% across unit, integration, and migration suites on `ubuntu-latest` in CI, and in the two manual Windows runs (end of M1.1 and closeout); the manual UI checklist meets the run and re-run rules of §7.
+- [ ] On first run, `uv run printlog` generates missing secrets into `.env` and seeds the admin from the environment, or logs the `create-admin` command (decision D6).
+- [ ] `uv run pytest` passes 100% across unit, integration, UI (`tests/ui/`), and migration suites on `ubuntu-latest` in CI, and in the two manual Windows runs (end of M1.1 and closeout); the manual UI checklist meets the run and re-run rules of §7.
 - [ ] Visible dates use `dd/mm/aaaa HH:mm` in `TIMEZONE`; naive timestamps read from the database are interpreted as UTC. No test-coverage percentage threshold is required.
-- [ ] Repository includes `README.md` (minimum content of `M0.1`, with screenshots), `AGENTS.md` (with the closed-dependency rule and links to the modular docs), `_docs/agents.md` and the agent files of §2, `_docs/process.md` (with the manual checklist, its run log, and the DoD evidence table), `_docs/task-template.md`, `_docs/lessons.md`, `_docs/spec.md` (the only copy of the spec), `.env.example`, `.gitignore`, `.gitattributes`, CI workflow, and English documentation.
+- [ ] Repository includes `README.md` (minimum content of `M0.1`, with screenshots), `AGENTS.md` (with the closed-dependency rule and links to the modular docs), `_docs/agents.md` and the agent files of §2, `_docs/process.md` (with the manual checklist, its run log, and the DoD evidence table), `_docs/task-template.md`, `_docs/lessons.md`, `_docs/spec/` (one file per topic, linked from `AGENTS.md`), GitHub issue and PR templates, one public GitHub issue per §10 task on a GitHub Project board with merged PRs referencing them (decision D4), `.env.example`, `.gitignore`, `.gitattributes`, CI workflow, and English documentation.
 
 ---
 
 ## 9. Production roadmap (after the MVP)
 
+* *P1–P6 are scorecard criteria 7–12 and belong to later course modules (decisions D1, D2); hosting, the telemetry stack, and the on-call trigger are decided then (decision D7 applies on exposure). Already in the MVP and reused by them: CI on every PR (§7), the first-run bootstrap (§1.1), the logging seam and the no-customer-data rule (§1.1).*
 * **P1 — Containerization & PostgreSQL CI:** Provide `docker-compose` for the application and PostgreSQL, started with one command; the image sets `PRINTLOG_HOME` explicitly (§1.2). CI runs the test suite against PostgreSQL.
 * **P2 — CI/CD & Rollback:** CI runs on every pull request. On every merge, CD automatically deploys to dev using an image tagged with the commit SHA. Production deployment is manual and requires approval. Rollback redeploys the previously deployed image tag.
 * **P3 — Public Deployment:** Deploy the application publicly over HTTPS and provide a `/health` health check. Add login rate limiting (and on the API login, if the REST API exists by then) before exposing the app publicly.
@@ -668,15 +676,15 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
 
 ## 10. Vertical Task Backlog (M0 -> M4)
 
-**Schedule & tracking:** ~40 h budget over 10 working days at ~4 h/day.
+**Schedule & tracking:** ~47 h budget over ~12 working days at ~4 h/day: ~40 h for the functional MVP plus ~7 h from decisions D3 (UI tests, ~4 h), D4–D5 (tracker and spec split, ~2 h), and D6 (first run, ~1 h). Tracking happens on the public GitHub Project (decision D4); this section is the source the issues are created from.
 * **Day-0 cuts (applied, not contingent):**
-  * v1.6: clipboard paste, session auth on the image route (replaced by signed URLs), `refresh_snapshots`, Windows CI (replaced by manual Windows runs), and automated `nicegui.testing` UI tests.
+  * v1.6: clipboard paste, session auth on the image route (replaced by signed URLs), `refresh_snapshots`, Windows CI (replaced by manual Windows runs), and ~~automated `nicegui.testing` UI tests~~ (restored as a small suite by decision D3, §7). After the D5 split, only `scope.md` (§8) lists cut and out-of-scope items; other files link to it instead of restating them.
   * v1.7 (sixth QA pass, which estimated the v1.6 scope at ~50–65 h): the REST API and JWT auth, the CLI commands other than `create-admin`/`set-password` (with `users.is_active` and the last-active-user guard), dashboard pagination (replaced by a 200-job limit), the `immutable`/`no-cache` caching matrix, the `fontTools` glyph filter and its PDF spike, and the full 18-item checklist (reduced to 11 items with partial re-runs).
   * All are listed in §8. The sixth QA pass estimates the remaining scope at ~40–45 h.
 * **Rule for contingency cuts:** a cut may only remove work from a milestone that **has not started** at the checkpoint where it is applied. Cutting finished work saves nothing.
-* **Checkpoint 1 (end of day 5):** `M3.1` is done, and the official example yields `$ 659` and `$ 1.318 / $ 1.977 / $ 2.636`.
+* **Checkpoint 1 (end of day 6):** `M3.1` is done, and the official example yields `$ 659` and `$ 1.318 / $ 1.977 / $ 2.636`.
   * If not met → apply **cut A** (in M3.2, if it has not started).
-* **Checkpoint 2 (end of day 8):** `M3.5` is done (the job modal works end to end).
+* **Checkpoint 2 (end of day 10):** `M3.5` is done (the job modal works end to end).
   * If not met → apply **cut B**; if still at risk, also **cut C** (both in M4.1/M4.2, not started yet).
 * **Contingency cut list (in order):**
   - **A. Image edge cases beyond the core:** MPO, animated images, and 16-bit grayscale are rejected with `invalid_image` instead of being converted (JPEG/PNG/WebP in standard modes, EXIF orientation, resize, and the decompression-bomb guard stay).
@@ -685,7 +693,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
 * Every applied cut is recorded in `_docs/lessons.md` (date, checkpoint, reason); its items move to §8 *Out of Scope*, and the related DoD, test, and checklist items are struck through, not silently dropped.
 * Actual hours per milestone are recorded in `_docs/lessons.md` to recalibrate future estimates.
 
-* **Execution order (solo, one task at a time):** `M0.1` → `M1.1a` → `M1.1b` → `M1.1c` → `M1.2a` → `M1.2b` → `M2.1` → `M3.1` → *checkpoint 1* → `M3.2` → `M2.0` → `M2.2` → `M3.3` → `M3.4` → `M3.5a` → `M3.5b` → `M3.5c` → *checkpoint 2* → `M4.1` → `M4.2`. This order keeps every contingency-cut target (cut A → `M3.2`; cuts B/C → `M4.1`/`M4.2`) unstarted at its checkpoint. A task ID without a letter (e.g., "`M1.1` done") means all its lettered parts are merged.
+* **Estimates (h):** M0.1 4 · M1.1a 2.5 · M1.1b 2.5 · M1.1c 3.5 · M1.2a 3 · M1.2b 3 · M2.1 3 · M3.1 2 (checkpoint 1: ~23.5 h) · M3.2 3.5 · M2.0 1.5 · M2.2 2.5 · M3.3a 2.5 · M3.3b 1.5 · M3.4 2 · M3.5a 3.5 (the longest task) · M3.5b 2 · M3.5c 1 (checkpoint 2: ~43.5 h) · M4.1 3 · M4.2 2.5 — **total ~49 h** against the ~47 h budget (open owner question Q10 in `_docs/spec-review/questions.md`).
+* **Execution order (solo, one task at a time):** `M0.1` → `M1.1a` → `M1.1b` → `M1.1c` → `M1.2a` → `M1.2b` → `M2.1` → `M3.1` → *checkpoint 1* → `M3.2` → `M2.0` → `M2.2` → `M3.3a` → `M3.3b` → `M3.4` → `M3.5a` → `M3.5b` → `M3.5c` → *checkpoint 2* → `M4.1` → `M4.2`. This order keeps every contingency-cut target (cut A → `M3.2`; cuts B/C → `M4.1`/`M4.2`) unstarted at its checkpoint. A task ID without a letter (e.g., "`M1.1` done") means all its lettered parts are merged.
 * **Every task** follows `_docs/task-template.md`: *Read first* (spec sections), *Context*, *Depends on*, *Acceptance Criteria*, and *Tests* (the tests the PR adds; a task is not done while CI is red). Manual checks name their `_docs/process.md` checklist item numbers and add a run-log row.
 
 ### M0 — Repo & Agent Process
@@ -698,17 +707,19 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
       * `pyproject.toml` (with `uv` and the closed dependency list; `uv lock` run, so the *Version pinning* bounds are set here).
       * `.gitignore` (including `.env`, `data/`, `.nicegui/`) and `.gitattributes`.
       * `.env.example`: secret-generation command, `HOST`/`PORT` with the `0.0.0.0` warning, a note that `PRINTLOG_HOME` is read only from the environment, and the two accepted limitations of §1.1 (non-mutating websocket events, upload POST).
-      * `README.md` (in English) with at least: the problem (cost tracking and quotes for a solo 3D-print seller), the features, the expected behavior with the official example (§4.3: `$ 659` → quote `$ 7.118`), quick start (install, `.env`, `create-admin`, `uv run printlog`), test command, configuration table (§1.2), accepted limitations (127.0.0.1 binding, orphan files, signed URLs not revoked on logout), and a link to the roadmap (§9). Updated with screenshots in `M4.2`.
+      * `README.md` (in English) with at least: the problem (cost tracking and quotes for a solo 3D-print seller), the features, the expected behavior with the official example (§4.3: `$ 659` → quote `$ 7.118`), a one-line architecture note (browser ↔ NiceGUI websocket ↔ `services/` ↔ SQLite; no REST API), quick start as bash and PowerShell one-liners (`uv run printlog`: secrets are generated on the first run; the admin comes from `PRINTLOG_ADMIN_USER`/`PRINTLOG_PASSWORD` or the logged `create-admin` command; decision D6 — updated in `M1.2a` when D6 ships), test command, configuration table (§1.2), accepted limitations (127.0.0.1 binding, orphan files, signed URLs not revoked on logout, non-mutating websocket events not re-checking the session, the unauthenticated upload POST), and a link to the roadmap (§9). Updated with screenshots in `M4.2`.
       * `.github/workflows/tests.yml` per §7 *CI* (on every `pull_request` and on `push` to `main`), plus one placeholder test so the first run is green (pytest exits `5` with no tests).
     * Docs with their minimum content:
-      * `AGENTS.md`: a 3–5 line project description, setup/run/test commands, coding conventions, the closed-dependency rule, the "check the installed version's docs" rule, a map of `src/printlog/`, and links to `_docs/spec.md`, `_docs/agents.md`, `_docs/process.md`, `_docs/task-template.md`, and `_docs/lessons.md`.
+      * `AGENTS.md`: a 3–5 line project description, setup/run/test commands, coding conventions, the closed-dependency rule, the "check the installed version's docs" rule, a map of `src/printlog/`, and links to `_docs/spec/index.md`, `_docs/agents.md`, `_docs/process.md`, `_docs/task-template.md`, and `_docs/lessons.md`.
       * `_docs/agents.md`: one entry per agent with role, inputs, outputs, tools/permissions, and the hand-off sequence: **orchestrator** (the owner with Claude Code: picks the next task, launches agents, merges) → **implementer** (`.claude/agents/implementer.md`: one task → one branch and PR with tests) → **qa-engineer** (reviews the PR against the task's acceptance criteria and the spec; comments, never pushes) → owner merges. Spec changes go through **spec-reviewer**, **backlog-reviewer**, and **acceptance-reviewer** rounds in `_docs/spec-review/` (owner answers in `decisions.md`).
       * `_docs/process.md`: task flow (pick task → implement → test → review → merge, as in `_docs/agents.md`), the manual UI checklist (§7), and its empty run-log table.
       * `_docs/task-template.md`: the task template (read first, context, depends on, acceptance criteria, tests).
       * `_docs/lessons.md`: empty, with the format of one entry (including actual hours).
-      * `_docs/spec.md`: this specification (single file). The root `spec-v*.md` files are removed.
+      * `_docs/spec/`: this specification split per the header's *Canonical location* (decision D5), with `index.md` listing the files and what each covers; `_docs/spec/acceptance-cases.md` kept. The root `spec-v*.md` files are removed.
+    * The repository is public (issues readable without login), and branch protection on `main` requires the CI check (§7 *CI*).
+    * **Public tracker (decision D4):** one GitHub issue per §10 task (title `M<x.y> — <name>`, body = the task's *Read first*, *Context*, *Depends on*, *Acceptance Criteria*, *Tests*, plus a link to its `backlog.md` anchor and to its cases in `acceptance-cases.md`), created by a small `gh issue create` script committed under `scripts/`; `backlog.md` is normative, and any PR that changes a task's acceptance criteria also updates its issue (checked by the qa-engineer); `gh` is listed in `_docs/agents.md` as a tool of the implementer and the qa-engineer; a milestone label per `M<x>`, all on one GitHub Project board (Todo / In progress / In review / Done); `.github/ISSUE_TEMPLATE/task.md` and `.github/pull_request_template.md` (`Closes #n`). `_docs/process.md` and `_docs/agents.md` state that the implementer comments on the issue when starting, the PR closes it, and the qa-engineer posts its review on the PR.
       * `.claude/agents/implementer.md` and `.claude/agents/qa-engineer.md`: short prompts matching `_docs/agents.md`; the three reviewer agents already in the repository are kept.
-  * *Tests:* the placeholder test; the CI check is green on the M0.1 PR.
+  * *Tests:* the placeholder test; the CI check is green on the M0.1 PR, which references its own issue.
 
 ### M1 — Walking Skeleton
 * **M1.1a — Config, Logging, Clock & Database Layer:**
@@ -736,12 +747,14 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Context:* Validate FastAPI + NiceGUI + SQLAlchemy + Alembic end to end (UI → service → DB), on Linux and Windows.
   * *Depends on:* `M1.1b`.
   * *Acceptance Criteria:*
-    * `main.py` (module-level `app`, routes and middleware registered before `ui.run_with`) and `entry.py` (`run()`: validate, migrate, import `main`, start `uvicorn`), per §1.1 *App lifecycle*; the session-scoped `client` fixture of §7.
+    * `main.py` (module-level `app`, the image-route placeholder and a pass-through middleware stub registered before `ui.run_with`, to prove the order; the real middleware replaces the stub in `M1.2b`) and `entry.py` (`run()`: validate, migrate, import `main`, start `uvicorn`), per §1.1 *App lifecycle*; the session-scoped `client` fixture of §7.
     * `uv run printlog` creates `data/` (and any non-default DB parent / `UPLOAD_DIR`) if needed, applies migrations (only in `run()`), logs the effective paths, and starts the app; invalid configuration prints one line naming the variable and exits `1`.
     * A minimal NiceGUI page listing printers through a `services/printer.py` read function (checked manually in the browser).
-    * **NiceGUI 3 smoke check** (manual, recorded in `_docs/lessons.md` with the installed version): the throwaway page uploads a file with `ui.upload` and receives its bytes, downloads generated bytes with the download API, and reads `app.storage.user` from the HTTP middleware; `TestClient` requests through the `client` fixture work twice in one session; the exact API names used are written into `AGENTS.md`.
-    * A manual `uv run pytest` run on Windows passes and is recorded in the run log (§7 *CI*), after this task is merged; `M1.2a` does not start before it.
-  * *Tests:* one service test for the printer list; `run()` exits `1` naming a missing `STORAGE_SECRET`.
+    * **NiceGUI 3 smoke check** (manual, recorded in `_docs/lessons.md` with the installed version): the throwaway page uploads a file with `ui.upload` and receives its bytes, downloads generated bytes with the download API; `TestClient` requests through the `client` fixture work twice in one session; a `User`-fixture test (`nicegui.testing`) opens the page against the module-level `app`, a stub middleware registered on NiceGUI's app runs for it, `user.download` (or the installed version's equivalent) captures a download, and the `User` tests and `client` tests pass in one `uv run pytest` run in both file orders — or the §7 *UI tests* fallback is applied (decision D3); the exact API names used are written into `AGENTS.md`.
+    * Manual: checklist item 11, with a run-log row.
+    * A manual `uv run pytest` run on Windows passes and is recorded in the run log (§7 *CI*), after this task is merged; the issue closes when that row exists, and `M1.2a` does not start before it.
+    * **First run, secrets part (decision D6):** `run()` generates missing secrets into `.env` per §1.1.
+  * *Tests:* one service test for the printer list; `run()` exits `1` naming a 31-character `STORAGE_SECRET`; missing secrets are generated into `.env` (first-run tests of §7, secrets part).
 * **M1.2a — Error Model & Auth CLI:**
   * *Read first:* §1.1 (*Error Model*, *Authentication & Session Model*: username rules, CLI interface, commands).
   * *Context:* Lock in user management and the error model before building features.
@@ -753,23 +766,25 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
       * Passwords are read via `getpass` (with confirmation) or `PRINTLOG_PASSWORD` (min. 10 characters; empty counts as set).
       * An existing username on `create-admin`, a missing user on `set-password`, and invalid usernames exit with code `1`; usernames are stored in lowercase and looked up case-insensitively.
       * `set-password` increments `token_version`.
-  * *Tests:* the CLI tests of §7; the `ErrorCode` message-completeness test; password hashing.
+    * **First run, admin part (decision D6):** `run()` seeds the admin from `PRINTLOG_ADMIN_USER`/`PRINTLOG_PASSWORD` (§1.1 *Single-Command Startup*), reusing the `create-admin` service; `README.md` quick start updated.
+  * *Tests:* the CLI tests of §7; the first-run tests of §7 (admin part); the `ErrorCode` message-completeness test; password hashing.
 * **M1.2b — Login, Logout, Middleware & `@require_user`:**
   * *Read first:* §1.1 (*Per-request check*, *NiceGUI UI*, *Two layers of protection*, *Instrumentation seam*), §5 `/login`.
   * *Context:* UI authentication on page loads and websocket events.
   * *Depends on:* `M1.2a`.
   * *Acceptance Criteria:*
     * `/login` (redirects to `/` with a valid session; generic error on wrong credentials), the NiceGUI middleware with its `PUBLIC_PREFIXES` and full check in a threadpool, the per-request check (user exists, `token_version`, expiry) in `@require_user`, the absolute expiry (`is_session_expired()`, `now >= login_at + minutes`), `login_at` stored as ISO 8601 with `Z`, and logout (**Salir** → `/login`).
-    * Manual: checklist items 1 and 2, with a run-log row.
-  * *Tests:* `is_session_expired()`; `@require_user` check logic (token mismatch, deleted user); the middleware tests of §7.
+    * The auth middleware is registered on NiceGUI's app (§1.1 *App lifecycle*) and the smoke check's "read `app.storage.user` from the middleware" is verified here.
+    * `ui/layout.py`: the header (**Trabajos** | **Catálogos** | **Salir**) on every authenticated page (moved here from `M2.0`, so UI test (2) can see it).
+    * Manual: checklist item 1, with a run-log row.
+  * *Tests:* `is_session_expired()`; `@require_user` check logic (token mismatch, deleted user); the middleware tests of §7; UI tests (1) and (2) of §7; the no-customer-data log test (failed-login case, creating the shared helper).
 
 ### M2 — Catalogs (Printers & Filaments)
-* **M2.0 — UI Foundation (Layout, Formatting, In-Flight Guard):**
+* **M2.0 — UI Foundation (Formatting, In-Flight Guard)** (runs after `M3.2`; see *Execution order*):
   * *Read first:* §5 *Layout & display formats*, *No double submit*; §4.4 *Currency*.
   * *Context:* Shared UI pieces that `M2.2`, `M3.4`, `M3.5`, and `M4.2` use, built once.
   * *Depends on:* `M1.2b`, `M3.1`.
   * *Acceptance Criteria:*
-    * `ui/layout.py`: the header (**Trabajos** | **Catálogos** | **Salir**) on every authenticated page.
     * `ui/formatting.py`: grams (`27,2 g`), duration (`45 min`, `2 h`, `2 h 15 min`, `336 h`), dates (`dd/mm/aaaa HH:mm` in `TIMEZONE`), and the selector label builder (`(#id)`, `(inactivo)`); money display re-exports the `M3.1` currency formatter (no second implementation).
     * `ui/inflight.py`: the in-flight guard of §5.
   * *Tests:* the formatter and label unit tests of §7; the concurrent in-flight-guard test.
@@ -792,7 +807,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * Validation errors are shown in Spanish (`ui/messages.py`), inline or as notify per §1.1.
     * Create/edit in a modal dialog.
     * Mutating handlers use `@require_user`, the in-flight guard, and `run.io_bound` (§5).
-    * Manual: checklist items 3 and 6 (catalog part), with a run-log row.
+    * Manual: checklist items 2 (first mutating handler), 3, and 6 (catalog part), with a run-log row.
   * *Tests:* every row of the §5 parsing table, for both functions.
 
 ### M3 — Print Jobs (Vertical Slices)
@@ -822,18 +837,24 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * Deletes old/unused files on replace/remove/delete/error.
     * Logs disk-write errors and lets them propagate; logs a warning but succeeds if deleting an old image file fails.
   * *Tests:* the image unit tests of §7, using `tmp_path`.
-* **M3.3 — Print Jobs Service & Image Route:**
-  * *Read first:* §1.1 *Validation Boundary*, *Error Model*; §3.1, §3.2, §4.2; §6.
-  * *Context:* Implement the job orchestration service and the signed image route (§6).
-  * *Depends on:* `M3.1`, `M3.2`.
+* **M3.3a — Print Job Schemas & Service:**
+  * *Read first:* §1.1 *Validation Boundary*, *Error Model*; §3.1, §3.2, §4.2.
+  * *Context:* Implement the job schemas and the job orchestration service.
+  * *Depends on:* `M2.1`, `M3.1`, `M3.2`.
   * *Acceptance Criteria:*
+    * `schemas/print_job.py`: `PrintJobCreate` and `PrintJobUpdate` (`extra="forbid"`, the `null` rule of §3.1, aware `printed_at` truncated to minutes).
     * Jobs:
       * Creates and partially updates jobs (status transitions on the merged state; an empty update is a no-op; the `null` rule of §3.1) and deletes jobs + disk images, through a single create/update call that also applies the modal's image intent.
       * `list_jobs(db, status, limit=200)` and `count_jobs(db, status)`, ordered `printed_at DESC, id DESC`.
       * Rejects a future `printed_at`, requires an aware value, and truncates it to minutes.
-    * Image route: `GET /api/v1/jobs/{id}/image` with signed-URL auth, the fixed `Cache-Control`, `404` on a non-current `v` or a missing file, and the parameter-parsing rules of §6.
     * Validation: inactive catalog references raise `DomainError` per §3.2 (printer checked first); `failure_reason` is trimmed and whitespace-only values are rejected on `FAILED` by `validate_job_state()` (same `type`/`loc` on create and update); unknown fields → `extra_forbidden`.
-  * *Tests:* the job and image-route integration tests of §7; the no-customer-data log test (job save part).
+  * *Tests:* the job integration tests of §7; the no-customer-data log test (job-save case).
+* **M3.3b — Signed Image Route:**
+  * *Read first:* §1.1 *Serving*; §6.
+  * *Context:* The only non-UI route, used by thumbnails.
+  * *Depends on:* `M3.3a`.
+  * *Acceptance Criteria:* `GET /api/v1/jobs/{id}/image` with signed-URL auth, the fixed `Cache-Control`, `404` on a non-current `v`, a missing file, or a deleted job, and the parameter-parsing rules of §6.
+  * *Tests:* the image-route integration tests of §7.
 * **M3.4 — Print Jobs Dashboard List (`/`):**
   * *Read first:* §5 `/` *Job list*, *States*; §1.1 *Serving*.
   * *Context:* Display print jobs, thumbnails, costs/prices, and status filter in NiceGUI.
@@ -844,8 +865,9 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * Filters by **Todos**/`OK`/`FAILED`; reloads keep the filter.
     * Shows the states of §5 in priority order: *"Necesitás al menos…"* when no active printer or filament exists, otherwise the empty state with a **Nueva impresión** button when no jobs match.
     * Thumbnails use `loading="lazy"`.
+    * Renders the **Nueva impresión** button and the row actions (**Editar**, **Eliminar**, **Presupuesto PDF** enabled only for `OK`), wired later by `M3.5a`, `M3.5c`, and `M4.2` (disabled until then).
     * Manual: checklist item 7, with a run-log row.
-  * *Tests:* none new beyond the services (UI layer; see §7 *UI tests*).
+  * *Tests:* UI test (3) of §7.
 * **M3.5a — Job Create/Edit Modal & Live Preview (no image):**
   * *Read first:* §5 *New / Edit Job Modal*, *Mutating handlers*, *No double submit*; §4.2; §1.1 *Where errors are shown*.
   * *Context:* Job creation and editing in the dashboard.
@@ -857,8 +879,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * Edit sends only changed fields (`diff_job_form()`).
     * **Snapshots and errors:** preserves or updates snapshots according to the spec, and shows errors in Spanish per §1.1, including the `not_found` message with a list refresh.
     * Mutating handlers use `@require_user`, the in-flight guard (the modal closes before the guard is released), and `run.io_bound` (§5).
-    * Manual: checklist items 3 (grams part), 6 (job part), and 8, with a run-log row.
-  * *Tests:* the "preview = saved" test; date/time parsing; grams hint; `diff_job_form()`.
+    * Manual: checklist items 3 (grams part), 6 (job part), and 8 (double-click part), with a run-log row.
+  * *Tests:* the "preview = saved" test; date/time parsing; grams hint; `diff_job_form()`; UI test (4) of §7.
 * **M3.5b — Job Image Input:**
   * *Read first:* §1.1 *Images* (input methods, pending image state, processing on save); §5 *Optional image*.
   * *Context:* The optional image in the job modal (`ui/image_input.py`).
@@ -867,8 +889,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * Accepts upload only (including the `on_rejected` message for oversized files and the cheap format check on receipt).
     * Keeps uploaded bytes in memory until save, shows a pending-image preview with **Quitar imagen**, and applies the `keep`/`replace`/`remove` intent only on **Guardar** (**Cancelar** keeps the saved image).
     * Shows the image error message below the upload control.
-    * Manual: checklist items 4 and 5, with a run-log row.
-  * *Tests:* intent-to-service mapping (`keep`/`replace`/`remove`, cancel) as a unit test of the pure intent helper.
+    * Manual: checklist items 4, 5, and 8 (large-photo part), with a run-log row.
+  * *Tests:* intent-to-service mapping (`keep`/`replace`/`remove`, cancel, and **Quitar imagen** on a pending image over a saved one → `remove`) as a unit test of the pure intent helper.
 * **M3.5c — Job Delete:**
   * *Read first:* §5 *Row Actions*; §3.2 *Print jobs*.
   * *Context:* Delete with confirmation.
@@ -891,15 +913,17 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * **Output:**
       * Returns the PDF bytes and the filename with the slug rules and the `pieza` fallback.
       * Follows the §4.4 layout (image in an `80 × 90 mm` box, wrapping cells, `Cantidad` with `.` thousands, a single page at maximum input lengths), omitting the image block (no empty space) when there is no image or the file is missing.
-  * *Tests:* the PDF unit tests and quote integration tests of §7, including the `$ 7.118` example, the no-image case, the emoji/CJK case, and the single-page test.
+  * *Tests:* the no-customer-data log test (PDF case, with the emoji-only marker); the PDF unit tests and quote integration tests of §7, including the `$ 7.118` example, the no-image case, the emoji/CJK case, and the single-page test.
 * **M4.2 — Quote Modal in UI & Definition of Done Verification:**
   * *Read first:* §5 *Quote PDF*; §7 *Manual UI Checklist*; §8 *Definition of Done*.
   * *Context:* Trigger and download quote PDFs from the dashboard and verify all MVP completion criteria.
-  * *Depends on:* `M3.5`, `M4.1`.
+  * *Depends on:* `M2.0`, `M3.4`, `M3.5`, `M4.1`.
   * *Acceptance Criteria:*
     * The quote modal (defaults of §5) validates quantity and integer discount bounds, calculates the live total with discount via `compute_quote()` (`—` on invalid input), and downloads the `.pdf` with NiceGUI's download API (in-flight guard, `run.io_bound`).
     * The manual checklist meets the run and re-run rules of §7 (item 9 included), and the closeout Windows `uv run pytest` run is recorded.
     * `README.md` gets screenshots of the dashboard, the job modal, and a quote PDF.
+    * UI test (5) of §7 passes.
+    * Tracker evidence (decision D4): every §10 issue is closed by a merged PR that references it, and each has an implementer comment; the DoD table links the board.
     * `_docs/process.md` contains a DoD table: one row per *Definition of Done* item with its evidence (CI run link, run-log row, or file path); every row is filled.
 
 ---
@@ -995,3 +1019,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * r1: image route never returns FastAPI `422` (parameter parsing rules); SQLite `timeout=30` with image processing outside the transaction; edit modal sends only changed fields; catalog table columns; filter kept on reload.
   * r1: CI trigger (`pull_request` + `push` to `main`, branch protection); session-scoped `client` fixture; middleware tests moved to integration.
   * r1: backlog: M1.1 split into a/b/c, M1.2 into a/b, M3.5 into a/b/c; new M2.0 (layout, formatters, in-flight guard); execution order aligned with contingency cuts; *Read first* and *Tests* per task; dependencies fixed (M3.2, M3.4, M4.1); placeholder test for green CI in M0.1; README, `AGENTS.md`, and `_docs/agents.md` minimum content; DejaVu font asset owner; checklist items named per task; M4.2 DoD evidence table.
+  * r1 (owner decisions D1–D7, `_docs/spec-review/decisions.md`): scorecard criteria 7–12 stay post-MVP (later course modules), MVP scored on criteria 1–6, target 12/12; small `nicegui.testing` UI suite restored (`tests/ui/`); public GitHub Issues + Project tracker and issue/PR templates in M0.1; spec split into `_docs/spec/` in M0.1; first run generates missing secrets and seeds the admin from the environment; budget ~47 h over ~12 days, checkpoints moved to days 6 and 10.
+  * r2: missing secrets generated / only set-but-short exits, made consistent everywhere; first-run details (cache clear, unwritable `.env`, admin variables from the environment only, commented `.env.example`); auth middleware on NiceGUI's app, idempotent `register_pages()`, defined fallback for the `User` fixture; UI tests no longer listed as cut; fpdf logger silenced with a counted warning; no-customer-data test parametrized with an owner per case; `sqlite_autoincrement` on `print_jobs`; quote PDF reads the stored job at download; README quick start per D6.
+  * r2: backlog: header moved to M1.2b; middleware stub in M1.1c; M3.3 split into a/b with the job schemas named; UI test (3) and the row/new-job buttons in M3.4; checklist items 2, 8, 11 re-assigned; M0.1 public repo, branch protection, issue script and sync rule; M4.2 tracker evidence and dependencies; per-task estimates.
+  * r2: rules for the round-2 unresolvable cases: admin variables only from the environment (listed in §1.2), passwords never trimmed, `printed_at` error under the date input, filter starts on **Todos** per page load, **Quitar imagen** on a pending image means no image; README architecture line and one-liners.

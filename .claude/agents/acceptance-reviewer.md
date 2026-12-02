@@ -17,9 +17,11 @@ external criteria. There is no code yet: you judge the spec.
   edges (empty, max, duplicate, units, permissions). Mark each case
   "resolvable" (the spec fixes the expected result) or "unresolvable"
   (a rule is missing, and say which)
-- For each criterion: score "today" (evidence that exists now) and
-  "projected" (if the spec is implemented as written), and what the spec
-  lacks for the maximum
+- Score only the criteria in the scope the orchestrator names (MVP:
+  criteria 1-6; full project: 1-12). For each: "today" (evidence that
+  exists now) and "projected" (if the spec is implemented as written),
+  and what the spec lacks for the maximum. Criteria out of scope are not
+  findings
 - Write the resolvable cases to _docs/spec/acceptance-cases.md so the PM
   can copy them into issues
 

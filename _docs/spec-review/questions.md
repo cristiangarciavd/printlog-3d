@@ -2,7 +2,7 @@
 
 Open questions that only the owner can decide (product, scope, cost). Answers go to `decisions.md`.
 
-## Round 1
+## Round 1 — answered 2026-12-02 (see `decisions.md` D1–D7; Q1 revised: criteria 7–12 out of the MVP, target 12/12)
 
 Source findings: spec F-H1, F-H2, F-H3, F-M2, F-M3, F-M7; backlog H1, H2; acceptance criteria 2, 4, 6–12.
 Projected score after the r1 fixes, without these decisions: ~11/24 (target 24/24).
@@ -67,3 +67,12 @@ Projected score after the r1 fixes, without these decisions: ~11/24 (target 24/2
      - Keep both limitations accepted for a personal app, documented in the README. Uploads are already capped at 10 MB and are only stored by a guarded save.
      - Add `/health` to `PUBLIC_PREFIXES`.
    - Alternative: put the deployment behind a basic-auth proxy or Cloudflare Access (more friction for the demo).
+
+## Round 2
+
+Source findings: spec F-M7, backlog M-7. All high findings in round 2 were fixable and are applied (r2 changelog lines).
+
+10. **Budget: ~49 h vs ~47 h.** The round-1 fixes added work that D1 did not count: M2.0, `_docs/agents.md`, the issue script and templates, the log-privacy test, `diff_job_form()`, image-route parsing tests, and the DoD evidence table. §10 now has an estimate per task, and the total is **~49 h**. Checkpoint 1 is ~23.5 h (day 6), and checkpoint 2 is ~43.5 h, about 3.5 h over day 10.
+    - (a) Accept ~50 h (~13 days at 4 h/day), with checkpoint 2 moved to day 11.
+    - (b) Keep ~47 h and apply contingency cut A (image edge cases: MPO, animated, 16-bit grayscale → `invalid_image`) on day 0. That saves about 1.5–2 h.
+    - **Recommendation: (a).** It is +2 h on a course project. Cut A removes behavior that phones produce (MPO), and A–C stay available as contingency.

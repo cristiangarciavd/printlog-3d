@@ -1,5 +1,13 @@
 # Owner decisions
 
-Owner answers to spec-review questions. Reviewers must not re-raise anything answered here.
+Owner answers to spec-review questions (`questions.md`). Reviewers must not re-raise anything answered here.
 
-_(none yet)_
+## Round 1 (answered 2026-12-02)
+
+- **D1 — Scope and target score (Q1, revised by the owner the same day):** scorecard criteria **7–12** (containerization with PostgreSQL, public deployment, CD to dev/prod with rollback, observability, alerting, on-call agent) **stay out of the MVP**; they belong to later course modules (§9 roadmap). The MVP is scored on criteria **1–6 only (max 12)**. **Target projected score: 12/12** (the owner first set 14 with criterion 7 inside, then moved criterion 7 out). The MVP budget grows only by the work decisions D3–D6 add.
+- **D2 — Hosting, observability stack, on-call trigger (Q2–Q4):** deferred with criteria 7–12 (including Docker/Compose, PostgreSQL in CI, and the `psycopg` driver); not decided now. Reviewers must not raise them as MVP gaps.
+- **D3 — Frontend tests (Q5):** accepted. A small automated UI suite (3–5 tests) with NiceGUI's `User` fixture (`nicegui.testing`, no new dependency): redirect to `/login`, login, "no active catalog" state, creating a job from the modal and seeing it in the list, quote download. Feasibility checked in the M1.1c smoke check.
+- **D4 — Public tracker (Q6):** accepted. The repository is public. GitHub Issues + a GitHub Project, set up in M0.1: one issue per task with its acceptance criteria (and cases from `_docs/spec/acceptance-cases.md`); PRs reference `Closes #n`; agents comment on the issue.
+- **D5 — Modular spec (Q7):** accepted. In M0.1 the spec is split into `_docs/spec/` (`index.md`, `architecture.md`, `data-model.md`, `pricing-and-pdf.md`, `ui.md`, `testing.md`, `backlog.md`, `roadmap.md`, `changelog.md`, plus `acceptance-cases.md`); `AGENTS.md` points to `index.md`; each topic exists once. This replaces the v1.4 "single file" rule.
+- **D6 — One-command first run (Q8):** accepted. The first `uv run printlog` generates missing `SECRET_KEY`/`STORAGE_SECRET` into `<PRINTLOG_HOME>/.env` and logs it; if there are no users and `PRINTLOG_ADMIN_USER` + `PRINTLOG_PASSWORD` are set, it creates that admin (later reused by Compose); otherwise it logs the `create-admin` command to run.
+- **D7 — Security when exposed (Q9):** accepted. Applies when the app is exposed (deployment module, D1): login rate limiting and HTTPS only; the two accepted limitations of §1.1 stay accepted and documented in `README.md`; `/health` is added to `PUBLIC_PREFIXES` when it is built (not in the MVP).
