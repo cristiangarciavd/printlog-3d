@@ -68,7 +68,7 @@ Projected score after the r1 fixes, without these decisions: ~11/24 (target 24/2
      - Add `/health` to `PUBLIC_PREFIXES`.
    - Alternative: put the deployment behind a basic-auth proxy or Cloudflare Access (more friction for the demo).
 
-## Round 2
+## Round 2 — answered 2026-12-02 (see `decisions.md` D8: option (a))
 
 Source findings: spec F-M7, backlog M-7. All high findings in round 2 were fixable and are applied (r2 changelog lines).
 

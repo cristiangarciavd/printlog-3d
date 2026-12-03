@@ -11,3 +11,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 - **D5 — Modular spec (Q7):** accepted. In M0.1 the spec is split into `_docs/spec/` (`index.md`, `architecture.md`, `data-model.md`, `pricing-and-pdf.md`, `ui.md`, `testing.md`, `backlog.md`, `roadmap.md`, `changelog.md`, plus `acceptance-cases.md`); `AGENTS.md` points to `index.md`; each topic exists once. This replaces the v1.4 "single file" rule.
 - **D6 — One-command first run (Q8):** accepted. The first `uv run printlog` generates missing `SECRET_KEY`/`STORAGE_SECRET` into `<PRINTLOG_HOME>/.env` and logs it; if there are no users and `PRINTLOG_ADMIN_USER` + `PRINTLOG_PASSWORD` are set, it creates that admin (later reused by Compose); otherwise it logs the `create-admin` command to run.
 - **D7 — Security when exposed (Q9):** accepted. Applies when the app is exposed (deployment module, D1): login rate limiting and HTTPS only; the two accepted limitations of §1.1 stay accepted and documented in `README.md`; `/health` is added to `PUBLIC_PREFIXES` when it is built (not in the MVP).
+
+## Round 2 (answered 2026-12-02)
+
+- **D8 — Budget (Q10):** option (a). The MVP budget is **~50 h over ~13 working days** at ~4 h/day (task estimates total ~49 h). Checkpoint 1 stays at day 6; checkpoint 2 moves to **day 11**. Contingency cuts A–C stay contingent (not applied on day 0).
