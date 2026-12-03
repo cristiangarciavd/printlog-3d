@@ -31,4 +31,5 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 
 - **D11 — Target screen:** desktop only, from 1280 px wide. The app listens on `127.0.0.1`, so phones cannot reach it; narrow-screen and mobile layouts and LAN access are post-MVP (§8). The prototype's mobile frame is a reference for later, not an MVP screen.
 - **D12 — Failure reason in the job list:** `FAILED` rows show `failure_reason` as a second line below the status badge (first 60 characters, `…` when longer). `notes` stay out of the list.
+- **D13 — Accepted edge cases added with the UI gaps:** two printers (or filaments) with the same name look the same in the job list; a catalog action already done in another tab still shows its notify. Approved together with PR #3.
 - **Approval:** spec changes from the prototype go through one `spec-reviewer` round, then the owner approves the PR before it is merged.
