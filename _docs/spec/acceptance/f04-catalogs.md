@@ -1,0 +1,29 @@
+Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
+
+## F4. Catalogs: printers & filaments — §3.1, §3.2, §5
+
+| ID | Task | Given | When | Then | Ref |
+| --- | --- | --- | --- | --- | --- |
+| AC-CAT-01 | M2.2 | `/catalogs` | Create printer `"Bambu Lab A1"`, `150` W, wear `100` | Saved active; appears in the printers table and in new-job selectors | §3.1, §5 |
+| AC-CAT-02 | M2.1, M2.2 | Printer form | Name `"   "` | Rejected inline under name (`string_too_short`) | §3.1 |
+| AC-CAT-03 | M2.1 | Catalog schemas | Printer name 101 chars; filament brand 101, material 51, color 51 chars | Rejected (`string_too_long`) on that field | §3.1 |
+| AC-CAT-04 | M2.1 | Printer schema | `power_watts` `0`, `5001` / `1`, `5000` / `150.0`, `"150"` | `0`, `5001` rejected; `1`, `5000` valid; `150.0`, `"150"` rejected (strict int) | §3.1 |
+| AC-CAT-05 | M2.1 | Printer schema | `wear_cost_per_hour` `100000.2` / `99999.1` / `0` / `-1` | `100001` → `less_than_equal`; `100000` valid; `0` valid; `-1` → `greater_than_equal` | §3.1 |
+| AC-CAT-06 | M2.1 | Filament schema | `price_per_kg` `2000000` / `2000000.5` / `"abc"` / `"1e999999"` / `NaN` | valid / `less_than_equal` / `decimal_parsing` / `less_than_equal` / `finite_number`; never another exception | §1.1, §3.1 |
+| AC-CAT-07 | M2.1 | Catalog schemas | Unknown field (e.g., `is_deleted`) | Rejected (`extra_forbidden`) | §1.1 |
+| AC-CAT-08 | M2.0, M3.5a | Printers `"Bambu"` (#1) and `"bambú"` (#2), plus `"Prusa"` | Open the new-job printer selector | `"Bambu (#1)"`, `"bambú (#2)"`, `"Prusa"` | §5 *Duplicate names* |
+| AC-CAT-09 | M2.0, M3.5a | Two filaments `PLA Negro (Grilon3)` | Open the filament selector | Both shown as `"PLA Negro (Grilon3) (#id)"` | §5 |
+| AC-CAT-10 | M2.2 | Active printer | Deactivate | Moves to the bottom of `/catalogs`, greyed, `inactivo` badge, **Reactivar** button; absent from new-job selectors | §3.2, §5 |
+| AC-CAT-11 | M2.2 | Inactive printer | **Reactivar** | Back in the active group (in sort order) and in new-job selectors | §3.2 |
+| AC-CAT-12 | M2.1 | Printers `"zeta"`, `"Bambu"`, `"ábaco"` (all active) | List `/catalogs` | Order `ábaco`, `Bambu`, `zeta`; equal names ordered by `id` | §5 *Catalog ordering* |
+| AC-CAT-13 | M2.1 | Filaments | List | Ordered by `material, color, brand, id`, case- and accent-insensitive, active first | §5 |
+| AC-CAT-14 | M2.1 | Job saved with filament `PLA Negro (Grilon3)` at `20000`/kg | Edit that filament's color and price | The job keeps its `filament_label_snapshot`, price snapshot and costs | §3.2, §4.2 |
+| AC-CAT-15 | M2.2 | `/catalogs` | Look for a delete action | None exists (deactivate only) | §3.2 |
+| AC-CAT-16 | M2.1 | Inactive printer / active printer | Deactivate it / reactivate it | No error, no change (idempotent) | §3.2 |
+| AC-CAT-17 | M2.2 | Inactive printer | Edit its wear cost (without reactivating) | Saved; the printer stays inactive; the edit button is available on the greyed row | §3.2 |
+| AC-CAT-18 | M2.0, M3.5a | Job whose printer `"Bambu"` (#1) is inactive, another active `"Bambu"` (#2) | Open the edit modal | Selector shows `"Bambu (#1) (inactivo)"` and `"Bambu (#2)"` | §5 *Duplicate names* |
+| AC-CAT-19 | M2.1 | `PrinterUpdate` / `FilamentUpdate` | `name: null` / `price_per_kg: null` | Rejected (`missing`) on that field | §3.1 |
+| AC-CAT-20 | M2.2 | `/catalogs` | View | Printers: name, power (`W`), wear (`$/h`), status, actions. Filaments: material, color, brand, price (`$/kg`), status, actions. Create and edit use one modal per catalog | §5 |
+| AC-CAT-21 *(ui)* | M2.2 | No printers / no filaments | Open `/catalogs` | *"Todavía no cargaste impresoras."* / *"Todavía no cargaste filamentos."* in the table area; **Nueva impresora** / **Nuevo filamento** above the table | §5 |
+| AC-CAT-22 *(ui)* | M2.2 | Active printer | View `/catalogs`, then **Desactivar** | Row shows the `activo` badge, **Editar** and **Desactivar**; after deactivating: notify *"Impresora desactivada."*, row moves to the bottom with `inactivo` and **Reactivar** | §5 |
+| AC-CAT-23 *(ui)* | M2.2 | `/catalogs` | Save a new printer; save an edited filament; reactivate an inactive filament | Notify *"Impresora guardada."*; *"Filamento guardado."*; *"Filamento reactivado."* | §5 *UI texts* |

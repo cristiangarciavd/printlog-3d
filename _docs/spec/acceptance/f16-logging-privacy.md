@@ -1,0 +1,13 @@
+Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
+
+## F16. Logging & privacy — §1.1 *Logging*, *No customer data*
+
+| ID | Task | Given | When | Then | Ref |
+| --- | --- | --- | --- | --- | --- |
+| AC-LOG-01 | M1.2b, M3.3a, M4.1 | Marker strings in `client_name`, `part_name` (including an emoji-only one for the PDF), `notes`, `failure_reason`, username, password | Failed login (M1.2b), job save (M3.3a), PDF generation (M4.1) | No `caplog` record contains any marker, a `sig` value or a full signed URL (helper `assert_no_markers` in `tests/helpers.py`) | §1.1 |
+| AC-LOG-02 | M1.1a | `configure_logging()` | Log from `printlog.services.storage` | Format `%(asctime)s %(levelname)s %(name)s %(message)s`, level `INFO`, logger name `printlog.services.storage` | §1.1 |
+| AC-LOG-03 | M1.1c | Startup | `uv run printlog` | The log shows the absolute paths of the database, upload dir, `.env`, and NiceGUI storage (at `INFO`, so they must be logged after `configure_logging()` has run) | §1.1 |
+| AC-LOG-04 *(r3)* | M4.1 | `configure_logging()` applied; job #7 with part name `"Soporte 🙂 中"` | Generate its quote PDF | No record from the `fpdf` logger at `WARNING` (it is set to `ERROR`); one `WARNING` from `printlog.services.pdf_generator` that contains `7`; no record contains `🙂` or `中`; the PDF is produced | §1.1 *Missing glyphs* |
+| AC-LOG-05 *(r4)* | M4.1 | Job #7 with part name `"🙂🙂 中"`, other PDF text fully covered by DejaVu Sans; the test first asserts, through the loaded font's character map, that neither `🙂` nor `中` has a glyph | Generate its quote PDF (without calling `configure_logging()`) | Exactly one `WARNING` from `printlog.services.pdf_generator` carrying `job_id` 7 and `count=2` (distinct code points, not 3 occurrences); no `fpdf` WARNING; the PDF is produced and the DB text is unchanged | §1.1 *Missing glyphs*, M4.1 |
+| AC-LOG-06 *(r4)* | M4.1 | Job with part name `"Engranaje ñandú — «Ω» Жук"` and a client name with accents (all characters present in DejaVu Sans) | Generate its quote PDF | No `WARNING` from `printlog.services.pdf_generator` (the warning is logged only when the count is `> 0`) | §1.1 *Missing glyphs* |
+| AC-LOG-07 *(r6)* | M1.1a | `configure_logging()` called twice in one process (as repeated `bootstrap()` calls in first-run tests do) | A later test logs a `WARNING` from `printlog.services.storage` and asserts it with `caplog` | The `printlog` logger has exactly one handler added by `configure_logging()`, level `INFO`, and `propagate` is still `True`; `caplog` captures the record (logger name + level); the `fpdf` logger is at `ERROR` | §1.1 *App lifecycle*, *Logging* |

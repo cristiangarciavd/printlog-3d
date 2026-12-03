@@ -22,11 +22,12 @@ external criteria. There is no code yet: you judge the spec.
   exists now) and "projected" (if the spec is implemented as written),
   and what the spec lacks for the maximum. Criteria out of scope are not
   findings
-- Write the resolvable cases to _docs/spec/acceptance-cases.md so the PM
-  can copy them into issues
+- Write the resolvable cases to _docs/spec/acceptance/ (one file per
+  feature, f<NN>-<feature>.md) and keep the index in
+  _docs/spec/acceptance-cases.md, so the PM can copy them into issues
 
 Write the full review to the file the orchestrator names. Do not touch any
-other file except acceptance-cases.md.
+other file except acceptance-cases.md and _docs/spec/acceptance/.
 
 End your reply with this block and nothing after it:
 
