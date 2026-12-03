@@ -1,6 +1,6 @@
 # PrintLog 3D — Technical and Functional Specification (MVP)
 
-**Version:** 1.8 (v1.7 + sixth QA pass fixes and spec-review rounds 1–5: test isolation, app/engine lifecycle, UI texts, PDF texts, parsing, CLI)  
+**Version:** 1.8 (v1.7 + sixth QA pass fixes and spec-review rounds 1–7: test isolation, app/engine lifecycle, UI texts, PDF texts, parsing, CLI, UI prototype gaps)  
 **Canonical location:** `_docs/spec/` (this file is split there in M0.1 per decision D5: `index.md`, `architecture.md` (§1–§2), `data-model.md` (§3), `pricing-and-pdf.md` (§4), `ui.md` (§5–§6), `testing.md` (§7), `scope.md` (§8, added in spec-review round 2), `roadmap.md` (§9), `backlog.md` (§10), `changelog.md` (§11), plus `acceptance-cases.md`; section numbers are kept in the headings so `§` references stay valid; each topic exists in exactly one file).  
 **Target Stack:** Python 3.12+, `uv`, FastAPI, NiceGUI 3.x, SQLAlchemy 2.0, Alembic, `pydantic-settings`, `python-multipart`, `fpdf2`, `argon2-cffi`, `Pillow`, `tzdata` (dev: `pytest`, `httpx`, `pytest-mock`, `pypdf`, `pytest-asyncio` (test-only, decision D9)). `uvicorn` comes with NiceGUI. This list is closed: any new dependency requires explicit approval recorded in the task (rule stated in `AGENTS.md`).  
 **Version pinning:** `pyproject.toml` pins `nicegui>=3,<4`; every other runtime dependency gets a lower bound equal to the version resolved in M0.1 and an upper bound at the next major version (e.g., `pydantic>=2.x,<3`, `sqlalchemy>=2.0,<2.1`). `AGENTS.md` tells agents to check the documentation of the **installed** version (`uv pip show <pkg>`) before using an API, because NiceGUI 3 changed APIs from 2.x (e.g., `ui.upload` events).  
@@ -52,8 +52,8 @@
   * `services/errors.py` defines `NotFoundError(resource, loc)` and `DomainError(code, field)`, where `code` is a stable snake_case identifier. Every code is a member of the `ErrorCode` `StrEnum` in the same module (`INACTIVE_PRINTER = "inactive_printer"`, `INACTIVE_FILAMENT`, `FAILURE_REASON_REQUIRED`, `FAILED_JOB_QUOTE`, `ZERO_UNIT_PRICE`, `PRINTED_AT_IN_FUTURE`, `INVALID_IMAGE`); `DomainError` only accepts `ErrorCode` members.
   * `DomainError` carries its `code` and `field` (`None` when the error is not about one field, e.g., `failed_job_quote`). Fixed fields per code: `inactive_printer` → `printer_id`; `inactive_filament` → `filament_id`; `failure_reason_required` → `failure_reason`; `printed_at_in_future` → `printed_at`; `invalid_image` → `image` (shown below the upload control); `failed_job_quote` → `None`; `zero_unit_price` → `None` (it can only come from a stored tier price, because a custom `unit_price` must be `> 0`). When both catalog references are invalid, the service checks `printer_id` first and raises for it alone. `NotFoundError` carries `resource` (e.g., `"print_job"`) and `loc` set by the raiser (`"job_id"` for the target resource, `"printer_id"` / `"filament_id"` for a referenced catalog item); its UI type is `not_found`.
   * The image route's HTTP error bodies are defined in §6.
-  * The UI translates errors to Spanish through `ui/messages.py`: a dictionary from `ErrorCode` to message, a message for `not_found` (*"Este elemento ya no existe. Se actualizó la lista."*, after which the UI closes the modal and reloads the list), and messages from Pydantic error `type` (`greater_than`, `greater_than_equal`, `less_than_equal`, `string_too_short`, `string_too_long`, `missing`, `finite_number`, `decimal_parsing`, `timezone_aware`, `unit_price_not_allowed`, …) plus a Spanish field label, and a generic message for unexpected errors (e.g., a disk error while saving an image).
-  * **Where errors are shown:** an error that names a field (a Pydantic `loc`, a `DomainError.field`, a `NotFoundError.loc` for a referenced item, or a UI parse error) is shown **inline below that field** (Quasar `error` / `error-message` props), and the modal stays open. An error without a field (`field=None`, the generic unexpected error) is shown with `ui.notify(type="negative")`. `not_found` for the target resource follows the rule above (notify, close the modal, reload the list). Every Spanish message and field label lives in `ui/messages.py`; agents write them following the tone of the existing examples (voseo, short, says how to fix it).
+  * The UI translates errors to Spanish through `ui/messages.py`: a dictionary from `ErrorCode` to message, a message for `not_found` (*"Este elemento ya no existe. Se actualizó la lista."*, after which the UI closes the modal and reloads the list), and messages from Pydantic error `type` (`greater_than`, `greater_than_equal`, `less_than_equal`, `string_too_short`, `string_too_long`, `missing`, `finite_number`, `decimal_parsing`, `timezone_aware`, `unit_price_not_allowed`, …), shown inline under the field without a field label (the field labels are the form labels of §5 *UI texts*), and a generic message for unexpected errors (e.g., a disk error while saving an image).
+  * **Where errors are shown:** an error that names a field (a Pydantic `loc`, a `DomainError.field`, a `NotFoundError.loc` for a referenced item, or a UI parse error) is shown **inline below that field** (Quasar `error` / `error-message` props), and the modal stays open. An error without a field (`field=None`, the generic unexpected error) is shown with `ui.notify(type="negative")`. `not_found` for the target resource follows the rule above (notify, close the modal, reload the list). Every Spanish message and field label lives in `ui/messages.py`, with the texts of §5 *UI texts* verbatim; any message that table does not list is written by agents following the tone of the existing examples (voseo, short, says how to fix it).
   * A unit test iterates over `ErrorCode` and fails if any member has no Spanish message.
 * **Database Sessions:** All database code is synchronous SQLAlchemy 2.0. Services receive a `db: Session` argument. The image route obtains it via `Depends(get_db)`; the UI uses a `with db_session() as db:` helper. Both get their sessions from `database.get_engine()` (reset only by `database.reset_engine()`, which disposes the cached engine and clears the cache; used by the test fixtures), which creates the engine **lazily** from `get_settings().database_url` on first use and caches it; nothing connects at import time. SQLite uses `connect_args={"check_same_thread": False, "timeout": 30}`. Image processing (save-order step 1) runs before the database transaction is opened, so a write transaction never waits on Pillow.
 * **Event loop (UI):** NiceGUI handlers run on the asyncio event loop, so blocking work there freezes every connected page. Every **mutating** UI handler (§5) is `async` and runs its service call with `await run.io_bound(fn, ...)`, where `fn` opens its own `db_session()` inside the worker thread. This covers job saves (Pillow processing of up to 50 MP), deletes, catalog saves, and PDF generation. Non-mutating reads (lists, selectors, live previews) may run directly on the loop.
@@ -218,7 +218,7 @@ printlog-3d/
 │       ├── ui/
 │       │   ├── __init__.py
 │       │   ├── auth_guard.py      # middleware + @require_user
-│       │   ├── messages.py        # error code / Pydantic type → Spanish
+│       │   ├── messages.py        # every Spanish UI text (§5 UI texts) and error message
 │       │   ├── parsing.py         # es-AR number, date and time parsing
 │       │   ├── formatting.py      # money, grams, duration, date display; selector labels
 │       │   ├── inflight.py        # in-flight guard
@@ -455,7 +455,9 @@ printlog-3d/
 
 ## 5. Screens (NiceGUI)
 
-All visible text is in Spanish (es-AR).
+All visible text is in Spanish (es-AR); the canonical texts are in *UI texts* at the end of this section.
+
+**Target screen (decision D11):** desktop browsers only, from 1280 px wide (with the default `HOST` the app listens on `127.0.0.1`, §1.2). Narrow-screen and mobile layouts are post-MVP (§8); on a narrower window, wide tables scroll horizontally inside their container.
 
 **Layout & display formats:**
 * Header on every authenticated page: **Trabajos** (`/`) | **Catálogos** (`/catalogs`) | **Salir** (logout).
@@ -497,7 +499,9 @@ All visible text is in Spanish (es-AR).
    * **Job list:**
      * Ordered by print date, newest first (`printed_at DESC, id DESC`).
      * **List limit (no pagination in the MVP, §8):** the list shows the `200` most recent jobs matching the filter. When more exist, a note below the list says *"Mostrando los 200 trabajos más recientes."* After a save or delete (or a `not_found` reload), the list reloads keeping the current status filter. The job service provides `list_jobs(db, status, limit=200)` and `count_jobs(db, status)`.
-     * Columns: thumbnail (placeholder if the image file is missing), print date, part name, filament summary (snapshot), grams, duration, status (`OK`/`FAILED`), `production_cost`, and `2x/3x/4x` prices (or `—` when `FAILED`).
+     * Columns: thumbnail (the same placeholder when the job has no image or its file is missing), print date, part name, printer name (`printer_name_snapshot`), filament summary (snapshot), grams, duration, status (`OK`/`FAILED`), `production_cost`, and `2x/3x/4x` prices (or `—` when `FAILED`).
+     * **Failure reason in the list (decision D12):** for a `FAILED` job, the status cell shows `failure_reason` as a second line below the badge, cut to its first 60 characters with `…` appended when longer (pure helper in `ui/`, unit-tested); the full text is in the edit modal. `notes` are not shown in the list. Before cutting, the helper collapses each run of whitespace (newlines included) to one space; 60 characters show in full, 61 or more show the first 60 plus `…`.
+     * **Text in the job list:** text cells (`Pieza`, `Impresora`, `Filamento`, the D12 line) wrap inside a maximum column width and break long words (`overflow-wrap: anywhere`); they are never cut, except the D12 line. At 1280 px the table fits without horizontal scroll; if the three row actions do not fit as text buttons, they are icon buttons with the *UI texts* label as tooltip and `aria-label`.
      * Filter by status: **Todos**, `OK`, `FAILED`. Every page load starts on **Todos**; the filter is kept only across in-page reloads (save, delete, `not_found`), not across a browser reload.
      * Thumbnails use `<img loading="lazy">` with the signed image URL (§1.1 *Serving*); they are the stored 1600 px JPEGs (separate thumbnail files are post-MVP).
      * **States (in priority order):**
@@ -505,6 +509,8 @@ All visible text is in Spanish (es-AR).
        2. **Empty state:** otherwise, when there are no matching jobs, show a message and a **Nueva impresión** button. The message is *"Todavía no registraste impresiones."* when there are no jobs at all, and *"No hay trabajos con este filtro."* when only the status filter leaves the list empty.
    * **New / Edit Job Modal:**
      * Fields: part name, printer select, filament select, grams used, print time in minutes, print date and time (`printed_at`, defaults to now, in `TIMEZONE`), status (`OK`/`FAILED`), conditional `failure_reason` (required when `FAILED`), and notes.
+     * **Empty inputs:** empty selectors and empty optional text fields are **omitted** from the schema input (never passed as `None`), so an empty required selector raises `missing` and shows *"Elegí una opción."*.
+     * The modal body scrolls; the **Cancelar** / **Guardar** row stays visible at the bottom of the dialog (also on a 1280 × 720 screen).
      * **Printed date and time:** a `ui.input` with a date picker plus a `ui.input` with a time picker (`HH:mm`, 24 h), both in `TIMEZONE`; minute precision. The date input shows and accepts `dd/mm/aaaa` (the picker uses the matching Quasar mask `DD/MM/YYYY`). Any `printed_at` error (parse, `timezone_aware`, `printed_at_in_future`) is shown below the **date** input, and the time input only gets the error state. Typed text that is not a valid date or time shows *"Ingresá una fecha válida (dd/mm/aaaa)."* / *"Ingresá una hora válida (HH:mm)."* next to the field and does not save. These are UI parse messages in `ui/messages.py`, not `ErrorCode` members. Parsing is a pure function in `ui/parsing.py` with a unit test.
      * **Optional image:** file upload only (`JPG/PNG/WebP`, `<= 10 MB`). A thumbnail preview of the pending or saved image is shown with **Quitar imagen**. Image changes follow the `keep`/`replace`/`remove` intent of §1.1 and are applied only on **Guardar**; **Cancelar** leaves the saved image untouched.
      * **Live preview** of `production_cost` and the `2x/3x/4x` tiers. The preview calls `pricing.compute_job_costs()` (§4.2), the same function the save path uses (existing snapshots when printer and filament are unchanged; current catalog values otherwise), so the previewed values match what is saved. While any input needed for the cost is empty or invalid, the preview shows `—` in every value instead of a number. With status `FAILED`, it shows `production_cost` and `—` for the three tiers (as the list does).
@@ -512,10 +518,11 @@ All visible text is in Spanish (es-AR).
      * **Edit sends only changes:** on edit, the modal builds `PrintJobUpdate` only with fields whose parsed value differs from the loaded job (pure helper `diff_job_form()`, unit-tested), plus the image intent; **Guardar** with no changes and intent `keep` is a no-op (`updated_at` unchanged).
      * Saving builds the input schema, calls the job service (which creates/updates the job and stores the pending image in one operation), and shows validation errors in Spanish via `ui/messages.py`.
    * **Row Actions:**
-     * **Edit.**
-     * **Delete:** deletes the job and its image; requires confirmation.
-     * **Quote PDF:** enabled for `OK` jobs. Opens a modal with client name, quantity (integer `1`–`1000`), tier `2x/3x/4x/custom` plus a custom price when `custom`, discount (integer `0`–`100`), a live total preview, and `.pdf` download. Defaults: client name empty, quantity `1`, tier `3x`, discount `0`. While quantity, discount, or (for `custom`) the custom price is empty or invalid, the live total shows `—`. The live total calls the same pure quote function (`pricing.compute_quote()`) that the PDF service uses. On **Descargar**, the PDF service reads the job again: the PDF always uses the stored values at that moment (if the job changed to `FAILED` meanwhile, `failed_job_quote` is shown as a notify; if it was deleted, `not_found`). The UI generates the PDF by calling the PDF service and delivers the bytes with NiceGUI's download API (e.g., `ui.download.content(...)`; check the installed version), using the filename of §4.4.
+     * **Editar.**
+     * **Eliminar:** deletes the job and its image; requires confirmation.
+     * **Quote PDF:** enabled for `OK` jobs. Opens a modal (title and part name per *UI texts*) with client name, quantity (integer `1`–`1000`), tier `2x/3x/4x/custom` (each tier button shows its price; `custom` is labelled **Otro precio**) plus a custom price input when `custom`, discount (integer `0`–`100`), a live preview, and `.pdf` download. The live preview shows the rows of the PDF table (§4.4) with the current values: `Pieza`, `Filamento`, `Cantidad`, `Precio unitario`, `Subtotal`, `Descuento (n %)` (only when the discount is `> 0`; with an empty or invalid discount the row shows as `Descuento` with value `—`), and `Total` (bold). The modal sends `unit_price` only when the tier is `custom` (a typed custom price stays in its input but is not sent with another tier), so `unit_price_not_allowed` cannot come from the UI. Defaults: client name empty, quantity `1`, tier `3x`, discount `0`. While quantity, discount, or (for `custom`) the custom price is empty or invalid, the rows that depend on it (and the total) show `—`. The live total calls the same pure quote function (`pricing.compute_quote()`) that the PDF service uses. On **Descargar**, the PDF service reads the job again: the PDF always uses the stored values at that moment (if the job changed to `FAILED` meanwhile, `failed_job_quote` is shown as a notify; if it was deleted, `not_found`). The UI generates the PDF by calling the PDF service and delivers the bytes with NiceGUI's download API (e.g., `ui.download.content(...)`; check the installed version), using the filename of §4.4.
    * **Mutating handlers** are the ones that write to the database or disk or produce a file: save (including any image change), delete, generate PDF (also in `/catalogs`: save, deactivate, reactivate). They are wrapped with `@require_user` (§1.1) and run their service call in `run.io_bound` (§1.1 *Event loop*). Opening a modal, changing a filter, the live previews, clicking **Quitar imagen**, and receiving an uploaded image into memory are not mutating.
+   * **Success notifications:** every successful mutating handler shows `ui.notify(type="positive")` with its *UI texts* message; a **Guardar** that is a no-op (no changes) closes the modal without a notification. After a save or delete, the notification is shown once the list reload succeeds; if the reload fails, the UI shows the unexpected-error notify instead.
    * **No double submit:** disabling a button on the server does not stop click events the browser already sent, so every mutating handler is protected by an **in-flight guard**:
      * On entry, if the guard flag of that modal or row action is already set, the handler returns immediately without doing anything. Otherwise it sets the flag and disables its button.
      * On success, a save closes the modal **before** the flag is cleared, so a queued second click finds no modal to act on.
@@ -523,7 +530,29 @@ All visible text is in Spanish (es-AR).
      * The guard is a small reusable helper in `ui/`. Its unit test starts two calls **concurrently** (`asyncio.gather`) on a fake async action that awaits before finishing, and asserts the action ran once. (Two sequential calls would legitimately run twice.)
 3. **`/catalogs` (Printers & Filaments):**
    * Manage **Printers** (create, edit, deactivate, reactivate) and **Filaments** (create, edit, deactivate, reactivate). Create and edit use a modal dialog (one per catalog, same form for both), like the job modal.
-   * One table per catalog: active items first; inactive items at the bottom, greyed out, with an `inactivo` badge and a **Reactivar** button (ordering per *Catalog ordering* above). Columns — printers: name, power (`W`), wear (`$/h`), status, actions; filaments: material, color, brand, price (`$/kg`), status, actions.
+   * One table per catalog: active items first, with an `activo` badge and a **Desactivar** button; inactive items at the bottom, greyed out, with an `inactivo` badge and a **Reactivar** button (ordering per *Catalog ordering* above). Every row also has **Editar**. Columns — printers: name, power (`W`), wear (`$/h`), status, actions; filaments: material, color, brand, price (`$/kg`), status, actions.
+   * A catalog with no items shows its *UI texts* empty message inside the table area, with its **Nueva impresora** / **Nuevo filamento** button above the table as usual.
+
+**UI texts (canonical):** `ui/messages.py` holds these strings verbatim. Texts already quoted earlier in this section (parse messages, states, dashboard note) and in §1.1 (login, session expired, `not_found`, image error) are not repeated.
+
+| Where | Text |
+| --- | --- |
+| Section titles | `Trabajos`, `Catálogos`; on `/catalogs`: `Impresoras`, `Filamentos`, and the hint *"Editar o desactivar un ítem no cambia los trabajos ya registrados."* |
+| Buttons | **Nueva impresión**, **Nueva impresora**, **Nuevo filamento**, **Editar**, **Eliminar**, **Presupuesto PDF**, **Guardar**, **Cancelar**, **Descargar**, **Desactivar**, **Reactivar**, **Elegir imagen** (the `ui.upload` label, set through the installed version's options), **Quitar imagen**, **Ir a Catálogos** |
+| Job list headers | (thumbnail: no visible header, screen-reader text `Imagen`), `Fecha`, `Pieza`, `Impresora`, `Filamento`, `Gramos`, `Duración`, `Estado`, `Costo`, `2x`, `3x`, `4x`, `Acciones` |
+| Job modal | Titles `Nueva impresión` / `Editar impresión`. Labels `Pieza`, `Impresora`, `Filamento`, `Gramos usados`, `Tiempo de impresión (min)`, `Fecha de impresión`, `Hora (24 h)`, `Estado`, `Motivo de la falla`, `Notas (opcional)`, `Imagen (opcional)`. Selector placeholders `Elegí una impresora` / `Elegí un filamento`. Image hint `JPG, PNG o WebP, hasta 10 MB.`; a pending image shows `Se aplica al guardar.` Preview labels `Costo de producción`, `2x`, `3x`, `4x`; with an input missing or invalid, the hint `Completá impresora, filamento, gramos y minutos para ver el costo.` |
+| Quote modal | Title `Presupuesto PDF` with the part name below it. Labels `Cliente (opcional)`, `Precio` (tier buttons `2x`, `3x`, `4x`, `Otro precio`), `Precio unitario ($)` (only for `Otro precio`), `Cantidad`, `Descuento (%)`; preview rows use the §4.4 table labels |
+| Delete confirmation | Title *"¿Eliminar «{part_name}»?"*, text *"Se borra el trabajo y su imagen. No se puede deshacer."*, buttons **Cancelar** / **Eliminar** |
+| Catalog modals | Titles `Nueva impresora` / `Editar impresora` / `Nuevo filamento` / `Editar filamento`. Printer labels `Nombre`, `Potencia (W)`, `Desgaste ($/h)`; filament labels `Material`, `Color`, `Marca`, `Precio ($/kg)` |
+| Catalog tables | Headers as in the column lists above (`Nombre`, `Potencia`, `Desgaste`, `Material`, `Color`, `Marca`, `Precio`, `Estado`, `Acciones`); badges `activo` / `inactivo`; empty *"Todavía no cargaste impresoras."* / *"Todavía no cargaste filamentos."* |
+| Success notifications | Job created *"Impresión registrada."*; job edited *"Cambios guardados."*; job deleted *"Trabajo eliminado."*; PDF *"Presupuesto descargado."*; printer/filament saved *"Impresora guardada."* / *"Filamento guardado."*; deactivated *"Impresora desactivada."* / *"Filamento desactivado."*; reactivated *"Impresora reactivada."* / *"Filamento reactivado."* |
+| Validation (by Pydantic `type`, shown under the field) | `missing`, `string_too_short`: *"Completá este campo."* (`printer_id` / `filament_id`: *"Elegí una opción."*); `string_too_long`: *"Máximo {max_length} caracteres."*; `greater_than` (`gt 0`): *"Tiene que ser mayor que 0."*; `greater_than_equal`: *"No puede ser negativo."* when `ge` is `0`, else *"Tiene que ser al menos {ge}."*; `less_than_equal`: *"El máximo es {le}."* (`le` per field, below); `int_type`, `finite_number`, `decimal_parsing`: *"Ingresá un número válido."*; `timezone_aware`: *"Ingresá una fecha válida (dd/mm/aaaa)."*; `unit_price_not_allowed`: *"El precio unitario solo se usa con Otro precio."* |
+| `ErrorCode` messages | `inactive_printer`: *"Esa impresora está inactiva. Elegí una activa."*; `inactive_filament`: *"Ese filamento está inactivo. Elegí uno activo."*; `failure_reason_required`: *"Contá qué falló para guardar una impresión fallida."*; `printed_at_in_future`: *"La fecha y hora no pueden ser posteriores a ahora."*; `failed_job_quote`: *"No se puede cotizar una impresión fallida."*; `zero_unit_price`: *"El precio unitario es $ 0. Elegí otro precio para cotizar."*; `invalid_image`: the §1.1 text |
+| Unexpected error (notify) | *"Algo salió mal. Probá de nuevo."* |
+| `/login` | Title `PrintLog 3D`; labels `Usuario`, `Contraseña`; button **Ingresar** |
+| Status texts | Filter **Todos**, `OK`, `FAILED`; status badges and the job-modal status options show `OK` / `FAILED` as is |
+
+`{le}` in *"El máximo es {le}."*, by field (the map lives in `ui/messages.py`): `grams_used` `5.000,0 g`; `print_time_minutes` `20.160 min`; `power_watts` `5.000 W`; `wear_cost_per_hour` `$ 100.000`; `price_per_kg` `$ 2.000.000`; `unit_price` `$ 300.000.000`; `quantity` `1.000`; `discount_percent` `100`.
 
 ---
 
@@ -577,6 +606,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * es-AR input parsing: every row of the §5 reference table, for both `parse_decimal()` and `parse_int()`.
     * Duration (`45`, `120`, `135`, `20160`) and grams (`27.2`, `1500.0`) display formats.
     * Catalog sort key: case and accents ignored (`"ábaco"` < `"Bambu"` < `"zeta"`).
+    * `failure_reason` preview helper (D12): 20, 60 and 61 characters (only 61 gets `…`) and a two-line reason (collapsed to one line).
   * **Errors:** every `ErrorCode` member, plus `not_found` and the generic unexpected-error message, has a Spanish message in `ui/messages.py`.
   * **UI helpers:** the in-flight guard runs the wrapped action once when two calls run concurrently (§5); date/time parsing; the grams "¿Quisiste decir…?" check.
   * **Database:** `Decimal` round-trip of `grams_used`; SQLite foreign-key enforcement; `UTCDateTime` round-trip returns aware UTC (§1.3); the longest possible `filament_label_snapshot` (204 characters) fits its column.
@@ -627,8 +657,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   3. Typing `20.000` in a price field shows `= $ 20.000` and saves `20000`; typing `27.32` in grams shows *"Usá coma para los decimales (ej.: 27,32)."* and does not save.
   4. Images: upload one; a file over 10 MB shows the image error message; **Quitar imagen** → **Cancelar** keeps the saved image, **Quitar imagen** → **Guardar** removes it; cancelling the modal leaves no new file in `data/uploads`.
   5. Replacing an image updates the thumbnail without a manual refresh.
-  6. Inactive catalog items appear at the bottom of `/catalogs`, and an unchanged inactive item stays selected as `(inactivo)` when editing a job.
-  7. With no active printer or filament, the dashboard shows the *"Necesitás al menos…"* message, the **Ir a Catálogos** button, and a disabled **Nueva impresión**; with catalogs but no jobs, the empty state.
+  6. Inactive catalog items appear at the bottom of `/catalogs`, and an unchanged inactive item stays selected as `(inactivo)` when editing a job. Active rows show `activo` and **Desactivar**; an empty catalog shows its empty message; each catalog action shows its positive notify.
+  7. With no active printer or filament, the dashboard shows the *"Necesitás al menos…"* message, the **Ir a Catálogos** button, and a disabled **Nueva impresión**; with catalogs but no jobs, the empty state. The list shows the *Impresora* column, a `FAILED` row's reason line, and the placeholder for a job without image; two printers with the same name show the same name (accepted, §8). In a 1280 px wide window, a job with a 150-character part name and a 204-character filament label shows every column without horizontal scroll.
   8. Double-clicking **Guardar** quickly creates a single job; saving a job with a large photo (≥ 20 MP) does not freeze a second open tab.
   9. Quote PDF download with discount; a job without an image produces a PDF with no empty image space.
   10. Delete confirmation; deleting a job in one tab and then trying to edit it in another shows the "ya no existe" message and refreshes the list.
@@ -643,6 +673,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
 * Multi-user roles and self-registration; user-management UI (users are managed via CLI in the MVP).
 * Splitting a print job into multiple parts (e.g., box, board, pieces) and/or multiple filaments, with grams and time summed per job (`job_parts`).
 * Multiple images per job; HEIC support (`pillow-heif`); drag-and-drop image input.
+* Narrow-screen and mobile layouts, and phone access over the local network (the MVP is desktop only, decision D11).
 * **Cut on day 0 (v1.6):**
   * Clipboard image paste (Ctrl+V, the **Pegar imagen** button, the websocket transport, and the `/ui/paste-image` fallback). If added later, it should send the blob with `fetch` POST instead of over the websocket.
   * Reading the NiceGUI session from the image route (the MVP uses signed URLs).
@@ -668,6 +699,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Two tabs edit the same job:* last write wins on the fields each save changes (`diff_job_form()`), with no conflict detection; a tab acting on a deleted job gets `not_found` (§1.1) (`M3.5c`).
   * *Port in use or a second instance:* `uvicorn` fails to bind and the process exits non-zero with its own error; two instances on one database are unsupported (`M1.1c`).
   * *DST gaps and overlaps in `TIMEZONE`:* the default zone has no DST; for a zone that has it, a local `printed_at` is converted with `zoneinfo` and `fold=0` (a time in a gap moves forward, an ambiguous time is the first occurrence); no error (`M3.5a`).
+  * *Two printers (or filaments) with the same name in the job list:* rows show only the snapshot name (`printer_name_snapshot`, `filament_label_snapshot`), without the selectors' `(#id)` suffix, so their jobs look the same; the owner avoids duplicate names if that matters (`M3.4`, manual item 7).
+  * *Catalog action already done in another tab:* deactivating an inactive item (or reactivating an active one) is an idempotent no-op (§3.2), and the UI still shows the action's positive notify (`M2.2`).
   * *Relative, missing, or unwritable `PRINTLOG_HOME`:* a relative value is resolved against the current working directory once at startup; a directory that does not exist or cannot be written exits `1` with one line naming `PRINTLOG_HOME`, no traceback (`M1.1a`).
 * `Dockerfile`, `docker-compose.yml` with PostgreSQL, CI/CD beyond the basic MVP test workflow, public deployment, observability, alerting, and on-call response: scorecard criteria 7–12, later course modules (decisions D1, D2; see *Production roadmap (after the MVP)*).
 
@@ -787,6 +820,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Depends on:* `M1.1`.
   * *Acceptance Criteria:*
     * `services/errors.py` (`ErrorCode`, `NotFoundError`, `DomainError` with the fixed code → field table) and the `ui/messages.py` skeleton.
+    * `ui/messages.py` holds the *Validation*, `ErrorCode`, *Unexpected error* and `/login` rows of §5 *UI texts* verbatim, with the `{le}` field map.
     * **CLI:**
       * `create-admin` and `set-password` work with `argon2-cffi`, with the `argparse` interface, output, and exit codes of §1.1 *CLI interface*. They apply migrations first and do not require web secrets.
       * Passwords are read via `getpass` (with confirmation) or `PRINTLOG_PASSWORD` (min. 10 characters; empty counts as set).
@@ -814,7 +848,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Acceptance Criteria:*
     * `ui/formatting.py`: grams (`27,2 g`), duration (`45 min`, `2 h`, `2 h 15 min`, `336 h`), dates (`dd/mm/aaaa HH:mm` in `TIMEZONE`), and the selector label builder (`(#id)`, `(inactivo)`); money display re-exports the `M3.1` currency formatter (no second implementation).
     * `ui/inflight.py`: the in-flight guard of §5.
-  * *Tests:* the formatter and label unit tests of §7; the concurrent in-flight-guard test.
+    * `ui/formatting.py`: the `failure_reason` preview helper of §5 (D12).
+  * *Tests:* the formatter and label unit tests of §7, including the `failure_reason` preview helper; the concurrent in-flight-guard test.
 * **M2.1 — Printer & Filament Schemas & Services:**
   * *Read first:* §1.1 *Validation Boundary*, §3.1, §3.2, §5 *Catalog ordering*.
   * *Context:* Implement validation and business logic for printers and filaments (models already exist from `M1.1b`).
@@ -830,6 +865,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Acceptance Criteria:*
     * `/catalogs` supports creating, editing (also inactive items), deactivating, and reactivating printers and filaments, with the columns of §5.
     * Inactive items are at the bottom (greyed, `inactivo` badge, **Reactivar** button) and hidden from new-job selectors.
+    * Active items show the `activo` badge and **Desactivar**; every row has **Editar**; an empty catalog shows its empty message; the catalog texts and success notifications of §5 *UI texts*.
     * Numeric inputs use the es-AR parser (`parse_decimal()` / `parse_int()`, with the message precedence of §5) with the interpreted-value helper (`ui/parsing.py`).
     * Validation errors are shown in Spanish (`ui/messages.py`), inline or as notify per §1.1.
     * Create/edit in a modal dialog.
@@ -890,7 +926,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Depends on:* `M2.2`, `M3.3`.
   * *Acceptance Criteria:*
     * `/` renders jobs by `printed_at DESC, id DESC` from the job service, up to 200, with the *"Mostrando los 200 trabajos más recientes."* note when more exist (§5).
-    * Shows snapshot names/labels and thumbnails loaded via signed image URLs, with a placeholder on a missing file, using the `M2.0` formatters.
+    * Shows snapshot names/labels and thumbnails loaded via signed image URLs, with one placeholder for a job without image or with a missing file, using the `M2.0` formatters.
+    * The columns of §5, including *Impresora* (`printer_name_snapshot`) and the D12 failure line on `FAILED` rows; long text wraps per §5 *Text in the job list*; headers and labels from §5 *UI texts*.
     * Filters by **Todos**/`OK`/`FAILED`; reloads keep the filter.
     * Shows the states of §5 in priority order: *"Necesitás al menos…"* when no active printer or filament exists, otherwise the empty state with a **Nueva impresión** button when no jobs match.
     * Thumbnails use `loading="lazy"`.
@@ -905,7 +942,8 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
     * **Live preview:** computes cost and tiers via `pricing.compute_job_costs()` (the same function as the save path), shows `—` while inputs are incomplete or invalid, and `—` for the tiers on `FAILED`.
     * **Inputs:** es-AR numeric parsing with interpreted-value helpers, the duration helper, the grams "¿Quisiste decir…?" hint, the `printed_at` date and time inputs with their parse messages (§5), the defaults of §5, and the selectors with the `M2.0` label builder (duplicates as `(#id)`, unchanged inactive item as `(inactivo)`).
     * Validates and trims the `FAILED` reason.
-    * Edit sends only changed fields (`diff_job_form()`).
+    * Edit sends only changed fields (`diff_job_form()`); empty selectors and empty optional fields are omitted from the schema input (§5).
+    * Success notifications *"Impresión registrada."* (create) and *"Cambios guardados."* (edit); a no-op save shows none.
     * **Snapshots and errors:** preserves or updates snapshots according to the spec, and shows errors in Spanish per §1.1, including the `not_found` message with a list refresh.
     * Mutating handlers use `@require_user`, the in-flight guard (the modal closes before the guard is released), and `run.io_bound` (§5).
     * Manual: checklist items 3 (grams part), 6 (job part), and 8 (double-click part), with a run-log row.
@@ -924,7 +962,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Read first:* §5 *Row Actions*; §3.2 *Print jobs*.
   * *Context:* Delete with confirmation.
   * *Depends on:* `M3.5a`.
-  * *Acceptance Criteria:* deleting requires confirmation, removes the job and its image, and reloads the list; a job already deleted in another tab shows the `not_found` message. Manual: checklist item 10, with a run-log row.
+  * *Acceptance Criteria:* deleting requires confirmation (texts of §5 *UI texts*), removes the job and its image, reloads the list, and shows *"Trabajo eliminado."*; a job already deleted in another tab shows the `not_found` message. Manual: checklist item 10, with a run-log row.
   * *Tests:* covered by the job-service delete integration test (`M3.3a`); the UI part (confirmation, stale-tab `not_found`) is checked only by manual item 10.
 
 ### M4 — Quote PDF & MVP Closeout
@@ -949,7 +987,7 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * *Context:* Trigger and download quote PDFs from the dashboard and verify all MVP completion criteria.
   * *Depends on:* `M2.0`, `M3.4`, `M3.5`, `M4.1`.
   * *Acceptance Criteria:*
-    * The quote modal (defaults of §5) validates quantity and integer discount bounds, calculates the live total with discount via `compute_quote()` (`—` on invalid input), and downloads the `.pdf` with NiceGUI's download API (in-flight guard, `run.io_bound`).
+    * The quote modal (defaults of §5) validates quantity and integer discount bounds, shows the live preview rows with the §4.4 labels via `compute_quote()` (`—` per §5), shows the tier buttons with their prices and **Otro precio**, sends `unit_price` only for `custom`, shows *"Presupuesto descargado."*, and downloads the `.pdf` with NiceGUI's download API (in-flight guard, `run.io_bound`).
     * The manual checklist meets the run and re-run rules of §7 (item 9 included), and the closeout Windows `uv run pytest` run is recorded.
     * `README.md` gets screenshots of the dashboard, the job modal, and a quote PDF.
     * UI test (5) of §7 passes.
@@ -1063,3 +1101,6 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * r5: backlog: `JobState` dataclass in M3.1; M1.1c records the reset fixture and the chosen path, M1.2b covers the second fallback; M4.2 a/b PRs (`Refs`/`Closes`) at 1.5 + 2 h, tracker evidence excludes M4.2; M1.1c 4 h; total ~50.5 h; M2.0 depends only on M3.1; M3.3b `500` body; M3.5c test owner; `services/auth.py` and `services/user.py` in M1.2a
   * r6 (post-review fixes): one explicit `bootstrap()` order (logging first; a short secret exits before `.env` is written; then generation, validation, directories, migrations, admin seeding); `database.reset_engine()` called by the autouse `settings` fixture before and after each test.
   * Definition of Ready fixes: 3-line *Goal* and the four *MVP features* with Given/When/Then in the header; *Accepted edge cases* list in §8 with a default for each of the five edge cases the review rounds left open.
+  * Job list: §5 columns now include the printer name (`printer_name_snapshot`), matching the §3.1 snapshot note; found while building the clickable prototype.
+  * UI prototype gaps (owner decisions D11, D12): desktop-only target from 1280 px (mobile layouts and LAN access moved to §8); `FAILED` rows show the first 60 characters of `failure_reason` below the badge; one placeholder for a job without image or with a missing file; the quote preview shows the §4.4 table rows and `custom` is labelled **Otro precio**; success notifications; `activo` badge, **Desactivar** button and empty messages on `/catalogs`; new §5 *UI texts* table (labels, titles, notifications, validation and `ErrorCode` messages, unexpected error) that `ui/messages.py` copies verbatim; accepted edge case for duplicate names in the job list.
+  * Spec-review round 7 fixes: the UI rules wired into §10 tasks (M1.2a, M2.0, M2.2, M3.4, M3.5a, M3.5c, M4.2), §7 tests and checklist items 6–7; empty selectors omitted from schema input (`missing` → *"Elegí una opción."*); `unit_price` sent only for `custom`; `{le}` per-field map; job-list text wrapping and the 1280 px check; `Descuento` row with an invalid discount; shorter unexpected-error text; `/login` and status texts; scrolling job modal with a fixed action row; success notify after the list reload; accepted edge case for a catalog action already done in another tab; **Editar** / **Eliminar** names.
