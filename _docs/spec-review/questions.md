@@ -76,3 +76,9 @@ Source findings: spec F-M7, backlog M-7. All high findings in round 2 were fixab
     - (a) Accept ~50 h (~13 days at 4 h/day), with checkpoint 2 moved to day 11.
     - (b) Keep ~47 h and apply contingency cut A (image edge cases: MPO, animated, 16-bit grayscale → `invalid_image`) on day 0. That saves about 1.5–2 h.
     - **Recommendation: (a).** It is +2 h on a course project. Cut A removes behavior that phones produce (MPO), and A–C stay available as contingency.
+
+## Round 4 — answered 2026-12-02 (see `decisions.md` D9)
+
+Source finding: spec F-H2 (round 4).
+
+11. **`pytest-asyncio` for NiceGUI's `User` plugin.** §7 says `pytest-asyncio` is not added, and D3 said "no new dependency", but the `nicegui.testing` user plugin likely requires it. Recommendation: allow it as a dev-only dependency with `asyncio_mode = "strict"`. **Answer: allowed as a test-only dependency.**

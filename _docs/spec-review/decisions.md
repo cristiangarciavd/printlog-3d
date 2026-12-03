@@ -15,3 +15,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Round 2 (answered 2026-12-02)
 
 - **D8 — Budget (Q10):** option (a). The MVP budget is **~50 h over ~13 working days** at ~4 h/day (task estimates total ~49 h). Checkpoint 1 stays at day 6; checkpoint 2 moves to **day 11**. Contingency cuts A–C stay contingent (not applied on day 0).
+
+## Round 4 (answered 2026-12-02)
+
+- **D9 — `pytest-asyncio` (Q11):** allowed as a **test-only** (dev dependency group) dependency, for NiceGUI's `User` plugin; `asyncio_mode = "strict"`, so only tests that opt in run under it. Runtime dependencies stay unchanged; this amends D3's "no new dependency".
