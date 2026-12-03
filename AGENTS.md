@@ -14,7 +14,7 @@
 # Documents
 
 - `_docs/spec/index.md` - spec header and the list of spec files; read only the files a task needs
-- `_docs/spec/acceptance-cases.md` - Given/When/Then cases; read only the cases of your task
+- `_docs/spec/acceptance-cases.md` - index of the Given/When/Then cases: feature -> file in `_docs/spec/acceptance/`, id range; read only your task's feature file
 - `_docs/spec-review/decisions.md` - owner decisions (D1...); do not re-raise them
 - `_docs/process.md` - how work is organized
 - `_docs/task-template.md` - the shape every issue follows

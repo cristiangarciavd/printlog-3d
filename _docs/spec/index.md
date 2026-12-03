@@ -45,4 +45,5 @@ Section numbers stay in the headings, so `§` references work across files. File
 | `changelog.md` | §11 history v1.0–v1.4 (not normative) |
 | `changelog-v1.5-v1.8.md` | §11 history v1.5–v1.8 (not normative) |
 | `changelog-reviews.md` | §11 spec-review rounds (not normative) |
-| `acceptance-cases.md` | Given/When/Then cases per feature (F1–F17) and task |
+| `acceptance-cases.md` | Index of the Given/When/Then cases: conventions, feature (F1–F17) -> file, id range |
+| `acceptance/f<NN>-<feature>.md` | The cases of one feature, with their task and spec reference |
