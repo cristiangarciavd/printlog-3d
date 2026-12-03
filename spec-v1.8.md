@@ -497,7 +497,7 @@ All visible text is in Spanish (es-AR).
    * **Job list:**
      * Ordered by print date, newest first (`printed_at DESC, id DESC`).
      * **List limit (no pagination in the MVP, §8):** the list shows the `200` most recent jobs matching the filter. When more exist, a note below the list says *"Mostrando los 200 trabajos más recientes."* After a save or delete (or a `not_found` reload), the list reloads keeping the current status filter. The job service provides `list_jobs(db, status, limit=200)` and `count_jobs(db, status)`.
-     * Columns: thumbnail (placeholder if the image file is missing), print date, part name, filament summary (snapshot), grams, duration, status (`OK`/`FAILED`), `production_cost`, and `2x/3x/4x` prices (or `—` when `FAILED`).
+     * Columns: thumbnail (placeholder if the image file is missing), print date, part name, printer name (`printer_name_snapshot`), filament summary (snapshot), grams, duration, status (`OK`/`FAILED`), `production_cost`, and `2x/3x/4x` prices (or `—` when `FAILED`).
      * Filter by status: **Todos**, `OK`, `FAILED`. Every page load starts on **Todos**; the filter is kept only across in-page reloads (save, delete, `not_found`), not across a browser reload.
      * Thumbnails use `<img loading="lazy">` with the signed image URL (§1.1 *Serving*); they are the stored 1600 px JPEGs (separate thumbnail files are post-MVP).
      * **States (in priority order):**
@@ -1063,3 +1063,4 @@ The MVP has **no REST API** (moved to §8, cut on day 0 in v1.7). FastAPI hosts 
   * r5: backlog: `JobState` dataclass in M3.1; M1.1c records the reset fixture and the chosen path, M1.2b covers the second fallback; M4.2 a/b PRs (`Refs`/`Closes`) at 1.5 + 2 h, tracker evidence excludes M4.2; M1.1c 4 h; total ~50.5 h; M2.0 depends only on M3.1; M3.3b `500` body; M3.5c test owner; `services/auth.py` and `services/user.py` in M1.2a
   * r6 (post-review fixes): one explicit `bootstrap()` order (logging first; a short secret exits before `.env` is written; then generation, validation, directories, migrations, admin seeding); `database.reset_engine()` called by the autouse `settings` fixture before and after each test.
   * Definition of Ready fixes: 3-line *Goal* and the four *MVP features* with Given/When/Then in the header; *Accepted edge cases* list in §8 with a default for each of the five edge cases the review rounds left open.
+  * Job list: §5 columns now include the printer name (`printer_name_snapshot`), matching the §3.1 snapshot note; found while building the clickable prototype.
