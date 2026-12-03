@@ -26,5 +26,5 @@
     * The manual checklist meets the run and re-run rules of §7 (item 9 included), and the closeout Windows `uv run pytest` run is recorded.
     * `README.md` gets screenshots of the dashboard, the job modal, and a quote PDF.
     * UI test (5) of §7 passes.
-    * Tracker evidence (decision D4): checked before the closeout PR for every §10 issue except `M4.2` (evidenced by the closeout PR itself): is closed by a merged PR that references it, and each has an implementer comment; the DoD table links the board.
+    * Tracker evidence (decision D4): checked before the closeout PR for every §10 issue except `M4.2` (evidenced by the closeout PR itself): is closed by a merged PR that references it, and each has an Engineer start comment; the DoD table links the board.
     * `_docs/process.md` contains a DoD table: one row per *Definition of Done* item with its evidence (CI run link, run-log row, or file path); every row is filled.
