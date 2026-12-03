@@ -26,3 +26,9 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 - **Hours:** the owner confirms ~4 h/day over 13 working days for the ~50.5 h estimate.
 - **Decisions D1–D9:** reviewed and confirmed by the owner (a second read is planned).
 - **UI prototype:** in progress in a separate session, built from §5; not a blocker for M0.1–M3.3, which have no screen design beyond the walking skeleton.
+
+## UI prototype gaps (answered 2026-12-03)
+
+- **D11 — Target screen:** desktop only, from 1280 px wide. The app listens on `127.0.0.1`, so phones cannot reach it; narrow-screen and mobile layouts and LAN access are post-MVP (§8). The prototype's mobile frame is a reference for later, not an MVP screen.
+- **D12 — Failure reason in the job list:** `FAILED` rows show `failure_reason` as a second line below the status badge (first 60 characters, `…` when longer). `notes` stay out of the list.
+- **Approval:** spec changes from the prototype go through one `spec-reviewer` round, then the owner approves the PR before it is merged.

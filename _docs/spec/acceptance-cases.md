@@ -8,7 +8,7 @@ round-5 list. Earlier IDs are kept. Task names follow the current §10 backlog. 
 `/login` prefix, the `JobState` dataclass, `services/auth.py` and `services/user.py`, the M4.2 a/b PRs, and the closed
 dependency list with `pytest-asyncio`. It also updates rows whose rule changed (trap `.env`, `tests/ui` marker, image
 route `id` signature, `500` body, `Closes`/`Refs`). **Every §10 task has at least one row** (`scripts/create_issues.py`
-fails on a task with no rows).
+fails on a task with no rows). Rows marked *(ui)* come from the UI prototype gaps (decisions D11, D12, §5 *UI texts*).
 
 Every case below has an expected result that the spec or an owner decision fixes. Cases where a rule is missing are
 listed only in the round's review (`_docs/spec-review/round-N/acceptance.md`, section "Unresolvable cases"). They are
@@ -109,6 +109,8 @@ Conventions:
 | AC-CAT-18 | M2.0, M3.5a | Job whose printer `"Bambu"` (#1) is inactive, another active `"Bambu"` (#2) | Open the edit modal | Selector shows `"Bambu (#1) (inactivo)"` and `"Bambu (#2)"` | §5 *Duplicate names* |
 | AC-CAT-19 | M2.1 | `PrinterUpdate` / `FilamentUpdate` | `name: null` / `price_per_kg: null` | Rejected (`missing`) on that field | §3.1 |
 | AC-CAT-20 | M2.2 | `/catalogs` | View | Printers: name, power (`W`), wear (`$/h`), status, actions. Filaments: material, color, brand, price (`$/kg`), status, actions. Create and edit use one modal per catalog | §5 |
+| AC-CAT-21 *(ui)* | M2.2 | No printers / no filaments | Open `/catalogs` | *"Todavía no cargaste impresoras."* / *"Todavía no cargaste filamentos."* in the table area; **Nueva impresora** / **Nuevo filamento** above the table | §5 |
+| AC-CAT-22 *(ui)* | M2.2 | Active printer | View `/catalogs`, then **Desactivar** | Row shows the `activo` badge, **Editar** and **Desactivar**; after deactivating: notify *"Impresora desactivada."*, row moves to the bottom with `inactivo` and **Reactivar** | §5 |
 
 ## F5. Pricing & snapshots — §4.1–§4.3
 
@@ -185,6 +187,9 @@ Conventions:
 | AC-DSH-12 | M3.4 | No active printer and no jobs | Open `/` | Only the *"Necesitás al menos…"* state (priority 1); the empty-state message is not shown | §5 *States* |
 | AC-DSH-13 | M3.4, M3.5a | Filter `FAILED` selected | Create an `OK` job | The list reloads keeping `FAILED`; the new job is not listed | §5 |
 | AC-DSH-14 *(r3)* | M3.4 | Filter `FAILED` selected | Open `/` in a new tab, or reload the browser | The filter is **Todos** (every page load starts on Todos) | §5 *Filter by status* |
+| AC-DSH-15 *(ui)* | M3.4 | OK job printed on `"Bambu Lab A1"`, printer later renamed | View row | `Impresora` column (between `Pieza` and `Filamento`) shows `printer_name_snapshot` `"Bambu Lab A1"` | §3.1, §5 |
+| AC-DSH-16 *(ui)* | M2.0, M3.4 | `FAILED` jobs with a 75-character and a 20-character `failure_reason`; an `OK` job | View rows | Second line below the badge: first 60 characters + `…` / the full 20 characters; the `OK` row has no second line | §5, D12 |
+| AC-DSH-17 *(ui)* | M3.4 | Job without image | View row | The same placeholder thumbnail as a missing file | §5 |
 
 ## F8. Images — §1.1 *Images*
 
@@ -275,6 +280,7 @@ Conventions:
 | AC-QTE-26 | M4.2 | Quote modal, `custom`, price `1.500,5` | View live total, quantity 1 | Unit price rounded up to `1501`; live total `$ 1.501` | §3.1, §5 |
 | AC-QTE-27 *(r3)* | M4.2 | Quote modal open for an OK job | In another tab the job is (a) changed to `FAILED`, or (b) deleted; then **Descargar** | (a) `failed_job_quote` notify, no download; (b) *"Este elemento ya no existe. Se actualizó la lista."*, the modal closes and the list reloads; no download | §5 *Quote PDF*, §1.1 |
 | AC-QTE-28 *(r3)* | M4.2 | Quote modal open for the AC-PRC-01 job (`3x` = `1977`) | In another tab the job's grams are edited so `price_3x` becomes `2100`; then **Descargar** | The PDF uses the stored value at download time: `Precio unitario $ 2.100` | §5 *Quote PDF* |
+| AC-QTE-29 *(ui)* | M4.2 | OK job of §4.3 (`price_3x 1977`) | Open the quote modal; set quantity `4`, discount `10`; then discount `0` | Tier buttons `2x` `$ 1.318`, `3x` `$ 1.977`, `4x` `$ 2.636`, `Otro precio`; preview rows `Cantidad 4`, `Precio unitario $ 1.977`, `Subtotal $ 7.908`, `Descuento (10 %) −$ 790`, `Total $ 7.118`; with discount `0` the `Descuento` row disappears | §4.3, §5 |
 
 ## F12. Error display — §1.1 *Error Model*
 
@@ -285,6 +291,7 @@ Conventions:
 | AC-ERR-03 | M3.5a, M4.2 | An error without a field (e.g., `failed_job_quote`, unexpected error) | Action | `ui.notify(type="negative")` | §1.1 |
 | AC-ERR-04 | M1.2a | Each `ErrorCode` | Raise `DomainError` | Fields: `inactive_printer` → `printer_id`, `inactive_filament` → `filament_id`, `failure_reason_required` → `failure_reason`, `printed_at_in_future` → `printed_at`, `invalid_image` → `image`, `failed_job_quote` → `None`, `zero_unit_price` → `None`; `DomainError` rejects a plain string code (e.g., `"failure_reason_required"` instead of `ErrorCode.FAILURE_REASON_REQUIRED`) | §1.1 |
 | AC-ERR-05 | M3.5a | Service raises an unexpected exception during save | Save | Generic unexpected-error message (Spanish) as a notify; modal stays open | §1.1 |
+| AC-ERR-06 *(ui)* | M3.5a | Job modal | Create a job; open it again and **Guardar** without changes | Notify *"Impresión registrada."*; the second save closes the modal with no notification | §5 *Success notifications* |
 
 ## F13. First run with one command (decision D6) — §1.1 *Single-Command Startup*
 
