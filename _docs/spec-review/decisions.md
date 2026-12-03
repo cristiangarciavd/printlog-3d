@@ -19,3 +19,10 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Round 4 (answered 2026-12-02)
 
 - **D9 — `pytest-asyncio` (Q11):** allowed as a **test-only** (dev dependency group) dependency, for NiceGUI's `User` plugin; `asyncio_mode = "strict"`, so only tests that opt in run under it. Runtime dependencies stay unchanged; this amends D3's "no new dependency".
+
+## Definition of Ready (confirmed 2026-12-03)
+
+- **D10 — Accepted edge cases:** the five defaults in §8 *Accepted edge cases* are approved as written (catalog values at save time; last write wins between tabs; `uvicorn`'s own error on a busy port; `zoneinfo` with `fold=0`; `PRINTLOG_HOME` relative → resolved once, missing or unwritable → exit `1`).
+- **Hours:** the owner confirms ~4 h/day over 13 working days for the ~50.5 h estimate.
+- **Decisions D1–D9:** reviewed and confirmed by the owner (a second read is planned).
+- **UI prototype:** in progress in a separate session, built from §5; not a blocker for M0.1–M3.3, which have no screen design beyond the walking skeleton.
