@@ -1,0 +1,75 @@
+## 7. Testing Strategy (`uv run pytest`)
+
+* **No External Services:** Runs offline with `uv run pytest`.
+* **CI:** `.github/workflows/tests.yml` runs on every `pull_request` and on `push` to `main`, with `uv sync --locked` and the `uv` cache, and runs the suite on `ubuntu-latest` (Python 3.12). Branch protection on `main` requires this check. Windows CI is post-MVP (§8). Windows is verified by a **manual** `uv run pytest` run **on the M1.1c PR branch, before merge** (to surface path, file-locking, and `tzdata` issues early) and again before closing the MVP; both runs are recorded in the run log of `_docs/process.md`.
+* **Test Database & Uploads Isolation (`tests/conftest.py`):**
+  * Uses a per-test SQLite database (in-memory with `StaticPool` or a temporary file) with `Base.metadata.create_all` / `drop_all`, exposed as a `db` fixture (a `Session`). Services are tested by passing that session directly.
+  * An `engine` fixture builds the test engine and replaces the one cached by `database.get_engine()` (`monkeypatch`), so `get_db`, `db_session()`, and services all use the test database; `app.dependency_overrides` is not needed. The `TestClient` uses the module-level `app` (§1.1 *App lifecycle*) through **one session-scoped** `client` fixture (`with TestClient(app)` entered once), so NiceGUI's startup hooks run once per test session.
+  * Async tests use `@pytest.mark.anyio` (the `anyio` pytest plugin ships with `anyio`, already installed through Starlette). `pytest-asyncio` is a **test-only** dependency (dev dependency group, decision D9), present only because NiceGUI's `User` plugin needs it, with `asyncio_mode = "strict"` so it never picks up tests that did not opt in, and `asyncio_default_fixture_loop_scope = "function"`. Every module in `tests/ui/` sets `pytestmark = pytest.mark.asyncio` (the plugin's `user` fixture is a pytest-asyncio fixture); every other async test keeps `@pytest.mark.anyio`.
+  * Points `UPLOAD_DIR` to `tmp_path`, so test uploads never touch `data/uploads`.
+  * Settings are overridable per test only through the `settings` fixture (environment variables + `get_settings.cache_clear()`, with `PRINTLOG_HOME` always in `tmp_path`, §1.1 *Settings access*), including the "trap `.env`" test. The fixture also calls `database.reset_engine()` before and after each test, so no file-backed engine (from `bootstrap()` or the CLI) outlives its test or keeps a SQLite file in `tmp_path` locked on Windows; the `engine` fixture still replaces the cached engine for service tests.
+  * At module top level (test modules import `printlog.main`, and therefore `nicegui`, at collection time, before any `tmp_path` exists), sets `PRINTLOG_HOME` and `NICEGUI_STORAGE_PATH` to `tempfile.mkdtemp()` directories and the dummy web secrets, so the developer's `.env` is never read even at import; the `settings` fixture is **autouse**, so tests never write to the developer's `.nicegui/`.
+* **Time:** tests that depend on the current time patch `services/clock.now()`; no sleeping and no real-clock waits.
+* **Migration Test:** One test runs `alembic upgrade head` on a temporary SQLite file and asserts there are no differences between the migrated schema and the models (`alembic.autogenerate.compare_metadata`).
+* **Unit Tests (`tests/unit/`):**
+  * **Pricing & snapshots:**
+    * Cost and snapshot rules, including the official numerical example and the six-snapshot capture/preservation/recapture rules.
+    * Status transitions on the merged state (§4.2), including `failure_reason_required` with the same `type`/`loc` on create and on update.
+    * Maximum-bounds test (`price_4x` fits in a 32-bit `Integer`).
+    * **Preview = saved:** parametrized over the three snapshot scenarios of §4.2 (create, edit with the same printer and filament, edit with a changed printer or filament), the output of `compute_job_costs()` equals the values persisted by the job service.
+    * The quote live total (`compute_quote()`) equals the total printed in the PDF.
+  * **Validation, rounding & quotes (on the Pydantic schemas):**
+    * Rounding-up rules and the order of checks (every §3.1 example, including float inputs `27.3` → `27.3`, `27.19` → `27.2`, `0.3` → `1` for money, and `5000.01` → error).
+    * Strict integers (`4.0`, `"4"` rejected), including `discount_percent = 12.5`.
+    * Unknown fields → `extra_forbidden`.
+    * Non-numeric and non-finite values (`NaN`, `Infinity`, `"NaN"`, `"1e999999"`, `"abc"`) → `ValidationError` with the types of §3.1, never another exception.
+    * Raw lower-bound errors use `greater_than_equal` / `greater_than` (not `value_error`).
+    * Quote input bounds and discount math (`10%` -> `$ 7.118` and `100%` -> `$ 0`); `custom` without `unit_price` → `missing`; `unit_price` with `"3x"` → `unit_price_not_allowed`.
+    * `printed_at`: naive value → `timezone_aware`; seconds truncated; `null` rejected.
+    * Slug rules (`"Engranaje ñandú"`, `"🙂"` → `pieza`).
+  * **Formatting & parsing:**
+    * es-AR currency formatting without OS locale dependency.
+    * es-AR input parsing: every row of the §5 reference table, for both `parse_decimal()` and `parse_int()`.
+    * Duration (`45`, `120`, `135`, `20160`) and grams (`27.2`, `1500.0`) display formats.
+    * Catalog sort key: case and accents ignored (`"ábaco"` < `"Bambu"` < `"zeta"`).
+    * `failure_reason` preview helper (D12): 20, 60 and 61 characters (only 61 gets `…`) and a two-line reason (collapsed to one line).
+  * **Errors:** every `ErrorCode` member, plus `not_found` and the generic unexpected-error message, has a Spanish message in `ui/messages.py`.
+  * **UI helpers:** the in-flight guard runs the wrapped action once when two calls run concurrently (§5); date/time parsing; the grams "¿Quisiste decir…?" check.
+  * **Database:** `Decimal` round-trip of `grams_used`; SQLite foreign-key enforcement; `UTCDateTime` round-trip returns aware UTC (§1.3); the longest possible `filament_label_snapshot` (204 characters) fits its column.
+  * **Middleware** (through the `client` fixture, so they live in `tests/integration/`): `GET /login` → `200` without a session; `GET /_nicegui_ws/socket.io/?EIO=4&transport=polling` is not redirected; `GET /` without a session → redirect to `/login`. (A stale `token_version` or an expired session cannot be built through `TestClient`, since login runs over the websocket; they are UI test (2b).)
+  * **No customer data in logs:** the marker-string test of §1.1.
+  * **First run (D6; in `tests/integration/`, since it writes files and runs migrations):** missing secrets are generated into `<PRINTLOG_HOME>/.env` (value not logged) and reused on the next run, including into an existing `.env` with no trailing newline, with CRLF line endings, or with a leading BOM; an empty `users` table with `PRINTLOG_ADMIN_USER`/`PRINTLOG_PASSWORD` creates the admin, and without them the `create-admin` command is logged; only one of the two set → `WARNING` naming the missing one; a short secret that is set still exits `1`; an unwritable `.env` exits `1` naming the file.
+  * **Logging:** each "a warning is logged" rule is asserted with `caplog` (logger name + `WARNING`).
+  * **Auth:**
+    * Password hashing and verification.
+    * `is_session_expired()`.
+    * The `@require_user` check logic, including a `token_version` mismatch after `set-password` and a deleted user row.
+  * **CLI:**
+    * `create-admin` and `set-password`, including password input via `PRINTLOG_PASSWORD`, too-short and mismatched passwords (exit `1`), an existing username on `create-admin` (exit `1`), a missing user on `set-password` (exit `1`), and `set-password` incrementing `token_version`.
+    * Username rules: lowercase storage, case-insensitive lookup, invalid usernames.
+    * Running on an empty database (the CLI applies migrations) without `SECRET_KEY`/`STORAGE_SECRET`.
+  * **Configuration:** relative paths resolve against `PRINTLOG_HOME` when the working directory is a different `tmp_path`; `config.nicegui_storage_path(home)` returns `<home>/.nicegui`; `PORT` and `SESSION_EXPIRE_MINUTES` bounds; `run()` with a 31-character `STORAGE_SECRET` exits `1` naming it (no traceback).
+  * **Images:**
+    * Validation, resize, and cleanup, including the save order (a failed commit deletes the new file).
+    * Animated image (first frame), CMYK, palette/transparent, and 16-bit grayscale PNG images, MPO accepted as JPEG.
+    * Decompression-bomb rejection.
+    * HEIC, GIF, BMP, and TIFF rejection.
+    * Save with each modal intent (`keep`, `replace`, `remove`); cancelling leaves the saved image untouched.
+    * `signed_image_url()`: valid signature accepted; wrong `job_id`, wrong `v`, tampered `sig`, and expired `exp` rejected; `exp` is stable within the same UTC day.
+  * **PDF:**
+    * `fpdf2` generation with an embedded image and the DejaVu font (PDF text extracted with `pypdf` and checked for the part name and `$ 7.118`).
+    * Maximum-length inputs with a portrait image produce exactly 1 page (§4.4).
+    * Generation **without** an image (no failure, part name and total present).
+    * Generation with a missing image file (warning logged, no failure).
+    * Generation with an emoji and a CJK character in the part name does not fail (§1.1 *PDF*).
+    * `fit_image()` with portrait, landscape, and small (not upscaled) images.
+* **Service Integration Tests (`tests/integration/`):** services against the test database, plus the image route through `TestClient`:
+  * **Catalogs:** create, update, deactivate, reactivate; catalog ordering; editing a catalog item does not change existing jobs' snapshots.
+  * **Jobs:**
+    * Create and partial update (`exclude_unset`), including status transitions; an empty update is a no-op (`updated_at` unchanged).
+    * `NotFoundError` for a missing job and for a missing referenced `printer_id`/`filament_id` (with its `loc`); `DomainError` for inactive catalog items.
+    * `printed_at` ordering, the 200-job list limit, and rejection of future dates.
+    * Trimmed `failure_reason` validation.
+    * Delete removes the image file.
+  * **Quotes:** `failed_job_quote` on a `FAILED` job; `zero_unit_price`; filename with slug and date.
+  * **Image route:** valid signed URL → `200` `image/jpeg` with `Cache-Control: private, max-age=86400`; invalid or expired `sig` → `401`; `v` not equal to the current image → `404`; missing file on disk → `404` (warning logged).

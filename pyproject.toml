@@ -1,0 +1,18 @@
+[project]
+name = "printlog"
+version = "0.1.0"
+description = "3D print job log with cost tracking and quote PDFs"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+addopts = "--import-mode=importlib"
+testpaths = ["tests"]
