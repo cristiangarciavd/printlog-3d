@@ -45,8 +45,10 @@ Configured via `pydantic-settings` (`.env` / environment variables):
 printlog-3d/
 ├── .claude/
 │   └── agents/
-│       ├── implementer.md
+│       ├── pm.md
+│       ├── software-engineer.md
 │       ├── qa-engineer.md
+│       ├── researcher.md
 │       ├── spec-reviewer.md
 │       ├── backlog-reviewer.md
 │       └── acceptance-reviewer.md
@@ -57,7 +59,8 @@ printlog-3d/
 │   └── workflows/
 │       └── tests.yml
 ├── _docs/
-│   ├── agents.md                  # agent roles, inputs/outputs, hand-offs
+│   ├── agents.md                  # pointer to team/
+│   ├── team/                      # one file per agent role (PM, Engineer, QA, Researcher)
 │   ├── spec-review/               # review rounds, questions.md, decisions.md
 │   ├── process.md
 │   ├── task-template.md

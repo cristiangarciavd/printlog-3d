@@ -18,7 +18,7 @@
 - `_docs/spec-review/decisions.md` - owner decisions (D1...); do not re-raise them
 - `_docs/process.md` - how work is organized
 - `_docs/task-template.md` - the shape every issue follows
-- `_docs/team/` - role instructions (e.g. `pm.md` for grooming)
+- `_docs/team/` - one file per role: `pm.md`, `software-engineer.md`, `qa-engineer.md`, `researcher.md`; subagents in `.claude/agents/`
 - `_docs/token-budget.md` - how to keep token use low
 - `_docs/lessons.md` - lessons learned; add one when something goes wrong
 - Task backlog: GitHub issues, grouped by milestone
