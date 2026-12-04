@@ -33,3 +33,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 - **D12 — Failure reason in the job list:** `FAILED` rows show `failure_reason` as a second line below the status badge (first 60 characters, `…` when longer). `notes` stay out of the list.
 - **D13 — Accepted edge cases added with the UI gaps:** two printers (or filaments) with the same name look the same in the job list; a catalog action already done in another tab still shows its notify. Approved together with PR #3.
 - **Approval:** spec changes from the prototype go through one `spec-reviewer` round, then the owner approves the PR before it is merged.
+
+## Grooming of #9 (decided 2026-12-03)
+
+- **D14 — Packaging:** the project is installed as a package: `[tool.uv] package = true` with a `[build-system]` on `uv_build` (editable install by `uv sync`), so `[project.scripts]` installs `printlog` and `uv run printlog` works from any working directory. The build backend is allowed despite the closed dependency list.
