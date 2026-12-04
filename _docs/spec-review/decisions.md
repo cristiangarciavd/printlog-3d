@@ -37,3 +37,8 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Grooming of #9 (decided 2026-12-03)
 
 - **D14 — Packaging:** the project is installed as a package: `[tool.uv] package = true` with a `[build-system]` on `uv_build` (editable install by `uv sync`), so `[project.scripts]` installs `printlog` and `uv run printlog` works from any working directory. The build backend is allowed despite the closed dependency list.
+
+## Prototype feedback (decided 2026-12-03)
+
+- **D15 — Recalculate with current prices (MVP, manual only):** catalog edits and `DEFAULT_KWH_COST` changes never rewrite existing jobs automatically; snapshots keep the history. `refresh_snapshots` returns to the MVP: the **Recalcular con precios actuales** checkbox in the job edit modal, plus a bulk button in the job list that recaptures snapshots and recalculates costs and prices after a confirmation. Tracked in #18 (M3); the spec changes are made while grooming it.
+- **D16 — Cost constants tab (after the MVP):** a UI tab to edit the kWh cost and other cost factors (the UI-editable `settings` table already planned for *After the MVP*). Tracked in #19.
