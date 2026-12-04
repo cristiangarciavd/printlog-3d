@@ -178,10 +178,13 @@ def test_require_web_secrets_accepts_32_chars(monkeypatch):
 
 
 def test_nicegui_storage_path_is_pure(tmp_path):
+    import subprocess
     import sys
 
     assert config.nicegui_storage_path(tmp_path) == tmp_path / ".nicegui"
-    assert "nicegui" not in sys.modules
+    # The `User` plugin imports `nicegui` in this process, so check in a fresh one.
+    code = "import sys, printlog.config; assert 'nicegui' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
 
 
 def test_isolation_without_fixtures():

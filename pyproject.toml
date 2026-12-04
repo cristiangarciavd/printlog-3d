@@ -6,21 +6,37 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1,<2",
+    "nicegui>=3,<4",
     "pydantic-settings>=2.16.4,<3",
     "sqlalchemy>=2.0,<2.1",
     "tzdata>=2026.6,<2027",
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "httpx>=0.29.0,<1",
+    "pytest",
+    # Test-only, for NiceGUI's `User` plugin (decision D9).
+    "pytest-asyncio>=1.5.0,<2",
+]
+
+[project.scripts]
+printlog = "printlog.entry:run"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14"]
+build-backend = "uv_build"
 
 [tool.uv]
-package = false
+package = true
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src"]
-addopts = "--import-mode=importlib"
+# The `User` plugin is loaded here: `pytest_plugins` only works in the rootdir conftest.
+addopts = "--import-mode=importlib -p nicegui.testing.user_plugin"
 testpaths = ["tests"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 # §1.3: `grams_used` is the only `Numeric` column; SQLite has no native DECIMAL.
 filterwarnings = [
     'ignore:Dialect sqlite\+pysqlite does \*not\* support Decimal objects natively:sqlalchemy.exc.SAWarning',
