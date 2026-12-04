@@ -1,0 +1,36 @@
+"""Shared test helpers, imported as `tests.helpers` (spec §7)."""
+
+import logging
+
+import pytest
+from nicegui.testing import User
+
+from printlog.ui import messages
+
+ANA_PASSWORD = "secreto-de-ana"
+
+
+def _record_text(record: logging.LogRecord) -> str:
+    parts = [record.getMessage(), repr(record.args)]
+    if record.exc_info:
+        parts.append(logging.Formatter().formatException(record.exc_info))
+    if record.stack_info:
+        parts.append(record.stack_info)
+    return "\n".join(parts)
+
+
+def assert_no_markers(caplog: pytest.LogCaptureFixture, markers: list[str]) -> None:
+    """Fail if any captured record (message, args, traceback) contains a marker."""
+    for record in caplog.records:
+        text = _record_text(record)
+        found = [marker for marker in markers if marker in text]
+        assert not found, f"{record.name} logged {found!r}"
+
+
+async def log_in(user: User, username: str, password: str) -> None:
+    """Fill `/login` and click **Ingresar**; ends on `/` with the header."""
+    await user.open("/login")
+    user.find(messages.LOGIN_USERNAME).type(username)
+    user.find(messages.LOGIN_PASSWORD).type(password)
+    user.find(messages.LOGIN_BUTTON).click()
+    await user.should_see(messages.NAV_LOGOUT, retries=50)

@@ -2,10 +2,9 @@
 
 M1.1c walking skeleton: the page at `/` lists printers (UI -> service -> DB)
 and holds one upload and one download for the NiceGUI 3 smoke check. M3.4
-replaces it with the job list. The stub middleware stands in for the auth
-middleware of M1.2b: it proves a middleware on NiceGUI's own app runs, inside
-NiceGUI's session middleware, both under the parent app and under the `User`
-fixture.
+replaces it with the job list. The auth middleware (`ui/auth_guard.py`) runs
+on NiceGUI's own app, inside NiceGUI's session middleware, both under the
+parent app and under the `User` fixture.
 """
 
 import logging
@@ -13,31 +12,20 @@ import logging
 from nicegui import app as nicegui_app
 from nicegui import events, ui
 from nicegui.client import Client
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.middleware.sessions import SessionMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
 
 from printlog.database import db_session
 from printlog.services import printer as printer_service
+from printlog.ui import layout
+from printlog.ui.auth_guard import LOGIN_PATH, AuthMiddleware
+from printlog.ui.login import login_page
 
 logger = logging.getLogger(__name__)
 
-STUB_COUNTER_KEY = "stub_middleware_counter"
 DOWNLOAD_FILENAME = "printlog-prueba.txt"
 DOWNLOAD_BYTES = "Archivo de prueba de PrintLog 3D.\n".encode("utf-8")
 
 NO_PRINTERS_TEXT = "Todavía no hay impresoras cargadas."
-
-
-class StubMiddleware(BaseHTTPMiddleware):
-    """Pass-through: counts the non-internal HTTP requests of each session."""
-
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if not request.url.path.startswith("/_nicegui"):
-            storage = nicegui_app.storage.user
-            storage[STUB_COUNTER_KEY] = storage.get(STUB_COUNTER_KEY, 0) + 1
-        return await call_next(request)
 
 
 async def _handle_upload(event: events.UploadEventArguments) -> None:
@@ -51,8 +39,8 @@ def _download_sample() -> None:
 
 
 def index_page() -> None:
+    layout.header()
     ui.label("PrintLog 3D").classes("text-h5")
-    ui.label(f"Contador de la sesión: {nicegui_app.storage.user.get(STUB_COUNTER_KEY, 0)}")
     ui.label("Impresoras").classes("text-h6")
     with db_session() as db:
         names = [printer.name for printer in printer_service.list_printers(db)]
@@ -65,16 +53,18 @@ def index_page() -> None:
     ui.button("Descargar archivo de prueba", on_click=_download_sample)
 
 
-PAGES = {"/": index_page}
+PAGES = {LOGIN_PATH: login_page, "/": index_page}
 
 
 def _register_middleware() -> None:
-    if any(m.cls is StubMiddleware for m in nicegui_app.user_middleware):
-        return
     if nicegui_app.middleware_stack is not None:
-        # Starlette refuses `add_middleware` once the stack is built.
+        # Starlette refuses `add_middleware` once the stack is built and rebuilds
+        # a dropped one on the next request. Dropping it here also lets a later
+        # `ui.run_with` (`main.py` imported after `User` tests) add NiceGUI's own.
         nicegui_app.middleware_stack = None
-    nicegui_app.add_middleware(StubMiddleware)
+    if any(m.cls is AuthMiddleware for m in nicegui_app.user_middleware):
+        return
+    nicegui_app.add_middleware(AuthMiddleware)
     # `add_middleware` inserts at index 0 (outermost). In `main.py` the list is
     # still empty, so `ui.run_with` later puts NiceGUI's own middleware in front
     # of it and it ends innermost. Once NiceGUI's session middleware is present
@@ -84,7 +74,7 @@ def _register_middleware() -> None:
 
 
 def register_ui() -> None:
-    """Register the pages and the stub middleware on NiceGUI's app; idempotent.
+    """Register the pages and the auth middleware on NiceGUI's app; idempotent.
 
     `main.py` calls it before `ui.run_with`; `tests/ui/conftest.py` calls it
     after every `User` plugin reset, which clears NiceGUI's routes and middleware.

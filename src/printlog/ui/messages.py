@@ -70,3 +70,8 @@ LOGIN_PASSWORD = "Contraseña"
 LOGIN_BUTTON = "Ingresar"
 LOGIN_FAILED = "Usuario o contraseña incorrectos."
 SESSION_EXPIRED = "Tu sesión expiró. Volvé a ingresar."
+
+# --- Header (every authenticated page) ---
+NAV_JOBS = "Trabajos"
+NAV_CATALOGS = "Catálogos"
+NAV_LOGOUT = "Salir"

@@ -21,9 +21,10 @@ def test_second_client_request_succeeds(client):
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
 def test_docs_are_not_served(client, path):
-    # AC-CFG-10
-    response = client.get(path)
-    assert response.status_code == 404
+    # AC-CFG-10. Without a session the auth middleware redirects to `/login`
+    # (M1.2b); `test_app_has_docs_disabled` proves the routes do not exist.
+    response = client.get(path, follow_redirects=False)
+    assert response.status_code == 404 or response.headers["location"] == "/login"
     assert "swagger" not in response.text.lower()
     assert '"openapi"' not in response.text
 

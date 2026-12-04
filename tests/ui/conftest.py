@@ -15,7 +15,9 @@ import pytest_asyncio
 from nicegui.testing import User
 from nicegui.testing.user_simulation import user_simulation
 
+from printlog.services import user as user_service
 from printlog.ui.pages import register_ui
+from tests.helpers import ANA_PASSWORD
 
 
 @pytest_asyncio.fixture
@@ -29,3 +31,9 @@ async def user(caplog: pytest.LogCaptureFixture) -> AsyncIterator[User]:
 @pytest.fixture(autouse=True)
 def _register_ui_after_reset(user, db):
     register_ui()
+
+
+@pytest.fixture
+def ana(db):
+    """User `ana`, created through `services/user.py`."""
+    return user_service.create_user(db, "ana", ANA_PASSWORD)

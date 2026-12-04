@@ -34,3 +34,18 @@
 - **Process note:** the user plugin imports `nicegui` when pytest starts, so a
   test can no longer assert `"nicegui" not in sys.modules` in-process; check
   in a subprocess instead.
+
+## Auth middleware and `register_ui()` (M1.2b, 2026-12-03)
+
+- **Built stack after `User` tests:** the plugin's teardown pops
+  `printlog.ui.pages` from `sys.modules` but not `printlog.ui.auth_guard`, so
+  the `AuthMiddleware` class survives and `register_ui()` (run again when
+  `printlog.main` is imported for the session-scoped `client`, after the UI
+  tests) finds it already registered. The M1.1c stub lived in `pages.py`, so
+  it was a new class each time and always went through the "drop the stack,
+  add" path. `register_ui()` now drops a built `middleware_stack` before the
+  "already registered" check; otherwise `ui.run_with`'s own `add_middleware`
+  fails with "Cannot add middleware after an application has started" when
+  `tests/ui` runs before `tests/integration`.
+- **Checking order:** run `uv run pytest tests/ui tests/integration` as well
+  as the default order after changing `register_ui()` or the middleware.
