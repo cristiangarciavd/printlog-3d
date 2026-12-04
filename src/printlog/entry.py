@@ -17,15 +17,20 @@ from typing import NoReturn
 import uvicorn
 from pydantic import ValidationError
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 
 from printlog import config
 from printlog.config import MIN_SECRET_LENGTH, Settings, get_home, get_settings
-from printlog.database import migrate
+from printlog.database import build_engine, migrate
 from printlog.logging_setup import configure_logging
+from printlog.services import user as user_service
 
 logger = logging.getLogger(__name__)
 
 SECRET_NAMES = ("SECRET_KEY", "STORAGE_SECRET")
+ADMIN_USER_VARIABLE = "PRINTLOG_ADMIN_USER"
+ADMIN_PASSWORD_VARIABLE = "PRINTLOG_PASSWORD"
+CREATE_ADMIN_HINT = "uv run python -m printlog.cli create-admin <username>"
 
 
 def _fail(message: str) -> NoReturn:
@@ -139,7 +144,47 @@ def _prepare_directories(settings: Settings) -> None:
 
 
 def _seed_admin(settings: Settings) -> None:
-    """Step 7: admin seeding or the `create-admin` hint. A no-op until M1.2a (#10)."""
+    """Step 7 (decision D6): seed the first admin, or log the `create-admin` hint.
+
+    Only when `users` is empty. The two variables are read from `os.environ`
+    only (never `.env`); "set" means present, even as `""`. Records and error
+    lines name the variables, never their values.
+    """
+    username = os.environ.get(ADMIN_USER_VARIABLE)
+    password = os.environ.get(ADMIN_PASSWORD_VARIABLE)
+    # The engine of the migrated `<home>` database, not the cached one.
+    engine = build_engine(settings.database_url)
+    try:
+        with Session(engine) as db:
+            if user_service.has_users(db):
+                return
+            if username is None and password is None:
+                logger.warning("No users yet. Create one with: %s", CREATE_ADMIN_HINT)
+                return
+            if username is None or password is None:
+                present, missing = (
+                    (ADMIN_PASSWORD_VARIABLE, ADMIN_USER_VARIABLE)
+                    if username is None
+                    else (ADMIN_USER_VARIABLE, ADMIN_PASSWORD_VARIABLE)
+                )
+                logger.warning(
+                    "%s is set but %s is not, so no admin was created. Create one with: %s",
+                    present,
+                    missing,
+                    CREATE_ADMIN_HINT,
+                )
+                return
+            try:
+                user = user_service.create_user(db, username, password)
+            except user_service.InvalidUsernameError as exc:
+                _fail(f"{ADMIN_USER_VARIABLE}: {exc}")
+            except user_service.InvalidPasswordError as exc:
+                _fail(f"{ADMIN_PASSWORD_VARIABLE}: {exc}")
+            logger.info(
+                "Created the first admin from %s (user_id=%s)", ADMIN_USER_VARIABLE, user.id
+            )
+    finally:
+        engine.dispose()
 
 
 def bootstrap() -> Settings:
@@ -164,7 +209,7 @@ def bootstrap() -> Settings:
     _prepare_directories(settings)
     # (6) Migrations run here only, never at import or in a lifespan.
     migrate(settings.database_url)
-    # (7) Admin seeding (M1.2a).
+    # (7) Admin seeding or the `create-admin` hint (D6).
     _seed_admin(settings)
     return settings
 

@@ -56,7 +56,9 @@ def _assert_values_not_leaked(home, caplog, capsys):
 def _generation_warnings(caplog):
     return [
         r for r in caplog.records
-        if r.name == "printlog.entry" and r.levelno == logging.WARNING
+        if r.name == "printlog.entry"
+        and r.levelno == logging.WARNING
+        and r.getMessage().startswith("Generated ")
     ]
 
 
