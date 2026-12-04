@@ -6,11 +6,14 @@ Nothing connects at import time: the engine is built lazily from
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from printlog.config import get_settings
+
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 _engine: Engine | None = None
 
@@ -68,3 +71,22 @@ def db_session() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+def migrate(url: str | None = None) -> None:
+    """Apply every Alembic migration up to `head` (spec §1.1 *Single-Command Startup*).
+
+    The Alembic `Config` is built in code with an absolute `script_location`,
+    so `alembic.ini` is not read and the working directory does not matter.
+    The target is `url`, else `get_settings().database_url`. Running it on a
+    database already at `head` does nothing.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    alembic_config = Config()
+    alembic_config.set_main_option("script_location", str(MIGRATIONS_DIR))
+    # `set_main_option` uses ConfigParser interpolation, so `%` is escaped.
+    target = url or get_settings().database_url
+    alembic_config.set_main_option("sqlalchemy.url", target.replace("%", "%%"))
+    command.upgrade(alembic_config, "head")
