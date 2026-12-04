@@ -26,18 +26,20 @@ Requires [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync          # install dependencies
+uv run printlog  # start the app
 uv run pytest    # run the test suite
 ```
 
-The app itself is not built yet. When it is (milestone M1), it will start
-with one command, `uv run printlog`, which generates its secrets on the
-first run.
+Then open <http://127.0.0.1:8080>. The first `uv run printlog` generates
+`SECRET_KEY` and `STORAGE_SECRET` into `.env` at the repository root (it
+logs their names, never their values), creates `data/`, and applies the
+database migrations. Every setting is listed in [`.env.example`](.env.example).
 
 ## Status
 
 - Specification v1.8 approved; split by topic in
   [`_docs/spec/`](_docs/spec/index.md)
-- Current milestone: **M0, repository and agent process**
+- Current milestone: **M1, walking skeleton**
 - MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));
   production work comes after ([roadmap](_docs/spec/roadmap.md))
 

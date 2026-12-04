@@ -36,6 +36,28 @@
    the task changed or decided. If something needs updating, do it as a
    separate change: its own `docs-<slug>` branch, commit, PR, and merge
 
+## Manual checks
+
+The manual UI checklist (spec §7). Items 1-10 are added by issue #13.
+
+11. Start the app from the repository root (`uv run printlog`), add a
+    printer row, then stop it and start it from another working directory
+    (`uv run --project <repo> printlog`). Expected: the log shows the same
+    database, upload directory, `.env` and `<PRINTLOG_HOME>/.nicegui` paths,
+    no secret is generated again, the printer is still listed at `/`, and
+    the same browser session keeps its `app.storage.user` data (until login
+    exists, the stub counter on `/` keeps counting; from M1.2b, the session
+    is still valid).
+
+### Run log
+
+One row per checklist run, plus every manual Windows `uv run pytest` run.
+
+| Date | Commit | OS | Browser | Full or partial (items) | Failed items | Who ran it |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-03 | 9ecde13 | Windows 11 (10.0.26200) | none | `uv run pytest` on the M1.1c branch: 147 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
+| 2026-12-03 | 9ecde13 | Windows 11 (10.0.26200) | none (HTTP with `curl`, same cookie jar) | partial: 11 | none | software-engineer agent |
+
 ## Git rules
 
 - Never commit straight to `main`; every change goes through a pull request

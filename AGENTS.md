@@ -2,6 +2,7 @@
 
 - `uv sync` - install dependencies
 - `uv run pytest` - the whole suite (what CI runs)
+- `uv run printlog` - start the app on `http://127.0.0.1:8080` (first run generates the secrets into `.env`)
 
 # Rules
 
@@ -10,6 +11,16 @@
 - "Do task N" means the full cycle in `_docs/process.md`: branch, implement, test, PR, merge, then a separate docs review
 - Everything in the repo is in English, except UI texts, UI errors and PDF content: Spanish (es-AR)
 - MVP first: milestones M0 to M4. Do not pick up roadmap work (`_docs/spec/roadmap.md`) unless the user asks
+
+# NiceGUI 3.19 API in use
+
+Checked against the installed 3.19.0 in M1.1c; 2.x names differ.
+
+- Mount: `ui.run_with(app, storage_secret=...)` once, in `printlog.main`; pages are registered with `ui.page(path)(func)` inside `register_ui()`, and `nicegui.client.Client.page_routes` (func -> path) lists them
+- Upload: `ui.upload(on_upload=handler, auto_upload=True)`; the handler gets `events.UploadEventArguments`, whose file is `e.file` (`FileUpload`: `.name`, `.content_type`, `await e.file.read()` -> bytes, `await e.file.text()`, `await e.file.save(path)`)
+- Download: `ui.download.content(data: bytes, filename)` (also `ui.download.file(path)`, `ui.download.from_url(url)`)
+- Middleware and storage: `from nicegui import app as nicegui_app`; `nicegui_app.add_middleware(...)`, `nicegui_app.user_middleware`, `nicegui_app.middleware_stack`, `nicegui_app.storage.user`
+- `User` tests: the `user` fixture of `tests/ui/conftest.py` (built on `nicegui.testing.user_simulation.user_simulation()`); `await user.open(path)`, `await user.should_see(text)`, `await user.should_not_see(text)`, `user.find(text_or_element_type).click()`, `user.find(ui.upload).elements`, `await upload.handle_uploads([SmallFileUpload(name, content_type, data)])` (from `nicegui.elements.upload_files`), `await user.download.next()` -> `httpx.Response`
 
 # Documents
 
