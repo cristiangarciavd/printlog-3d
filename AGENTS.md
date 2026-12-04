@@ -6,7 +6,7 @@
 
 # Rules
 
-- Dependencies go in `pyproject.toml`. The list is closed (spec header): do not add one without asking
+- Dependencies go in `pyproject.toml`. The list is closed (spec header): do not add one without asking (the `uv_build` build backend is the one allowed exception, D14)
 - Before using a library API, check the docs of the **installed** version (`uv pip show <pkg>`); NiceGUI 3 differs from 2.x
 - "Do task N" means the full cycle in `_docs/process.md`: branch, implement, test, PR, merge, then a separate docs review
 - Everything in the repo is in English, except UI texts, UI errors and PDF content: Spanish (es-AR)
