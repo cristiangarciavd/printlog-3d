@@ -1,0 +1,117 @@
+"""Error model and Spanish messages (spec §1.1 *Error Model*, §5 *UI texts*).
+
+AC-ERR-01, AC-ERR-04.
+"""
+
+import pytest
+
+from printlog.services.errors import DomainError, ErrorCode, NotFoundError
+from printlog.ui import messages
+
+FIELDS = {
+    "inactive_printer": "printer_id",
+    "inactive_filament": "filament_id",
+    "failure_reason_required": "failure_reason",
+    "printed_at_in_future": "printed_at",
+    "invalid_image": "image",
+    "failed_job_quote": None,
+    "zero_unit_price": None,
+}
+
+
+def test_error_code_members():
+    assert {member.value for member in ErrorCode} == set(FIELDS)
+    assert len(ErrorCode) == 7
+
+
+@pytest.mark.parametrize("code", list(ErrorCode))
+def test_domain_error_keeps_code_and_field(code):
+    error = DomainError(code, FIELDS[code.value])
+    assert error.code is code
+    assert error.field == FIELDS[code.value]
+
+
+@pytest.mark.parametrize("code", list(ErrorCode))
+def test_domain_error_rejects_another_field(code):
+    # AC-ERR-04
+    wrong = "notes" if FIELDS[code.value] is None else None
+    with pytest.raises(ValueError):
+        DomainError(code, wrong)
+    with pytest.raises(ValueError):
+        DomainError(code, "part_name")
+
+
+def test_domain_error_rejects_a_plain_string():
+    with pytest.raises(TypeError):
+        DomainError("failure_reason_required", "failure_reason")
+
+
+def test_not_found_error():
+    error = NotFoundError("print_job", "job_id")
+    assert (error.resource, error.loc) == ("print_job", "job_id")
+    assert str(error) == "print_job not found (job_id)"
+
+
+def test_every_error_has_a_message():
+    # AC-ERR-01: a member added without a message fails here.
+    for code in ErrorCode:
+        assert messages.ERROR_MESSAGES.get(code, "").strip(), code
+    assert set(messages.ERROR_MESSAGES) == set(ErrorCode)
+    assert messages.NOT_FOUND.strip()
+    assert messages.UNEXPECTED_ERROR.strip()
+
+
+def test_texts_verbatim():
+    m = messages
+    assert m.ERROR_MESSAGES[ErrorCode.FAILURE_REASON_REQUIRED] == (
+        "Contá qué falló para guardar una impresión fallida."
+    )
+    assert m.ERROR_MESSAGES[ErrorCode.INVALID_IMAGE] == (
+        "La imagen es demasiado grande o no se pudo procesar. "
+        "Probá con una más chica (JPG, PNG o WebP)."
+    )
+    assert m.ERROR_MESSAGES[ErrorCode.ZERO_UNIT_PRICE] == (
+        "El precio unitario es $ 0. Elegí otro precio para cotizar."
+    )
+    assert m.NOT_FOUND == "Este elemento ya no existe. Se actualizó la lista."
+    assert m.UNEXPECTED_ERROR == "Algo salió mal. Probá de nuevo."
+    assert m.LOGIN_FAILED == "Usuario o contraseña incorrectos."
+    assert m.SESSION_EXPIRED == "Tu sesión expiró. Volvé a ingresar."
+    assert (m.LOGIN_TITLE, m.LOGIN_USERNAME, m.LOGIN_PASSWORD, m.LOGIN_BUTTON) == (
+        "PrintLog 3D", "Usuario", "Contraseña", "Ingresar",
+    )
+    assert m.REQUIRED == "Completá este campo."
+    assert m.REQUIRED_CHOICE == "Elegí una opción."
+    assert m.CHOICE_FIELDS == {"printer_id", "filament_id"}
+    assert m.MAX_LENGTH.format(max_length=100) == "Máximo 100 caracteres."
+    assert m.AT_LEAST.format(ge=1) == "Tiene que ser al menos 1."
+    assert m.NOT_NEGATIVE == "No puede ser negativo."
+    assert m.INVALID_DATE == "Ingresá una fecha válida (dd/mm/aaaa)."
+    # No mojibake: accents stay single code points.
+    for text in (m.REQUIRED, m.LOGIN_PASSWORD, m.UNEXPECTED_ERROR):
+        assert "Ã" not in text and "�" not in text
+
+
+def test_validation_types():
+    assert set(messages.VALIDATION_MESSAGES) == {
+        "missing", "string_too_short", "string_too_long", "greater_than",
+        "greater_than_equal", "less_than_equal", "int_type", "finite_number",
+        "decimal_parsing", "timezone_aware", "unit_price_not_allowed",
+    }
+    assert all(text.strip() for text in messages.VALIDATION_MESSAGES.values())
+
+
+def test_max_values_map():
+    assert messages.MAX_VALUES == {
+        "grams_used": "5.000,0 g",
+        "print_time_minutes": "20.160 min",
+        "power_watts": "5.000 W",
+        "wear_cost_per_hour": "$ 100.000",
+        "price_per_kg": "$ 2.000.000",
+        "unit_price": "$ 300.000.000",
+        "quantity": "1.000",
+        "discount_percent": "100",
+    }
+    assert messages.AT_MOST.format(le=messages.MAX_VALUES["grams_used"]) == (
+        "El máximo es 5.000,0 g."
+    )

@@ -35,6 +35,36 @@ Then open <http://127.0.0.1:8080>. The first `uv run printlog` generates
 logs their names, never their values), creates `data/`, and applies the
 database migrations. Every setting is listed in [`.env.example`](.env.example).
 
+### First user
+
+To create the first user on the first run, set `PRINTLOG_ADMIN_USER` and
+`PRINTLOG_PASSWORD` (at least 10 characters) in the environment of that one
+command:
+
+```bash
+PRINTLOG_ADMIN_USER=ana PRINTLOG_PASSWORD='choose-a-password' uv run printlog
+```
+
+```powershell
+$env:PRINTLOG_ADMIN_USER='ana'; $env:PRINTLOG_PASSWORD='choose-a-password'; uv run printlog
+```
+
+Both are read only from the environment, never from `.env`. Without them,
+the first run logs the command to create a user. Users can also be managed
+from the CLI at any time (the password is asked twice, or taken from
+`PRINTLOG_PASSWORD` when it is set):
+
+```bash
+uv run python -m printlog.cli create-admin <username>
+uv run python -m printlog.cli set-password <username>
+```
+
+`set-password` signs the user out of every open session. Once a user exists,
+first-run seeding is skipped, so a leftover exported `PRINTLOG_PASSWORD`
+(for example from a non-interactive `set-password`) is ignored by
+`uv run printlog`. In PowerShell, `$env:` variables stay set for the whole
+session; remove them with `Remove-Item Env:PRINTLOG_PASSWORD`.
+
 ## Status
 
 - Specification v1.8 approved; split by topic in
