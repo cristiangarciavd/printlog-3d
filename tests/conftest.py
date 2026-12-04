@@ -1,0 +1,42 @@
+"""Test isolation (spec §7 *Test Database & Uploads Isolation*)."""
+
+import os
+import tempfile
+
+# Module top level: runs before any test module is imported, so neither the
+# developer's `<repo>/.env` nor `<repo>/.nicegui/` is touched even at import.
+os.environ["PRINTLOG_HOME"] = tempfile.mkdtemp(prefix="printlog-home-")
+os.environ["NICEGUI_STORAGE_PATH"] = tempfile.mkdtemp(prefix="printlog-nicegui-")
+os.environ["SECRET_KEY"] = "test-secret-key-0123456789abcdefghij"
+os.environ["STORAGE_SECRET"] = "test-storage-secret-0123456789abcdef"
+
+import pytest  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from printlog import config, database  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def settings(tmp_path, monkeypatch):
+    """Point `PRINTLOG_HOME` at `tmp_path` and reset cached settings and engine.
+
+    Tests change settings only by `monkeypatch.setenv(...)` followed by
+    `config.get_settings.cache_clear()`.
+    """
+    monkeypatch.setenv("PRINTLOG_HOME", str(tmp_path))
+    config.get_settings.cache_clear()
+    database.reset_engine()
+    yield config.get_settings()
+    database.reset_engine()
+    config.get_settings.cache_clear()
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    """An in-memory SQLite engine that replaces the one `get_engine()` caches."""
+    test_engine = database.build_engine(
+        "sqlite://", connect_args={}, poolclass=StaticPool
+    )
+    monkeypatch.setattr(database, "_engine", test_engine)
+    yield test_engine
+    test_engine.dispose()
