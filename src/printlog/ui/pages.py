@@ -18,6 +18,7 @@ from printlog.database import db_session
 from printlog.services import printer as printer_service
 from printlog.ui import layout
 from printlog.ui.auth_guard import LOGIN_PATH, AuthMiddleware
+from printlog.ui.catalogs import CATALOGS_PATH, catalogs_page
 from printlog.ui.login import login_page
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ def index_page() -> None:
     ui.button("Descargar archivo de prueba", on_click=_download_sample)
 
 
-PAGES = {LOGIN_PATH: login_page, "/": index_page}
+PAGES = {LOGIN_PATH: login_page, "/": index_page, CATALOGS_PATH: catalogs_page}
 
 
 def _register_middleware() -> None:
