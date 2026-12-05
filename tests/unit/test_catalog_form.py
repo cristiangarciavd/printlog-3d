@@ -1,0 +1,81 @@
+"""`/catalogs` form logic without a page (spec §5 `/catalogs`, *Numeric input*)."""
+
+from decimal import Decimal
+
+import pytest
+
+from printlog.ui import catalogs, messages
+
+PRINTER_TEXTS = {"name": "Bambu Lab A1", "power_watts": "150", "wear_cost_per_hour": "100"}
+LOADED = {"id": 1, "is_active": True, "name": "Prusa", "power_watts": 1500, "wear_cost_per_hour": 20000}
+
+
+def _field(name):
+    return next(f for c in catalogs.CATALOGS for f in c.fields if f.name == name)
+
+
+@pytest.mark.parametrize(
+    "name, value, text",
+    [("name", "Prusa", "Prusa"), ("power_watts", 1500, "1.500"), ("price_per_kg", 20000, "20.000")],
+)
+def test_initial_text_parses_back(name, value, text):
+    field = _field(name)
+    assert catalogs.initial_text(field, value) == text
+    assert catalogs.same_value(field, catalogs.parse_field(field, text), value)
+
+
+def test_same_value():
+    assert catalogs.same_value(_field("price_per_kg"), Decimal("20000"), 20000)
+    assert not catalogs.same_value(_field("price_per_kg"), Decimal("20000.4"), 20000)
+    assert catalogs.same_value(_field("name"), "  Prusa ", "Prusa")
+    assert not catalogs.same_value(_field("name"), "", "Prusa")
+
+
+def test_create_payload():
+    result = catalogs.build_payload(catalogs.PRINTERS, PRINTER_TEXTS, None)
+    assert result.errors == {}
+    assert result.payload.model_dump() == {"name": "Bambu Lab A1", "power_watts": 150, "wear_cost_per_hour": 100}
+
+
+def test_create_every_error_at_once():
+    texts = {"name": "   ", "power_watts": "-5", "wear_cost_per_hour": "27.3"}
+    result = catalogs.build_payload(catalogs.PRINTERS, texts, None)
+    assert result.payload is None
+    assert result.errors == {
+        "name": messages.REQUIRED,
+        "power_watts": "Tiene que ser al menos 1.",
+        "wear_cost_per_hour": messages.DECIMAL_COMMA,
+    }
+
+
+def test_edit_without_changes_is_a_no_op():
+    texts = {"name": " Prusa ", "power_watts": "1.500", "wear_cost_per_hour": "20000"}
+    result = catalogs.build_payload(catalogs.PRINTERS, texts, LOADED)
+    assert result.errors == {} and result.payload is None
+
+
+def test_edit_sends_only_changed_fields():
+    texts = {"name": "Prusa", "power_watts": "1.500", "wear_cost_per_hour": "250,5"}
+    result = catalogs.build_payload(catalogs.PRINTERS, texts, LOADED)
+    assert result.payload.model_dump(exclude_unset=True) == {"wear_cost_per_hour": 251}
+
+
+def test_edit_emptied_name_is_sent_and_rejected():
+    texts = {"name": "", "power_watts": "1.500", "wear_cost_per_hour": "20.000"}
+    result = catalogs.build_payload(catalogs.PRINTERS, texts, LOADED)
+    assert result.errors == {"name": messages.REQUIRED}
+
+
+def test_edit_parse_error_without_other_changes():
+    texts = {"name": "Prusa", "power_watts": "1,5", "wear_cost_per_hour": "20.000"}
+    result = catalogs.build_payload(catalogs.PRINTERS, texts, LOADED)
+    assert result.errors == {"power_watts": messages.INVALID_NUMBER}
+
+
+def test_filament_limits():
+    texts = {"material": "m" * 51, "color": "Negro", "brand": "Grilon3", "price_per_kg": "2.000.001"}
+    result = catalogs.build_payload(catalogs.FILAMENTS, texts, None)
+    assert result.errors == {
+        "material": "Máximo 50 caracteres.",
+        "price_per_kg": "El máximo es $ 2.000.000.",
+    }
