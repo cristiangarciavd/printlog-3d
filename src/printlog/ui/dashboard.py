@@ -193,6 +193,8 @@ class Dashboard:
                     ui.label(messages.LIST_LIMIT_NOTE).classes("text-grey-8").mark("list-note")
         for button in self.new_job_buttons:
             button.set_enabled(can_create)
+        # One **Nueva impresión** at a time: the empty state's replaces the toolbar's.
+        self.new_job_buttons[0].set_visibility(len(self.new_job_buttons) == 1)
 
     def _render_list(self, jobs: list[PrintJob]) -> None:
         now = clock.now()

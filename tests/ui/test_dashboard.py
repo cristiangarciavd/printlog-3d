@@ -430,3 +430,35 @@ async def test_reload_reads_catalog_activity(user: User, db, ana):
     printer_service.deactivate_printer(db, printer.id)
     await user.open("/")
     await user.should_see(messages.NO_ACTIVE_CATALOG)
+
+
+def _visible_new_job_markers(user: User) -> list[str]:
+    return [
+        marker
+        for marker in ("new-job", "new-job-empty")
+        for e in _marked(user, marker)
+        if e.visible
+    ]
+
+
+async def test_exactly_one_new_job_button_per_state(user: User, db, ana):
+    """Owner feedback (2026-12-05), AC-DSH-05: the empty state's button replaces the toolbar's."""
+    printer, filament = _catalogs(db, printer_active=False)
+    await _open(user)
+    # State 1: only the toolbar button (disabled).
+    assert _visible_new_job_markers(user) == ["new-job"]
+
+    printer.is_active = True
+    db.commit()
+    _set_filter(user, "OK")  # reloads: state 2, no jobs at all
+    await user.should_see(messages.NO_JOBS)
+    assert _visible_new_job_markers(user) == ["new-job-empty"]
+
+    _seed(db, _job(printer, filament))
+    _set_filter(user, "FAILED")  # state 2, filter empties the list
+    await user.should_see(messages.NO_FILTERED_JOBS)
+    assert _visible_new_job_markers(user) == ["new-job-empty"]
+
+    _set_filter(user, "OK")  # a list: only the toolbar button
+    await user.should_not_see(messages.NO_FILTERED_JOBS)
+    assert _visible_new_job_markers(user) == ["new-job"]
