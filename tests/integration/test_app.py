@@ -9,14 +9,14 @@ import pytest
 from printlog.config import default_home
 
 
-def test_image_route_placeholder_is_not_shadowed(client):
+def test_image_route_is_not_shadowed_by_nicegui(client):
     response = client.get("/api/v1/jobs/1/image")
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Not found"}
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Not authenticated"}
 
 
 def test_second_client_request_succeeds(client):
-    assert client.get("/api/v1/jobs/2/image").json() == {"detail": "Not found"}
+    assert client.get("/api/v1/jobs/2/image").json() == {"detail": "Not authenticated"}
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
