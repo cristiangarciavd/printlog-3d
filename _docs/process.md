@@ -38,8 +38,51 @@
 
 ## Manual checks
 
-The manual UI checklist (spec §7). Items 1-10 are added by issue #13.
+The manual UI checklist (spec §7).
 
+1. Log in, log out, then log in again with a short `SESSION_EXPIRE_MINUTES`
+   set temporarily and wait for the session to expire. Expected: login and
+   logout work, and after the session expires the app redirects to `/login`.
+2. Open a page with a mutating action, run `set-password`, then save on that
+   page. Expected: the next save redirects to `/login`.
+3. Type `20.000` in a price field and save; then type `27.32` in grams and
+   save. Expected: the price field shows `= $ 20.000` and saves `20000`; the
+   grams field shows "Usá coma para los decimales (ej.: 27,32)." and does
+   not save.
+4. Images: upload one; upload a file over 10 MB; click **Quitar imagen** then
+   **Cancelar**; click **Quitar imagen** then **Guardar**; cancel the modal
+   after choosing an image. Expected: the upload works; the file over 10 MB
+   shows the image error message; **Quitar imagen** → **Cancelar** keeps the
+   saved image; **Quitar imagen** → **Guardar** removes it; cancelling the
+   modal leaves no new file in `data/uploads`.
+5. Replace an image. Expected: the thumbnail updates without a manual
+   refresh.
+6. Deactivate catalog items, edit a job that uses an inactive item without
+   changing it, empty a catalog, and run each catalog action. Expected:
+   inactive items appear at the bottom of `/catalogs`; the unchanged inactive
+   item stays selected as `(inactivo)` when editing the job; active rows show
+   `activo` and **Desactivar**; an empty catalog shows its empty message;
+   each catalog action shows its positive notify.
+7. Open the dashboard with no active printer or filament, then with catalogs
+   but no jobs, then with jobs (including a `FAILED` job, a job without
+   image, and two printers with the same name); in a 1280 px wide window,
+   add a job with a 150-character part name and a 204-character filament
+   label. Expected: with no active printer or filament, the dashboard shows
+   the "Necesitás al menos…" message, the **Ir a Catálogos** button, and a
+   disabled **Nueva impresión**; with catalogs but no jobs, the empty state.
+   The list shows the `Impresora` column, the `FAILED` row's reason line,
+   and the placeholder for the job without image; the two printers show the
+   same name (accepted, spec §8). In the 1280 px window, the long job shows
+   every column without horizontal scroll.
+8. Double-click **Guardar** quickly on a new job; then save a job with a
+   large photo (≥ 20 MP) while a second tab is open. Expected: a single job
+   is created; the second open tab does not freeze.
+9. Download a quote PDF with a discount; then download one for a job without
+   an image. Expected: the PDF downloads with the discount; the PDF of the
+   job without an image has no empty image space.
+10. Delete a job and confirm; then delete a job in one tab and try to edit it
+    in another tab. Expected: the delete asks for confirmation; the other
+    tab shows the "ya no existe" message and refreshes the list.
 11. Start the app from the repository root (`uv run printlog`), add a
     printer row, then stop it and start it from another working directory
     (`uv run --project <repo> printlog`). Expected: the log shows the same
