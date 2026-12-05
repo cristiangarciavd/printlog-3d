@@ -1,8 +1,11 @@
 """Spanish (es-AR) UI messages (spec §1.1 *Error Model*, §5 *UI texts*).
 
-Every text is verbatim from §5. Applying the Pydantic rules at runtime
-(choosing a text from an error's `type`, `loc` and context) is M2.2.
+Every text is verbatim from §5. `validation_message()` turns one Pydantic
+error (`type`, `loc`, `ctx`) into the Spanish text shown under its field.
 """
+
+from collections.abc import Mapping
+from typing import Any
 
 from printlog.services.errors import ErrorCode
 
@@ -17,6 +20,8 @@ NOT_NEGATIVE = "No puede ser negativo."
 AT_LEAST = "Tiene que ser al menos {ge}."
 AT_MOST = "El máximo es {le}."
 INVALID_NUMBER = "Ingresá un número válido."
+# UI parse message (§5 *Numeric input*), not a Pydantic type.
+DECIMAL_COMMA = "Usá coma para los decimales (ej.: 27,32)."
 INVALID_DATE = "Ingresá una fecha válida (dd/mm/aaaa)."
 UNIT_PRICE_NOT_ALLOWED = "El precio unitario solo se usa con Otro precio."
 
@@ -46,6 +51,32 @@ MAX_VALUES: dict[str, str] = {
     "quantity": "1.000",
     "discount_percent": "100",
 }
+
+
+
+def validation_message(error: Mapping[str, Any]) -> str:
+    """The Spanish text for one Pydantic error (`ValidationError.errors()` item).
+
+    The field is the first string in `loc`. A type with no entry, or an entry
+    whose context is missing, gives `UNEXPECTED_ERROR`; it never raises.
+    """
+    error_type = error.get("type")
+    ctx = error.get("ctx") or {}
+    field = next((part for part in error.get("loc", ()) if isinstance(part, str)), None)
+    try:
+        if error_type in ("missing", "string_too_short"):
+            return REQUIRED_CHOICE if field in CHOICE_FIELDS else REQUIRED
+        if error_type == "string_too_long":
+            return MAX_LENGTH.format(max_length=ctx["max_length"])
+        if error_type == "greater_than_equal":
+            ge = ctx["ge"]
+            return NOT_NEGATIVE if ge == 0 else AT_LEAST.format(ge=ge)
+        if error_type == "less_than_equal":
+            return AT_MOST.format(le=MAX_VALUES.get(field) or ctx["le"])
+        return VALIDATION_MESSAGES[error_type]
+    except (KeyError, TypeError):
+        return UNEXPECTED_ERROR
+
 
 # --- Domain errors ---
 ERROR_MESSAGES: dict[ErrorCode, str] = {
@@ -78,3 +109,46 @@ NAV_LOGOUT = "Salir"
 
 # --- Catalog status (selector suffix, catalog badge) ---
 INACTIVE = "inactivo"
+ACTIVE = "activo"
+
+# --- /catalogs ---
+CATALOGS_TITLE = "Catálogos"
+PRINTERS_TITLE = "Impresoras"
+FILAMENTS_TITLE = "Filamentos"
+CATALOGS_HINT = "Editar o desactivar un ítem no cambia los trabajos ya registrados."
+NEW_PRINTER = "Nueva impresora"
+NEW_FILAMENT = "Nuevo filamento"
+EDIT = "Editar"
+DEACTIVATE = "Desactivar"
+REACTIVATE = "Reactivar"
+SAVE = "Guardar"
+CANCEL = "Cancelar"
+EDIT_PRINTER = "Editar impresora"
+EDIT_FILAMENT = "Editar filamento"
+# Modal labels
+PRINTER_NAME = "Nombre"
+PRINTER_POWER = "Potencia (W)"
+PRINTER_WEAR = "Desgaste ($/h)"
+FILAMENT_MATERIAL = "Material"
+FILAMENT_COLOR = "Color"
+FILAMENT_BRAND = "Marca"
+FILAMENT_PRICE = "Precio ($/kg)"
+# Table headers
+HEADER_NAME = "Nombre"
+HEADER_POWER = "Potencia"
+HEADER_WEAR = "Desgaste"
+HEADER_MATERIAL = "Material"
+HEADER_COLOR = "Color"
+HEADER_BRAND = "Marca"
+HEADER_PRICE = "Precio"
+HEADER_STATUS = "Estado"
+HEADER_ACTIONS = "Acciones"
+NO_PRINTERS = "Todavía no cargaste impresoras."
+NO_FILAMENTS = "Todavía no cargaste filamentos."
+# Success notifications
+PRINTER_SAVED = "Impresora guardada."
+FILAMENT_SAVED = "Filamento guardado."
+PRINTER_DEACTIVATED = "Impresora desactivada."
+FILAMENT_DEACTIVATED = "Filamento desactivado."
+PRINTER_REACTIVATED = "Impresora reactivada."
+FILAMENT_REACTIVATED = "Filamento reactivado."
