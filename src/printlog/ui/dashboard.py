@@ -14,8 +14,10 @@ jobs at all* or *no jobs with this filter*. The status filter is kept per
 page instance (every page load starts on **Todos**). Reads run on the loop
 (non-mutating); names and labels come only from the job's snapshot columns.
 
-**Nueva impresión** and the row actions are rendered disabled until their
-tasks wire them (#35, #37, M4.2).
+**Nueva impresión** (enabled exactly when `can_create`) and each row's
+**Editar** open the one `JobModal` (`ui/job_modal.py`), built once outside
+the re-rendered container; a save reloads the list keeping the filter.
+**Eliminar** and **Presupuesto PDF** stay disabled until #37 and M4.2.
 """
 
 import base64
@@ -33,6 +35,7 @@ from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.ui import layout, messages
 from printlog.ui.catalogs import CATALOGS_PATH
+from printlog.ui.job_modal import JobModal
 from printlog.ui.formatting import (
     failure_reason_preview,
     format_ars,
@@ -103,10 +106,7 @@ _HEADERS = (
     messages.HEADER_ACTIONS,
 )
 
-# Not wired yet: #35 drops this for **Nueva impresión** and **Editar**, #37
-# for **Eliminar**, M4.2 for **Presupuesto PDF**.
-_NEW_JOB_WIRED = False
-_EDIT_WIRED = False
+# Not wired yet: #37 drops this for **Eliminar**, M4.2 for **Presupuesto PDF**.
 _DELETE_WIRED = False
 _QUOTE_WIRED = False
 
@@ -129,6 +129,7 @@ class Dashboard:
     def __init__(self) -> None:
         self.status = ALL
         self.new_job_buttons: list[ui.button] = []
+        self.modal = JobModal(self.reload)
         ui.label(messages.NAV_JOBS).classes("text-h5")
         with ui.row().classes("w-full items-center gap-4"):
             ui.toggle(FILTER_OPTIONS, value=ALL, on_change=self._on_filter).mark("status-filter")
@@ -138,7 +139,7 @@ class Dashboard:
         self.render(*self.load())
 
     def _new_job_button(self, marker: str) -> ui.button:
-        button = ui.button(messages.NEW_JOB).mark(marker)
+        button = ui.button(messages.NEW_JOB, on_click=self.modal.open_create).mark(marker)
         self.new_job_buttons.append(button)
         return button
 
@@ -191,7 +192,7 @@ class Dashboard:
                 if matching > job_service.LIST_LIMIT:
                     ui.label(messages.LIST_LIMIT_NOTE).classes("text-grey-8").mark("list-note")
         for button in self.new_job_buttons:
-            button.set_enabled(can_create and _NEW_JOB_WIRED)
+            button.set_enabled(can_create)
 
     def _render_list(self, jobs: list[PrintJob]) -> None:
         now = clock.now()
@@ -232,14 +233,18 @@ class Dashboard:
                 text = NO_PRICE if failed or price is None else format_ars(price)
                 ui.label(text).classes(_NUMBER)
             with ui.row().classes("no-wrap gap-1"):
-                _action(key, "edit", "edit", messages.EDIT, _EDIT_WIRED)
+                _action(
+                    key, "edit", "edit", messages.EDIT, True, lambda j=job.id: self.modal.open_edit(j)
+                )
                 _action(key, "delete", "delete", messages.DELETE, _DELETE_WIRED)
                 _action(key, "quote", "picture_as_pdf", messages.QUOTE_PDF, quote_enabled(job))
 
 
-def _action(key: str, name: str, icon: str, label: str, enabled: bool) -> ui.button:
+def _action(
+    key: str, name: str, icon: str, label: str, enabled: bool, on_click=None
+) -> ui.button:
     """An icon button whose tooltip and `aria-label` are the *UI texts* label."""
-    button = ui.button(icon=icon).props("flat dense round").tooltip(label).mark(f"{key}-{name}")
+    button = ui.button(icon=icon, on_click=on_click).props("flat dense round").tooltip(label).mark(f"{key}-{name}")
     button.props["aria-label"] = label
     button.set_enabled(enabled)
     return button

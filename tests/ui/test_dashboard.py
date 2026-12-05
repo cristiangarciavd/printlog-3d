@@ -182,8 +182,8 @@ async def test_empty_state(user: User, db, ana):
     await user.should_not_see(messages.NO_ACTIVE_CATALOG)
     empty = _one(user, "new-job-empty")
     assert empty.text == messages.NEW_JOB
-    # Not wired until #35: disabled in every state for now.
-    assert not any(b.enabled for b in _new_job_buttons(user))
+    # Wired by #35: enabled exactly when an active printer and filament exist.
+    assert all(b.enabled for b in _new_job_buttons(user))
 
 
 async def test_filter_leaves_list_empty(user: User, db, ana):
@@ -295,7 +295,8 @@ async def test_failed_row_prices(user: User, db, ana):
             ("quote", messages.QUOTE_PDF),
         ):
             button = _one(user, f"job-{job.id}-{name}")
-            assert not button.enabled
+            # **Editar** is wired by #35; **Eliminar** (#37) and the PDF (M4.2) not yet.
+            assert button.enabled is (name == "edit")
             assert button.props["aria-label"] == label
 
 
