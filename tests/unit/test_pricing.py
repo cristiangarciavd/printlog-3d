@@ -3,7 +3,9 @@
 import ast
 import dataclasses
 import inspect
+import math
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 
@@ -339,3 +341,63 @@ def test_format_ars(amount, text):
 def test_format_ars_rejects(bad):
     with pytest.raises((ValueError, TypeError)):
         format_ars(bad)
+
+
+# --- Exactness regression (QA on PR #38) ------------------------------------
+
+
+def exact_cost(grams, minutes, price_kg, watts, wear, kwh) -> int:
+    """Reference `production_cost` with exact rational arithmetic."""
+    hours = Fraction(minutes, 60)
+    total = (
+        Fraction(grams) / 1000 * price_kg
+        + Fraction(watts, 1000) * hours * kwh
+        + hours * wear
+    )
+    return math.ceil(total)
+
+
+def cost_of(grams, minutes, price_kg=0, watts=0, wear=0, kwh=0) -> int:
+    state = JobState(Decimal(grams), minutes, "OK", 1, 1)
+    printer = make_printer(power_watts=watts, wear=wear)
+    filament = make_filament(price=price_kg)
+    return compute_job_costs(state, None, printer, filament, kwh).production_cost
+
+
+@pytest.mark.parametrize(
+    ("minutes", "wear", "expected"),
+    [(7, 60, 7), (1, 3000, 50), (1, 60, 1), (59, 60, 59), (20160, 60, 20160)],
+)
+def test_whole_wear_cost_is_not_rounded_up(minutes, wear, expected):
+    assert cost_of("0", minutes, wear=wear) == expected
+
+
+def test_whole_energy_cost_is_not_rounded_up():
+    # 1000 W for 7 min at 60/kWh = 7 exactly
+    assert cost_of("0", 7, watts=1000, kwh=60) == 7
+
+
+@pytest.mark.parametrize(
+    ("watts", "wear", "kwh", "price_kg", "grams"),
+    [
+        (0, 60, 0, 0, "0"),
+        (0, 3000, 0, 0, "0"),
+        (1000, 0, 60, 0, "0"),
+        (150, 100, 150, 20000, "27.2"),
+        (300, 500, 200, 30000, "12.3"),
+        (POWER_WATTS_MAX, WEAR_COST_PER_HOUR_MAX, 10000, PRICE_PER_KG_MAX, "5000"),
+    ],
+)
+def test_minute_sweep_matches_exact_arithmetic(watts, wear, kwh, price_kg, grams):
+    printer = make_printer(power_watts=watts, wear=wear)
+    filament = make_filament(price=price_kg)
+    grams_d = Decimal(grams)
+    mismatches = [
+        minutes
+        for minutes in range(1, 20161)
+        if compute_job_costs(
+            JobState(grams_d, minutes, "OK", 1, 1), None, printer, filament, kwh
+        ).production_cost
+        != exact_cost(grams_d, minutes, price_kg, watts, wear, kwh)
+    ]
+    assert mismatches == []

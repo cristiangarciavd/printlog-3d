@@ -9,7 +9,7 @@ every intermediate value as `Decimal`; monetary results are whole ARS `int`.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -17,10 +17,10 @@ if TYPE_CHECKING:
     from printlog.models.print_job import PrintJob
     from printlog.models.printer import Printer
 
-_ONE = Decimal("1")
 _THOUSAND = Decimal("1000")
 _SIXTY = Decimal("60")
 _HUNDRED = Decimal("100")
+_COST_DENOMINATOR = Decimal("60000")
 
 
 @dataclass(frozen=True)
@@ -57,8 +57,15 @@ class QuoteTotals:
     total: int
 
 
-def _ceil(value: Decimal) -> int:
-    return int(value.quantize(_ONE, rounding=ROUND_CEILING))
+def _ceil_div(numerator: Decimal, denominator: Decimal) -> int:
+    """Exact `ceil(numerator / denominator)` for `numerator >= 0`.
+
+    Same result as `quantize(Decimal("1"), rounding=ROUND_CEILING)` on the exact
+    quotient (§4.1), but `divmod` keeps the remainder exact, so nothing is lost
+    to a rounded intermediate.
+    """
+    quotient, remainder = divmod(numerator, denominator)
+    return int(quotient) + (1 if remainder > 0 else 0)
 
 
 def filament_label(filament: Filament) -> str:
@@ -106,12 +113,20 @@ def compute_job_costs(
         wear_per_hour = printer.wear_cost_per_hour
         kwh = kwh_cost
 
+    # Multiply first and divide once, so a whole-number cost stays exact (a
+    # rounded `minutes / 60` would push it just above the integer and the
+    # ceiling would add 1). Over a common denominator of 60000:
+    #   filament = grams / 1000 * price_kg               = grams * price_kg * 60 / 60000
+    #   energy   = watts / 1000 * minutes / 60 * kwh     = watts * minutes * kwh / 60000
+    #   wear     = minutes / 60 * wear_per_hour          = minutes * wear * 1000 / 60000
     grams = Decimal(job_state.grams_used)
-    hours = Decimal(job_state.print_time_minutes) / _SIXTY
-    filament_cost = grams / _THOUSAND * Decimal(price_kg)
-    energy_cost = Decimal(power_watts) / _THOUSAND * hours * Decimal(kwh)
-    wear_cost = hours * Decimal(wear_per_hour)
-    production_cost = _ceil(filament_cost + energy_cost + wear_cost)
+    minutes = Decimal(job_state.print_time_minutes)
+    numerator = (
+        grams * Decimal(price_kg) * _SIXTY
+        + Decimal(power_watts) * minutes * Decimal(kwh)
+        + minutes * Decimal(wear_per_hour) * _THOUSAND
+    )
+    production_cost = _ceil_div(numerator, _COST_DENOMINATOR)
 
     if job_state.status == "OK":
         price_2x, price_3x, price_4x = (production_cost * f for f in (2, 3, 4))
@@ -135,7 +150,7 @@ def compute_job_costs(
 def compute_quote(unit_price: int, quantity: int, discount_percent: int) -> QuoteTotals:
     """Quote totals (§4.1 *Quote*); the ceiling on `total` favors the business."""
     subtotal = unit_price * quantity
-    total = _ceil(Decimal(subtotal) * (_HUNDRED - Decimal(discount_percent)) / _HUNDRED)
+    total = _ceil_div(Decimal(subtotal) * (_HUNDRED - Decimal(discount_percent)), _HUNDRED)
     return QuoteTotals(subtotal=subtotal, discount_amount=subtotal - total, total=total)
 
 
