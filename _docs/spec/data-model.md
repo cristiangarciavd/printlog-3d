@@ -70,7 +70,7 @@
 
 *(Decision: one print job = one print of one part with one filament. `quantity` belongs to the quote, not the job. Splitting a job into multiple parts/filaments is out of scope for the MVP — see §8.)*
 
-*(Decision: the six `*_snapshot` columns are captured together and follow the same rules in §4.2. Job lists and quote PDFs display `printer_name_snapshot` and `filament_label_snapshot`, so editing a catalog item never rewrites the history of existing jobs.)*
+*(Decision: the six `*_snapshot` columns are captured together and follow the same rules in §4.2. Job lists and quote PDFs display `printer_name_snapshot` and `filament_label_snapshot`, so editing a catalog item never rewrites the history of existing jobs; only the manual **Recalcular con precios actuales** does, §4.2, decision D15.)*
 
 ### 3.2. Deletion & Active Status Rules
 * **Catalogs (`printers`, `filaments`):** Deactivate only (`is_active = False`); physical deletion is not supported in MVP. Inactive items can be reactivated (`is_active = True`). Deactivating an inactive item or reactivating an active one is an idempotent no-op (no error). Inactive items can be edited without reactivating them (the edit button stays available on greyed rows). Inactive items are excluded from new-job selectors and remain visible in historical jobs. When editing an existing job, an inactive printer or filament may remain selected if it is not changed; the selector displays the current item marked `(inactivo)`. Switching to a different item requires selecting an active one. Editing a catalog item (name, brand, material, color, prices) does not affect existing jobs, because they use snapshots.

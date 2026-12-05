@@ -91,3 +91,24 @@
   * *Depends on:* `M3.5a`.
   * *Acceptance Criteria:* deleting requires confirmation (texts of §5 *UI texts*), removes the job and its image, reloads the list, and shows *"Trabajo eliminado."*; a job already deleted in another tab shows the `not_found` message. Manual: checklist item 10, with a run-log row.
   * *Tests:* covered by the job-service delete integration test (`M3.3a`); the UI part (confirmation, stale-tab `not_found`) is checked only by manual item 10.
+* **M3.6a — Recalculate with Current Prices: Service (decision D15):**
+  * *Read first:* §4.2 *Manual snapshot refresh*, *Single cost function*; §1.1 *Database Sessions*, *Clock*.
+  * *Context:* The manual snapshot refresh in the job service, per job and in bulk (#18). Nothing recalculates automatically.
+  * *Depends on:* `M3.3a`.
+  * *Acceptance Criteria:*
+    * `update_job(..., refresh_snapshots=True)` calls the cost step with `existing_job=None`; the check order is unchanged; `PrintJobUpdate` is not changed.
+    * `recalculate_jobs(db, status=None) -> int` refreshes every job of the filter in one transaction and returns the count of changed jobs, reusing the same cost step.
+    * Inactive items allowed, `FAILED` tiers stay `None`, unchanged jobs not written, one `INFO` line without job text.
+  * *Tests:* AC-PRC-06 to AC-PRC-15 as service integration tests (§7 *Jobs*).
+* **M3.6b — Recalculate Checkbox in the Job Modal:**
+  * *Read first:* §5 *New / Edit Job Modal* (*Recalcular con precios actuales*, *Live preview*, *Unsaved changes*); §5 *UI texts*.
+  * *Context:* The edit-only checkbox (#50).
+  * *Depends on:* `M3.5b`, `M3.6a`.
+  * *Acceptance Criteria:* the checkbox and hint per *UI texts*, unchecked on open, edit only; while checked the preview and the save use current values (`refresh_snapshots=True`); it counts as an unsaved change (D17); with no other change **Guardar** still saves and shows *"Cambios guardados."*.
+  * *Tests:* AC-JOB-45 to AC-JOB-49 as `User` tests (§7 UI test (6)).
+* **M3.6c — Recalculate Button in the Job List:**
+  * *Read first:* §5 *Job list* (*Recalcular con precios actuales*), *Mutating handlers*, *No double submit*; §5 *UI texts*.
+  * *Context:* The bulk button, its confirmation and notify (#51).
+  * *Depends on:* `M3.5c`, `M3.6a`.
+  * *Acceptance Criteria:* the button is enabled when the current filter has jobs; the confirmation shows the job count of the current filter (all matching jobs, not only 200); **Recalcular** calls `recalculate_jobs(db, status)`, reloads the list keeping the filter and shows the result notify (the changed count, es-AR format); on a service error it closes the confirmation and shows the unexpected-error notify without reloading; it is a mutating handler (`@require_user`, in-flight guard, `run.io_bound`).
+  * *Tests:* AC-DSH-18 to AC-DSH-21, AC-DSH-23 and the expired-session half of AC-DSH-22 as `User` tests (§7 UI test (7)); the double-click half of AC-DSH-22 by the in-flight guard unit test and manual item 8.

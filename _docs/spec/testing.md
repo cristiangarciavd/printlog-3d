@@ -16,7 +16,7 @@
     * Cost and snapshot rules, including the official numerical example and the six-snapshot capture/preservation/recapture rules.
     * Status transitions on the merged state (§4.2), including `failure_reason_required` with the same `type`/`loc` on create and on update.
     * Maximum-bounds test (`price_4x` fits in a 32-bit `Integer`).
-    * **Preview = saved:** parametrized over the three snapshot scenarios of §4.2 (create, edit with the same printer and filament, edit with a changed printer or filament), the output of `compute_job_costs()` equals the values persisted by the job service.
+    * **Preview = saved:** parametrized over the four snapshot paths of §4.2 (create, edit with the same printer and filament, edit with a changed printer or filament, edit with `refresh_snapshots=True`), the output of `compute_job_costs()` equals the values persisted by the job service.
     * The quote live total (`compute_quote()`) equals the total printed in the PDF.
   * **Validation, rounding & quotes (on the Pydantic schemas):**
     * Rounding-up rules and the order of checks (every §3.1 example, including float inputs `27.3` → `27.3`, `27.19` → `27.2`, `0.3` → `1` for money, and `5000.01` → error).
@@ -71,5 +71,6 @@
     * `printed_at` ordering, the 200-job list limit, and rejection of future dates.
     * Trimmed `failure_reason` validation.
     * Delete removes the image file.
+    * Manual snapshot refresh (decision D15, §4.2): `update_job(..., refresh_snapshots=True)` recaptures the six snapshots from the current printer, filament (inactive too) and kWh, also combined with a field change and on `FAILED` jobs; a refresh with nothing to change writes nothing; `recalculate_jobs()` by status filter, with no list limit, all-or-nothing on an error, and its one log line.
   * **Quotes:** `failed_job_quote` on a `FAILED` job; `zero_unit_price`; filename with slug and date.
   * **Image route:** valid signed URL → `200` `image/jpeg` with `Cache-Control: private, max-age=86400`; invalid or expired `sig` → `401`; `v` not equal to the current image → `404`; missing file on disk → `404` (warning logged).

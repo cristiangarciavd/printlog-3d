@@ -47,3 +47,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 
 - **D17 — Unsaved changes in modals (MVP):** a modal with unsaved changes does not close on outside click or Esc; it asks to confirm discarding them. Applies to the catalog modals and the job modal (#35). Tracked in #43 (M3).
 - **D18 — Printer power maximum 10000 W:** the printer power maximum is raised from 5000 W to 10000 W. Tracked in #44 (M3), which changes the spec bounds. Context: the owner wants to cover larger machines; the idea of printer spare-parts and maintenance costs is filed as #45 (after the MVP).
+
+## Owner decision, spec-review round 8 (decided 2026-12-05)
+
+- **D19 — D15 adds ~3.5 h to the MVP:** the MVP accepts the extra hours of `M3.6a` (1.5 h), `M3.6b` (1 h) and `M3.6c` (1 h), or more if needed; nothing moves after the MVP and no contingency cut is added. Order: `M3.6a` after `M3.3a`, `M3.6b` after `M3.5b`, `M3.6c` after `M3.5c`, all before checkpoint 2 (§10). Tracked in #18 (finding F-M4 of round 8).
