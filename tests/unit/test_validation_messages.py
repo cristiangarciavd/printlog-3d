@@ -27,7 +27,7 @@ def _message(schema, data, field):
         ("name", "x" * 101, "Máximo 100 caracteres."),
         ("power_watts", 0, "Tiene que ser al menos 1."),
         ("power_watts", -5, "Tiene que ser al menos 1."),
-        ("power_watts", 5001, "El máximo es 5.000 W."),
+        ("power_watts", 10001, "El máximo es 10.000 W."),
         ("power_watts", 1.5, messages.INVALID_NUMBER),
         ("wear_cost_per_hour", -1, "No puede ser negativo."),
         ("wear_cost_per_hour", 100001, "El máximo es $ 100.000."),

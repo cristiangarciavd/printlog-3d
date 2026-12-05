@@ -1,8 +1,10 @@
 """AC-DB-03, AC-DB-04, AC-DB-05 and the §1.3 Integer range check."""
 
+import math
 import warnings
 from datetime import UTC, datetime
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 from sqlalchemy import Integer, Numeric, inspect, select
@@ -11,6 +13,8 @@ from sqlalchemy.orm import Session
 
 from printlog.models import Base, Filament, PrintJob, Printer, User
 from printlog.models.types import UTCDateTime
+from printlog.schemas.filament import PRICE_PER_KG_MAX
+from printlog.schemas.printer import POWER_WATTS_MAX, WEAR_COST_PER_HOUR_MAX
 
 MODELS = [User, Printer, Filament, PrintJob]
 NULLABLE = {"price_2x", "price_3x", "price_4x", "failure_reason", "image_path", "notes"}
@@ -156,18 +160,18 @@ def test_decimal_warning_is_filtered():
 
 
 def test_largest_stored_value_fits_32_bit_integer():
-    # §1.3 *Integer range*: every input at its §1.2/§3.1 maximum.
-    grams, price_per_kg = Decimal("5000.0"), 2_000_000
-    minutes, watts, wear, kwh = 20160, 5000, 100_000, 10_000
-    hours = Decimal(minutes) / Decimal("60")
-    cost = (
-        grams / Decimal("1000") * price_per_kg
-        + Decimal(watts) / Decimal("1000") * hours * kwh
-        + hours * wear
-    ).quantize(Decimal("1"), rounding=ROUND_CEILING)
-    price_4x = int(cost) * 4
-    assert price_4x == 241_600_000
-    assert price_4x < 2_147_483_647
+    # §1.3 *Integer range*: every input at its §1.2/§3.1 maximum, exact arithmetic.
+    grams, minutes, kwh = Fraction(5000), 20160, 10_000
+    hours = Fraction(minutes, 60)
+    filament = grams / 1000 * PRICE_PER_KG_MAX
+    energy = Fraction(POWER_WATTS_MAX, 1000) * hours * kwh
+    wear = hours * WEAR_COST_PER_HOUR_MAX
+    assert (filament, energy, wear) == (10_000_000, 33_600_000, 33_600_000)
+    production_cost = math.ceil(filament + energy + wear)
+    price_4x = production_cost * 4
+    assert production_cost == 77_200_000
+    assert price_4x == 308_800_000
+    assert price_4x <= 2_147_483_647
 
 
 def test_inspector_sees_autoincrement(engine):

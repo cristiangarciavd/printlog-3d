@@ -90,7 +90,7 @@
   * `client_name`: optional; trimmed; max `100` characters; `""` is treated as `null`.
   * `quantity`: strict integer (`StrictInt`) from `1` to `1000`, inclusive. `4.5`, `4.0`, and `"4"` all return `422`.
   * `selected_tier`: one of `"2x"`, `"3x"`, `"4x"`, `"custom"`.
-  * `unit_price`: required when `selected_tier == "custom"`, and must be omitted or `null` otherwise (a value with `"2x"`/`"3x"`/`"4x"` returns `422`, type `unit_price_not_allowed`, on field `unit_price`); `> 0` and `<= 300000000` (above the maximum possible `price_4x`); decimals rounded up to a whole number (order of checks per §3.1).
+  * `unit_price`: required when `selected_tier == "custom"`, and must be omitted or `null` otherwise (a value with `"2x"`/`"3x"`/`"4x"` returns `422`, type `unit_price_not_allowed`, on field `unit_price`); `> 0` and `<= 300000000`; decimals rounded up to a whole number (order of checks per §3.1).
   * `discount_percent`: optional (default `0`); strict integer (`StrictInt`) from `0` to `100`, inclusive; `12.5`, `10.0`, and `"10"` return `422`. `100` is allowed and produces `$ 0`.
   * `unit_price` missing (or `null`) when `selected_tier == "custom"` returns `422` (Pydantic `missing` on field `unit_price`).
   * **Implementation of both `unit_price` rules:** a `field_validator("unit_price", mode="after")` with `Field(default=None, validate_default=True)` that reads `info.data["selected_tier"]` and raises `PydanticCustomError` (`missing` or `unit_price_not_allowed`). `selected_tier` is declared **before** `unit_price`, so it is in `info.data`; if `selected_tier` itself failed validation, the validator does nothing. A `model_validator` is not used, because its errors carry the model's `loc` instead of `unit_price`.

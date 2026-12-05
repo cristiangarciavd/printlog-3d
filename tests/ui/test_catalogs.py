@@ -195,6 +195,20 @@ async def test_create_printer_ac_cat_01(user: User, db, ana):
     assert [p.name for p in _printers(db, active_only=True)] == ["Bambu Lab A1"]
 
 
+async def test_create_printer_at_maximum_power(user: User, db, ana):
+    # AC-CAT-04 (D18): 10.000 W is the largest valid power
+    await _open_catalogs(user)
+    user.find(marker="printer-new").click()
+    _type(user, "printer", "name", "Industrial")
+    _type(user, "printer", "power_watts", "10.000")
+    _type(user, "printer", "wear_cost_per_hour", "100")
+    await user.should_see("= 10.000 W")
+    user.find(marker="printer-save").click()
+    await _should_notify(user, messages.PRINTER_SAVED)
+    assert [p.power_watts for p in _printers(db, active_only=True)] == [10000]
+    assert _rows(user, "printer") == [["Industrial", "10.000 W", "$ 100/h", "activo", "Editar", "Desactivar"]]
+
+
 async def test_create_filament_price_with_thousands(user: User, db, ana):
     # AC-PRS-04: `20.000` shows `= $ 20.000` and saves 20000
     await _open_catalogs(user)
@@ -243,10 +257,10 @@ async def test_inline_errors_all_at_once(user: User, db, ana):
     assert messages.PRINTER_SAVED not in user.notify.messages
 
     _type(user, "printer", "name", "Ender 3")
-    _type(user, "printer", "power_watts", "5001")
+    _type(user, "printer", "power_watts", "10001")
     _type(user, "printer", "wear_cost_per_hour", "100")
     user.find(marker="printer-save").click()
-    await user.should_see("El máximo es 5.000 W.")
+    await user.should_see("El máximo es 10.000 W.")
     assert _error(user, "printer", "name") is None
     assert _error(user, "printer", "wear_cost_per_hour") is None
     assert _printers(db) == []
