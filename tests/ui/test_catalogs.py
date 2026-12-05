@@ -1,6 +1,6 @@
 """`/catalogs` under the `User` fixture (spec §5 `/catalogs`, §7 *UI tests*).
 
-AC-CAT-01 (table part), 02, 10, 11, 15, 17, 20-23; AC-PRS-02 (catalog part),
+AC-CAT-01 (table part), 02, 10, 11, 15, 17, 20-28; AC-PRS-02 (catalog part),
 04, 07; AC-ERR-02; AC-AUTH-16.
 
 Rows are plain elements: each row is a `display: contents` wrapper marked
@@ -70,6 +70,16 @@ def _row(user: User, key: str, item_id: int) -> list[str]:
 def _dialog_open(user: User, key: str) -> bool:
     (dialog,) = user.find(marker=f"{key}-dialog").elements
     return dialog.value
+
+
+def _confirm_open(user: User, key: str) -> bool:
+    (dialog,) = user.find(marker=f"{key}-discard").elements
+    return dialog.value
+
+
+def _shake(user: User, key: str) -> None:
+    """An outside click or Esc on a persistent dialog (Quasar emits `shake`)."""
+    user.find(marker=f"{key}-dialog").trigger("shake")
 
 
 def _type(user: User, key: str, field: str, text: str) -> None:
@@ -261,6 +271,8 @@ async def test_cancel_writes_nothing_and_reopens_empty(user: User, db, ana):
     user.find(marker="printer-save").click()
     await user.should_see(messages.REQUIRED)
     user.find(marker="printer-cancel").click()
+    assert _confirm_open(user, "printer")  # typed text: D17 asks first
+    user.find(marker="printer-discard-discard").click()
     assert not _dialog_open(user, "printer")
     assert _printers(db) == []
 
@@ -458,3 +470,186 @@ async def test_long_values_wrap(user: User, db, ana):
     (table,) = user.find(marker="printer-table").elements
     assert "overflow-x-auto" in table.classes
 
+
+
+# --- Unsaved changes (D17): AC-CAT-24 to AC-CAT-28 ---
+
+
+async def test_dialogs_are_persistent(user: User, ana):
+    await _open_catalogs(user)
+    for key in ("printer", "filament"):
+        (dialog,) = user.find(marker=f"{key}-dialog").elements
+        assert dialog.props.get("persistent") is True
+        (confirm,) = user.find(marker=f"{key}-discard").elements
+        assert "persistent" not in confirm.props
+
+
+@pytest.mark.parametrize("close", ["shake", "cancel"])
+async def test_untouched_modal_closes_without_asking(user: User, ana, close):
+    # AC-CAT-24 (outside click / Esc = shake; Cancelar)
+    await _open_catalogs(user)
+    user.find(marker="printer-new").click()
+    assert _dialog_open(user, "printer")
+    if close == "shake":
+        _shake(user, "printer")
+    else:
+        user.find(marker="printer-cancel").click()
+    assert not _dialog_open(user, "printer")
+    assert not _confirm_open(user, "printer")
+
+
+async def test_outside_click_with_changes_asks_and_keep_editing(user: User, db, ana):
+    # AC-CAT-25
+    await _open_catalogs(user)
+    user.find(marker="filament-new").click()
+    _type(user, "filament", "material", "PLA")
+    _shake(user, "filament")
+    assert _dialog_open(user, "filament")
+    assert _confirm_open(user, "filament")
+    await user.should_see(messages.DISCARD_TITLE)
+    await user.should_see(messages.DISCARD_TEXT)
+    # A second shake / Cancelar does not open a second confirmation
+    _shake(user, "filament")
+    user.find(marker="filament-cancel").click()
+    assert len(user.find(marker="filament-discard").elements) == 1
+    assert _confirm_open(user, "filament")
+
+    user.find(marker="filament-discard-keep").click()
+    assert not _confirm_open(user, "filament")
+    assert _dialog_open(user, "filament")
+    assert _value(user, "filament", "material") == "PLA"
+    assert _filaments(db) == []
+
+
+async def test_keep_editing_keeps_inline_errors(user: User, ana):
+    await _open_catalogs(user)
+    user.find(marker="printer-new").click()
+    _type(user, "printer", "power_watts", "abc")
+    user.find(marker="printer-save").click()
+    await user.should_see(messages.REQUIRED)
+    _shake(user, "printer")
+    user.find(marker="printer-discard-keep").click()
+    assert _dialog_open(user, "printer")
+    assert _value(user, "printer", "power_watts") == "abc"
+    assert _error(user, "printer", "name") == messages.REQUIRED
+    assert _error(user, "printer", "power_watts") is not None
+
+
+async def test_cancel_with_changes_then_discard(user: User, db, ana):
+    # AC-CAT-26
+    await _open_catalogs(user)
+    user.find(marker="filament-new").click()
+    _type(user, "filament", "material", "PLA")
+    user.find(marker="filament-cancel").click()
+    assert _dialog_open(user, "filament")
+    assert _confirm_open(user, "filament")
+    user.find(marker="filament-discard-discard").click()
+    assert not _dialog_open(user, "filament")
+    assert not _confirm_open(user, "filament")
+    assert _filaments(db) == []
+    assert user.notify.messages == []
+
+    user.find(marker="filament-new").click()
+    for field in ("material", "color", "brand", "price_per_kg"):
+        assert _value(user, "filament", field) == ""
+        assert _error(user, "filament", field) is None
+    _shake(user, "filament")  # reopened and untouched: closes at once
+    assert not _dialog_open(user, "filament")
+
+
+async def test_edit_changed_back_is_not_a_change(user: User, db, ana):
+    # AC-CAT-27
+    printer = _printer(db, "Prusa", 1500, 20000)
+    await _open_catalogs(user)
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "power_watts", "1.600")
+    _type(user, "printer", "power_watts", "1.500")
+    user.find(marker="printer-cancel").click()
+    assert not _dialog_open(user, "printer")
+    assert not _confirm_open(user, "printer")
+
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "power_watts", "1500")  # same number, other text: a change
+    user.find(marker="printer-cancel").click()
+    assert _dialog_open(user, "printer")
+    assert _confirm_open(user, "printer")
+    user.find(marker="printer-discard-discard").click()
+    assert not _dialog_open(user, "printer")
+    assert [p.power_watts for p in _printers(db)] == [1500]
+
+
+async def test_added_space_is_a_change(user: User, db, ana):
+    printer = _printer(db, "Prusa")
+    await _open_catalogs(user)
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "name", "Prusa ")
+    _shake(user, "printer")
+    assert _confirm_open(user, "printer")
+
+
+async def _wait_closed(user: User, key: str) -> None:
+    for _ in range(RETRIES):
+        if not _dialog_open(user, key):
+            break
+        await asyncio.sleep(0.01)
+    assert not _dialog_open(user, key)
+
+
+async def test_saving_never_asks(user: User, db, ana):
+    # AC-CAT-28: successful save, no-op edit save
+    printer = _printer(db, "Prusa", 1500, 20000)
+    await _open_catalogs(user)
+    user.find(marker="printer-new").click()
+    _type(user, "printer", "name", "Ender 3")
+    _type(user, "printer", "power_watts", "200")
+    _type(user, "printer", "wear_cost_per_hour", "50")
+    user.find(marker="printer-save").click()
+    await _should_notify(user, messages.PRINTER_SAVED)
+    await _wait_closed(user, "printer")
+    assert not _confirm_open(user, "printer")
+
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "name", "  Prusa ")
+    user.find(marker="printer-save").click()
+    await _wait_closed(user, "printer")
+    assert not _confirm_open(user, "printer")
+
+
+async def test_not_found_save_never_asks(user: User, db, ana):
+    # AC-CAT-28: not_found path
+    printer = _printer(db, "Prusa")
+    await _open_catalogs(user)
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    db.delete(db.get(Printer, printer.id))
+    db.commit()
+    _type(user, "printer", "name", "Ender 3")
+    user.find(marker="printer-save").click()
+    await _should_notify(user, messages.NOT_FOUND)
+    assert not _dialog_open(user, "printer")
+    assert not _confirm_open(user, "printer")
+
+
+async def test_save_with_errors_keeps_changes_unsaved(user: User, db, ana):
+    # AC-CAT-28: inline errors keep the modal open; the changes still count
+    await _open_catalogs(user)
+    user.find(marker="filament-new").click()
+    _type(user, "filament", "material", "PLA")
+    user.find(marker="filament-save").click()
+    await user.should_see(messages.REQUIRED)
+    assert _dialog_open(user, "filament")
+    _shake(user, "filament")
+    assert _confirm_open(user, "filament")
+
+
+async def test_discarding_works_with_an_expired_session(user: User, db, ana, monkeypatch):
+    # Opening, Cancelar and the confirmation are not mutating
+    await _open_catalogs(user)
+    user.find(marker="filament-new").click()
+    _type(user, "filament", "material", "PLA")
+    later = clock.now() + timedelta(days=2)
+    monkeypatch.setattr(clock, "now", lambda: later)
+    user.find(marker="filament-cancel").click()
+    user.find(marker="filament-discard-discard").click()
+    assert not _dialog_open(user, "filament")
+    assert user.notify.messages == []
+    assert _filaments(db) == []
