@@ -10,6 +10,10 @@ Mutating handlers (save, deactivate, reactivate) are `async`, guarded by an
 `InFlightGuard` (outer) and `@require_user`, and run their service call in
 `run.io_bound` with a `db_session()` opened inside the worker. List reads run
 on the loop.
+
+Each modal is guarded by `ui/dialogs.guard_unsaved_changes()` (D17): an
+outside click, Esc or **Cancelar** asks before discarding typed changes;
+saving and `not_found` close it with `dialog.close()`, which never asks.
 """
 
 import logging
@@ -30,6 +34,7 @@ from printlog.services import printer as printer_service
 from printlog.services.errors import NotFoundError
 from printlog.ui import layout, messages
 from printlog.ui.auth_guard import require_user
+from printlog.ui.dialogs import guard_unsaved_changes, texts_changed
 from printlog.ui.formatting import format_ars, format_int
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.parsing import (
@@ -269,6 +274,7 @@ class CatalogSection:
     def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
         self.editing: dict[str, Any] | None = None
+        self.opened_texts: dict[str, str] = {}
         self.inputs: dict[str, ui.input] = {}
         self.helpers: dict[str, ui.label] = {}
         self._build()
@@ -293,13 +299,23 @@ class CatalogSection:
                     )
                 field_input.on_value_change(lambda _, f=field: self._on_change(f))
             with ui.row().classes("w-full justify-end"):
-                ui.button(messages.CANCEL, on_click=self.dialog.close).props("flat").mark(
+                ui.button(messages.CANCEL, on_click=lambda: self.request_close()).props("flat").mark(
                     f"{self.catalog.key}-cancel"
                 )
                 self.save_button = ui.button(
                     messages.SAVE, on_click=lambda: self.save_guard.run(self.save)
                 ).mark(f"{self.catalog.key}-save")
         self.save_guard = InFlightGuard(self.save_button)
+        self.request_close = guard_unsaved_changes(
+            self.dialog, self.is_dirty, marker=f"{self.catalog.key}-discard"
+        )
+
+    def _texts(self) -> dict[str, str]:
+        return {name: field_input.value or "" for name, field_input in self.inputs.items()}
+
+    def is_dirty(self) -> bool:
+        """Any input text differs from its text when the modal opened (D17)."""
+        return texts_changed(self.opened_texts, self._texts())
 
     def _on_change(self, field: FormField) -> None:
         field_input = self.inputs[field.name]
@@ -314,6 +330,7 @@ class CatalogSection:
             text = "" if row is None else initial_text(field, row[field.name])
             self.inputs[field.name].value = text
             self._on_change(field)
+        self.opened_texts = self._texts()
         self.dialog.open()
 
     def open_create(self) -> None:
@@ -345,8 +362,7 @@ class CatalogSection:
 
     @require_user
     async def save(self) -> None:
-        texts = {name: field_input.value or "" for name, field_input in self.inputs.items()}
-        result = build_payload(self.catalog, texts, self.editing)
+        result = build_payload(self.catalog, self._texts(), self.editing)
         for name, field_input in self.inputs.items():
             field_input.error = result.errors.get(name)
         if result.errors:

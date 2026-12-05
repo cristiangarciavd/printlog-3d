@@ -125,6 +125,11 @@ SAVE = "Guardar"
 CANCEL = "Cancelar"
 EDIT_PRINTER = "Editar impresora"
 EDIT_FILAMENT = "Editar filamento"
+# Discard confirmation (unsaved changes in a create/edit modal, D17)
+DISCARD_TITLE = "¿Descartar los cambios?"
+DISCARD_TEXT = "Lo que cambiaste no se va a guardar."
+KEEP_EDITING = "Seguir editando"
+DISCARD = "Descartar"
 # Modal labels
 PRINTER_NAME = "Nombre"
 PRINTER_POWER = "Potencia (W)"
