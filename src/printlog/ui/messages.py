@@ -157,3 +157,28 @@ PRINTER_DEACTIVATED = "Impresora desactivada."
 FILAMENT_DEACTIVATED = "Filamento desactivado."
 PRINTER_REACTIVATED = "Impresora reactivada."
 FILAMENT_REACTIVATED = "Filamento reactivado."
+
+# --- / (job list) ---
+# The section title is `NAV_JOBS` ("Trabajos").
+NEW_JOB = "Nueva impresión"
+DELETE = "Eliminar"
+QUOTE_PDF = "Presupuesto PDF"
+GO_TO_CATALOGS = "Ir a Catálogos"
+FILTER_ALL = "Todos"
+# Job list headers; the thumbnail header is screen-reader-only text.
+HEADER_IMAGE = "Imagen"
+HEADER_DATE = "Fecha"
+HEADER_PART = "Pieza"
+HEADER_PRINTER = "Impresora"
+HEADER_FILAMENT = "Filamento"
+HEADER_GRAMS = "Gramos"
+HEADER_DURATION = "Duración"
+HEADER_COST = "Costo"
+HEADER_2X = "2x"
+HEADER_3X = "3x"
+HEADER_4X = "4x"
+# States and the list-limit note
+NO_ACTIVE_CATALOG = "Necesitás al menos una impresora y un filamento activos."
+NO_JOBS = "Todavía no registraste impresiones."
+NO_FILTERED_JOBS = "No hay trabajos con este filtro."
+LIST_LIMIT_NOTE = "Mostrando los 200 trabajos más recientes."
