@@ -7,7 +7,7 @@
 **Goal:**
 1. **Problem:** a solo 3D-print seller has no reliable record of what each print really cost, so prices and quotes are guesses.
 2. **MVP:** a local web app that logs print jobs against printer and filament catalogs, computes their production cost and suggested prices (`$ 659` → `$ 1.318 / $ 1.977 / $ 2.636`, §4.3), and turns a job into a quote PDF in ARS (`$ 7.118`).
-3. **Success:** scorecard criteria 1–6 at the projected 12/12 (decision D1), the official example reproduced by the tests, and the §8 *Definition of Done* met within the ~50 h budget (decision D8).
+3. **Success:** scorecard criteria 1–6 at the projected 12/12 (decision D1), the official example reproduced by the tests, and the §8 *Definition of Done* met within the ~50 h budget (decision D8) plus the ~3.5 h D15 adds (decision D19).
 
 **MVP features** (each has Given/When/Then cases in `acceptance-cases.md`; the other case groups are cross-cutting: F1 startup, F12 errors, F14 UI tests, F15 process, F16 logging, F17 data layer):
 1. **Access** (§1.1 *Authentication*, §5 `/login`; cases F2, F3, F13): **Given** a user created by the CLI or the first run, **when** they log in, **then** they reach `/`, and without a valid session every page ends on `/login`.
@@ -15,7 +15,7 @@
 3. **Print jobs with cost** (§3.1, §4.1–§4.3, §5 `/`; cases F5–F10): **Given** an active printer and filament, **when** a job is saved with grams, minutes, and status, **then** the list shows it with its snapshots, `production_cost`, suggested prices, and optional image (official example: `$ 659`); on request, its snapshots and costs are recalculated with current prices, per job or in bulk (decision D15).
 4. **Quote PDF** (§4.3, §4.4, §5 *Quote PDF*; cases F11): **Given** an `OK` job, **when** a tier, quantity, and discount are chosen, **then** a single-page PDF in ARS downloads with the §4.4 filename (official example: `$ 7.118`).
 
-**Development & Deployment Context:** Solo personal use with optional future piece sales; MVP in ~13 working days at ~4 h/day (~50 h: the ~40 h functional MVP plus ~7 h added by decisions D3–D6 and ~2–3 h added by the round-1 fixes, decision D8; including human review of agent output); portable across SQLite (local/tests) and PostgreSQL (roadmap P1 Docker/PostgreSQL CI, P4 monitoring; scorecard criteria 7–12 are post-MVP by decision D1).  
+**Development & Deployment Context:** Solo personal use with optional future piece sales; MVP in ~13 working days at ~4 h/day (~50 h: the ~40 h functional MVP plus ~7 h added by decisions D3–D6 and ~2–3 h added by the round-1 fixes, decision D8; plus ~3.5 h for D15, decision D19, so ~54 h and about 14 days; including human review of agent output); portable across SQLite (local/tests) and PostgreSQL (roadmap P1 Docker/PostgreSQL CI, P4 monitoring; scorecard criteria 7–12 are post-MVP by decision D1).  
 **Reading note (v1.7):** the MVP has no REST API (§6, §8). Where §1–§5 say a value "returns `422`" with a `type`/code, it means the schema raises `pydantic.ValidationError` or the service raises `DomainError` with that type/code, which the UI translates (§1.1 *Error Model*); "returns `404`" means `NotFoundError`. `PATCH` means a partial update through the service with a `*Update` schema (`model_dump(exclude_unset=True)`), and `loc: ["body", "<field>"]` means the error refers to `<field>` (`loc: ["body"]`: no specific field).
 
 ## Files
