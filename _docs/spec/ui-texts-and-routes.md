@@ -20,7 +20,7 @@
 | `/login` | Title `PrintLog 3D`; labels `Usuario`, `Contraseña`; button **Ingresar** |
 | Status texts | Filter **Todos**, `OK`, `FAILED`; status badges and the job-modal status options show `OK` / `FAILED` as is |
 
-`{le}` in *"El máximo es {le}."*, by field (the map lives in `ui/messages.py`): `grams_used` `5.000,0 g`; `print_time_minutes` `20.160 min`; `power_watts` `5.000 W`; `wear_cost_per_hour` `$ 100.000`; `price_per_kg` `$ 2.000.000`; `unit_price` `$ 300.000.000`; `quantity` `1.000`; `discount_percent` `100`.
+`{le}` in *"El máximo es {le}."*, by field (the map lives in `ui/messages.py`): `grams_used` `5.000,0 g`; `print_time_minutes` `20.160 min`; `power_watts` `10.000 W`; `wear_cost_per_hour` `$ 100.000`; `price_per_kg` `$ 2.000.000`; `unit_price` `$ 300.000.000`; `quantity` `1.000`; `discount_percent` `100`.
 
 ---
 

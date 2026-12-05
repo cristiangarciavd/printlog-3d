@@ -31,7 +31,7 @@ Configured via `pydantic-settings` (`.env` / environment variables):
   * On result: a naive value gets `tzinfo=UTC`; an aware one is converted to UTC.
   * A unit test asserts that a value round-trips through SQLite as an aware UTC datetime and that `printed_at > clock.now()` does not raise.
 * **Money is stored as whole ARS in `Integer` columns** (avoids SQLite's lack of native `DECIMAL` and its `Numeric` warnings). Intermediate monetary math uses `decimal.Decimal` inside `services/` (never `float`). Tests assert monetary values as integers.
-* **Integer range:** `Integer` is 32-bit in PostgreSQL (max `2147483647`). The input bounds in §1.2 and §3.1 guarantee that the largest **stored** value (`price_4x` with every input at its maximum ≈ `241.600.000`) fits; a unit test asserts this. Quote values (`unit_price`, `subtotal`, `total`) are never persisted, so they are plain Python integers and are not bound by this limit.
+* **Integer range:** `Integer` is 32-bit in PostgreSQL (max `2147483647`). The input bounds in §1.2 and §3.1 guarantee that the largest **stored** value (`price_4x` with every input at its maximum ≈ `308.800.000`) fits; a unit test asserts this. Quote values (`unit_price`, `subtotal`, `total`) are never persisted, so they are plain Python integers and are not bound by this limit.
 * `grams_used` is the only `Numeric` column. SQLAlchemy's "SQLite does not support Decimal natively" warning is filtered by exact message in `pyproject.toml` (`filterwarnings`), and a test asserts that `27.2` round-trips as `Decimal("27.2")`.
 * SQLite enforces foreign keys via a connection event listener (`PRAGMA foreign_keys=ON`), matching PostgreSQL behavior.
 * Alembic `env.py` uses `render_as_batch=True` so future migrations work on SQLite.

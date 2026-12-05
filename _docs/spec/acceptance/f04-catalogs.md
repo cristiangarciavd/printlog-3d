@@ -7,7 +7,7 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-CAT-01 | M2.2 | `/catalogs` | Create printer `"Bambu Lab A1"`, `150` W, wear `100` | Saved active; appears in the printers table and in new-job selectors | §3.1, §5 |
 | AC-CAT-02 | M2.1, M2.2 | Printer form | Name `"   "` | Rejected inline under name (`string_too_short`) | §3.1 |
 | AC-CAT-03 | M2.1 | Catalog schemas | Printer name 101 chars; filament brand 101, material 51, color 51 chars | Rejected (`string_too_long`) on that field | §3.1 |
-| AC-CAT-04 | M2.1 | Printer schema | `power_watts` `0`, `5001` / `1`, `5000` / `150.0`, `"150"` | `0`, `5001` rejected; `1`, `5000` valid; `150.0`, `"150"` rejected (strict int) | §3.1 |
+| AC-CAT-04 | M2.1 | Printer schema | `power_watts` `0`, `10001` / `1`, `10000` / `150.0`, `"150"` | `0`, `10001` rejected; `1`, `10000` valid; `150.0`, `"150"` rejected (strict int) | §3.1 |
 | AC-CAT-05 | M2.1 | Printer schema | `wear_cost_per_hour` `100000.2` / `99999.1` / `0` / `-1` | `100001` → `less_than_equal`; `100000` valid; `0` valid; `-1` → `greater_than_equal` | §3.1 |
 | AC-CAT-06 | M2.1 | Filament schema | `price_per_kg` `2000000` / `2000000.5` / `"abc"` / `"1e999999"` / `NaN` | valid / `less_than_equal` / `decimal_parsing` / `less_than_equal` / `finite_number`; never another exception | §1.1, §3.1 |
 | AC-CAT-07 | M2.1 | Catalog schemas | Unknown field (e.g., `is_deleted`) | Rejected (`extra_forbidden`) | §1.1 |

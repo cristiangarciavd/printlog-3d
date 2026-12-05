@@ -105,7 +105,7 @@ def test_max_values_map():
     assert messages.MAX_VALUES == {
         "grams_used": "5.000,0 g",
         "print_time_minutes": "20.160 min",
-        "power_watts": "5.000 W",
+        "power_watts": "10.000 W",
         "wear_cost_per_hour": "$ 100.000",
         "price_per_kg": "$ 2.000.000",
         "unit_price": "$ 300.000.000",

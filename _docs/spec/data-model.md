@@ -27,7 +27,7 @@
 #### `printers`
 * `id`: `Integer` (PK)
 * `name`: `String(100)` (not null, e.g., `"Bambu Lab A1"`; duplicates allowed)
-* `power_watts`: `Integer` (not null, `1`–`5000`, e.g., `150`)
+* `power_watts`: `Integer` (not null, `1`–`10000`, e.g., `150`)
 * `wear_cost_per_hour`: `Integer` (not null, ARS, `0`–`100000`)
 * `is_active`: `Boolean` (default `True`, not null)
 * `created_at`: `DateTime(timezone=True)` (not null, UTC)

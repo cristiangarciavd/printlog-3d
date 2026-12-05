@@ -183,8 +183,8 @@ def test_maximum_bounds():
     printer = make_printer(power_watts=POWER_WATTS_MAX, wear=WEAR_COST_PER_HOUR_MAX)
     filament = make_filament(price=PRICE_PER_KG_MAX)
     costs = compute_job_costs(state, None, printer, filament, 10000)
-    assert costs.production_cost == 60400000
-    assert costs.price_4x == 241600000
+    assert costs.production_cost == 77200000
+    assert costs.price_4x == 308800000
     assert costs.price_4x <= 2147483647
 
 
@@ -329,7 +329,7 @@ def test_largest_quote():
         (999, "$ 999"),
         (1000, "$ 1.000"),
         (7908, "$ 7.908"),
-        (241600000, "$ 241.600.000"),
+        (308800000, "$ 308.800.000"),
         (300000000000, "$ 300.000.000.000"),
     ],
 )

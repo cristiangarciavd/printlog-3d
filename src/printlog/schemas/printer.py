@@ -8,7 +8,7 @@ from printlog.schemas.types import Money, NotNull, TrimmedStr
 
 NAME_MAX_LENGTH = 100
 POWER_WATTS_MIN = 1
-POWER_WATTS_MAX = 5000
+POWER_WATTS_MAX = 10000
 WEAR_COST_PER_HOUR_MAX = 100000
 
 Name = Annotated[TrimmedStr, Field(min_length=1, max_length=NAME_MAX_LENGTH)]

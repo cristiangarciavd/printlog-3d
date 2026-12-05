@@ -87,7 +87,7 @@ def test_text_length_limits(schema, update, valid, field, limit):
 # AC-CAT-04
 
 
-@pytest.mark.parametrize("value", [1, 5000])
+@pytest.mark.parametrize("value", [1, 10000])
 def test_power_watts_valid(value):
     assert PrinterCreate(**{**PRINTER, "power_watts": value}).power_watts == value
 
@@ -96,7 +96,7 @@ def test_power_watts_valid(value):
     ("value", "expected_type"),
     [
         (0, "greater_than_equal"),
-        (5001, "less_than_equal"),
+        (10001, "less_than_equal"),
         (150.0, "int_type"),
         ("150", "int_type"),
         (True, "int_type"),
