@@ -8,7 +8,6 @@
 * **Cut on day 0 (v1.6):**
   * Clipboard image paste (Ctrl+V, the **Pegar imagen** button, the websocket transport, and the `/ui/paste-image` fallback). If added later, it should send the blob with `fetch` POST instead of over the websocket.
   * Reading the NiceGUI session from the image route (the MVP uses signed URLs).
-  * `refresh_snapshots` and the **Recalcular con precios actuales** checkbox.
   * Windows CI (the MVP has one manual Windows run).
   * ~~Automated UI tests with `nicegui.testing`~~ (restored as a small suite by decision D3, §7).
 * **Cut on day 0 (v1.7):**
