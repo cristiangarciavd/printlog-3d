@@ -76,3 +76,17 @@
   all metadata), so wide-gamut inputs shift colour slightly.
 - **Test the output bytes:** parse the stored JPEG's segments (COM, APP1, ICC)
   for JPEG and PNG inputs, not only `getexif()`.
+
+## Image route input and log filters (M3.3b, 2026-12-05)
+
+- **Symptom:** QA found two bugs in PR #52. A path with thousands of digits
+  made `int()` raise (Python's 4300-digit limit) and the route answered 500.
+  A request to `/%61pi/...` skipped the access-log filter, so the signed
+  query string reached the log.
+- **Cause:** the digits were not length-bounded before `int()`, and the
+  filter matched the raw path, but the router decodes it first.
+- **Fix:** bound the digit string before `int()`; make log filters strip
+  unconditionally (here, every access line loses its query string) or match
+  the decoded path.
+- **Test it:** an over-long digit id and a percent-encoded path, both checked
+  against the real response and `caplog`.
