@@ -75,3 +75,6 @@ SESSION_EXPIRED = "Tu sesión expiró. Volvé a ingresar."
 NAV_JOBS = "Trabajos"
 NAV_CATALOGS = "Catálogos"
 NAV_LOGOUT = "Salir"
+
+# --- Catalog status (selector suffix, catalog badge) ---
+INACTIVE = "inactivo"
