@@ -1,0 +1,431 @@
+"""`/` (job list) under the `User` fixture (spec §5 `/` -> *Job list*, §7 *UI tests* 3).
+
+AC-DSH-01 to 08, 10 (attributes), 12, 14 to 17; AC-UIT-04; AC-QTE-10 (UI part).
+
+Rows are plain elements: each row is a `display: contents` wrapper marked
+`job-row job-{id}`; its thumbnail is `job-{id}-thumb`, its buttons
+`job-{id}-edit` / `-delete` / `-quote`.
+"""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from nicegui import ui
+from nicegui.testing import User
+
+from printlog.models import Filament, Printer, PrintJob
+from printlog.services import clock
+from printlog.services import printer as printer_service
+from printlog.schemas.printer import PrinterUpdate
+from printlog.ui import dashboard, messages
+from printlog.ui.formatting import failure_reason_preview
+from tests.helpers import ANA_PASSWORD, log_in
+
+pytestmark = pytest.mark.asyncio
+
+RETRIES = 50
+BASE = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+
+
+def _catalogs(db, printer_active=True, filament_active=True) -> tuple[Printer, Filament]:
+    printer = Printer(
+        name="Bambu Lab A1",
+        power_watts=150,
+        wear_cost_per_hour=100,
+        is_active=printer_active,
+        created_at=clock.now(),
+    )
+    filament = Filament(
+        material="PLA",
+        color="Negro",
+        brand="Grilon3",
+        price_per_kg=20000,
+        is_active=filament_active,
+        created_at=clock.now(),
+    )
+    db.add_all([printer, filament])
+    db.commit()
+    return printer, filament
+
+
+def _job(printer: Printer, filament: Filament, **values) -> PrintJob:
+    """A job row with the snapshot columns filled; `values` override the defaults."""
+    status = values.get("status", "OK")
+    failed = status == "FAILED"
+    defaults = {
+        "part_name": "Soporte",
+        "printer_id": printer.id,
+        "filament_id": filament.id,
+        "grams_used": Decimal("10.0"),
+        "print_time_minutes": 60,
+        "status": status,
+        "failure_reason": "Se despegó" if failed else None,
+        "image_path": None,
+        "notes": None,
+        "printed_at": BASE,
+        "printer_name_snapshot": printer.name,
+        "filament_label_snapshot": "PLA Negro Grilon3",
+        "filament_price_kg_snapshot": 20000,
+        "printer_power_watts_snapshot": 150,
+        "printer_wear_per_hour_snapshot": 100,
+        "kwh_cost_snapshot": 150,
+        "production_cost": 500,
+        "price_2x": None if failed else 1000,
+        "price_3x": None if failed else 1500,
+        "price_4x": None if failed else 2000,
+        "created_at": clock.now(),
+        "updated_at": clock.now(),
+    }
+    return PrintJob(**(defaults | values))
+
+
+def _seed(db, *jobs: PrintJob) -> list[PrintJob]:
+    db.add_all(jobs)
+    db.commit()
+    return list(jobs)
+
+
+async def _open(user: User) -> None:
+    await log_in(user, "ana", ANA_PASSWORD)
+    await user.open("/")
+    await user.should_see(marker="status-filter")
+
+
+def _texts(element: ui.element) -> list[str]:
+    return [t for e in element.descendants() if (t := getattr(e, "text", None))]
+
+
+def _marked(user: User, marker: str) -> list[ui.element]:
+    """Elements with `marker` (empty if none; `user.find` raises instead)."""
+    return [e for e in user.current_layout.descendants() if marker in e._markers]
+
+
+def _row_ids(user: User) -> list[int]:
+    found = _marked(user, "job-list")
+    if not found:
+        return []
+    (table,) = found
+    return [
+        int(next(m for m in e._markers if m.startswith("job-") and m != "job-row")[4:])
+        for e in table.descendants()
+        if "job-row" in e._markers
+    ]
+
+
+def _row(user: User, job_id: int) -> list[str]:
+    (row,) = user.find(marker=f"job-{job_id}").elements
+    return _texts(row)
+
+
+def _one(user: User, marker: str) -> ui.element:
+    (element,) = user.find(marker=marker).elements
+    return element
+
+
+def _new_job_buttons(user: User) -> list[ui.button]:
+    return [e for marker in ("new-job", "new-job-empty") for e in _marked(user, marker)]
+
+
+def _set_filter(user: User, value: str) -> None:
+    _one(user, "status-filter").value = value
+
+
+async def test_no_active_printer_disables_new_job(user: User, db, ana):
+    """AC-UIT-04 (UI test 3), AC-DSH-04: state 1, list still shown, every button disabled."""
+    printer, filament = _catalogs(db, printer_active=False)
+    (job,) = _seed(db, _job(printer, filament))
+
+    await _open(user)
+    await user.should_see(messages.NO_ACTIVE_CATALOG)
+    await user.should_see(messages.GO_TO_CATALOGS)
+    assert _row_ids(user) == [job.id]
+    buttons = _new_job_buttons(user)
+    assert buttons and not any(b.enabled for b in buttons)
+
+    user.find(marker="go-to-catalogs").click()
+    await user.should_see(messages.CATALOGS_HINT, retries=RETRIES)
+
+
+async def test_no_active_filament_is_state_one(user: User, db, ana):
+    """AC-DSH-04 (filament part)."""
+    _catalogs(db, filament_active=False)
+
+    await _open(user)
+    await user.should_see(messages.NO_ACTIVE_CATALOG)
+
+
+async def test_state_one_hides_empty_messages(user: User, db, ana):
+    """AC-DSH-12: no active printer and no jobs; also with a filter that empties the list."""
+    printer, filament = _catalogs(db, printer_active=False)
+
+    await _open(user)
+    await user.should_see(messages.NO_ACTIVE_CATALOG)
+    await user.should_not_see(messages.NO_JOBS)
+    await user.should_not_see(messages.NO_FILTERED_JOBS)
+
+    _seed(db, _job(printer, filament))
+    _set_filter(user, "FAILED")
+    await user.should_see(messages.NO_ACTIVE_CATALOG)
+    await user.should_not_see(messages.NO_FILTERED_JOBS)
+    await user.should_see(marker="status-filter")
+    assert _row_ids(user) == []
+
+
+async def test_empty_state(user: User, db, ana):
+    """AC-DSH-05: active catalogs, no jobs."""
+    _catalogs(db)
+
+    await _open(user)
+    await user.should_see(messages.NO_JOBS)
+    await user.should_not_see(messages.NO_ACTIVE_CATALOG)
+    empty = _one(user, "new-job-empty")
+    assert empty.text == messages.NEW_JOB
+    # Not wired until #35: disabled in every state for now.
+    assert not any(b.enabled for b in _new_job_buttons(user))
+
+
+async def test_filter_leaves_list_empty(user: User, db, ana):
+    """AC-DSH-06: only OK jobs, filter FAILED; the filter stays visible."""
+    printer, filament = _catalogs(db)
+    _seed(db, _job(printer, filament))
+
+    await _open(user)
+    _set_filter(user, "FAILED")
+    await user.should_see(messages.NO_FILTERED_JOBS)
+    await user.should_not_see(messages.NO_JOBS)
+    assert _one(user, "new-job-empty").text == messages.NEW_JOB
+    await user.should_see(marker="status-filter")
+
+
+async def test_order_follows_service(user: User, db, ana):
+    """AC-DSH-01: `printed_at DESC`, ties by higher id first."""
+    printer, filament = _catalogs(db)
+    old, tie_a, tie_b, new = _seed(
+        db,
+        _job(printer, filament, printed_at=BASE - timedelta(days=1)),
+        _job(printer, filament, printed_at=BASE),
+        _job(printer, filament, printed_at=BASE),
+        _job(printer, filament, printed_at=BASE + timedelta(days=1)),
+    )
+
+    await _open(user)
+    assert _row_ids(user) == [new.id, tie_b.id, tie_a.id, old.id]
+
+
+@pytest.mark.parametrize(("count", "note"), [(201, True), (200, False)])
+async def test_list_limit(user: User, db, ana, count, note):
+    """AC-DSH-02: 201 jobs -> 200 rows + note; 200 jobs -> 200 rows, no note."""
+    printer, filament = _catalogs(db)
+    _seed(db, *(_job(printer, filament) for _ in range(count)))
+
+    await _open(user)
+    assert len(_row_ids(user)) == 200
+    if note:
+        await user.should_see(messages.LIST_LIMIT_NOTE)
+    else:
+        await user.should_not_see(messages.LIST_LIMIT_NOTE)
+
+
+async def test_list_limit_per_filter(user: User, db, ana):
+    """AC-DSH-03: 250 FAILED and 10 OK."""
+    printer, filament = _catalogs(db)
+    _seed(
+        db,
+        *(_job(printer, filament, status="FAILED") for _ in range(250)),
+        *(_job(printer, filament) for _ in range(10)),
+    )
+
+    await _open(user)
+    _set_filter(user, "FAILED")
+    await user.should_see(messages.LIST_LIMIT_NOTE)
+    assert len(_row_ids(user)) == 200
+    _set_filter(user, "OK")
+    await user.should_not_see(messages.LIST_LIMIT_NOTE)
+    assert len(_row_ids(user)) == 10
+
+
+async def test_filter_reads_service_with_status(user: User, db, ana, monkeypatch):
+    """The filter passes `None` for **Todos** and the status otherwise, to list and count."""
+    _catalogs(db)
+    calls: list[tuple[str, object]] = []
+    real_list, real_count = dashboard.job_service.list_jobs, dashboard.job_service.count_jobs
+
+    def list_jobs(db, status=None, limit=200):
+        calls.append(("list", status))
+        return real_list(db, status, limit=limit)
+
+    def count_jobs(db, status=None):
+        calls.append(("count", status))
+        return real_count(db, status)
+
+    monkeypatch.setattr(dashboard.job_service, "list_jobs", list_jobs)
+    monkeypatch.setattr(dashboard.job_service, "count_jobs", count_jobs)
+
+    await _open(user)
+    assert ("list", None) in calls and ("count", None) in calls
+    calls.clear()
+    _set_filter(user, "FAILED")
+    await user.should_see(messages.NO_JOBS)
+    assert ("list", "FAILED") in calls and ("count", "FAILED") in calls
+
+
+async def test_failed_row_prices(user: User, db, ana):
+    """AC-DSH-07; AC-QTE-10 (UI part): FAILED has cost, `—` tiers and a disabled quote."""
+    printer, filament = _catalogs(db)
+    failed, ok = _seed(
+        db,
+        _job(printer, filament, status="FAILED", production_cost=750),
+        _job(printer, filament, production_cost=500, price_2x=1000, price_3x=1500, price_4x=2000),
+    )
+
+    await _open(user)
+    failed_row = _row(user, failed.id)
+    assert "$ 750" in failed_row
+    assert failed_row.count("—") == 3
+    ok_row = _row(user, ok.id)
+    assert ["$ 500", "$ 1.000", "$ 1.500", "$ 2.000"] == [t for t in ok_row if t.startswith("$")]
+    assert not _one(user, f"job-{failed.id}-quote").enabled
+    assert dashboard.quote_enabled(ok) is dashboard._QUOTE_WIRED
+    for job in (failed, ok):
+        for name, label in (
+            ("edit", messages.EDIT),
+            ("delete", messages.DELETE),
+            ("quote", messages.QUOTE_PDF),
+        ):
+            button = _one(user, f"job-{job.id}-{name}")
+            assert not button.enabled
+            assert button.props["aria-label"] == label
+
+
+async def test_row_formats(user: User, db, ana, settings):
+    """AC-DSH-08: es-AR formats in `TIMEZONE`; filament from the snapshot; no notes."""
+    printer, filament = _catalogs(db)
+    (job,) = _seed(
+        db,
+        _job(
+            printer,
+            filament,
+            printed_at=datetime(2026, 3, 1, 2, 30, tzinfo=UTC),
+            grams_used=Decimal("1500.0"),
+            print_time_minutes=135,
+            price_2x=1318,
+            filament_label_snapshot="PETG Rojo Printalot",
+            notes="nota privada",
+        ),
+    )
+
+    await _open(user)
+    row = _row(user, job.id)
+    for text in ("28/02/2026 23:30", "1.500,0 g", "2 h 15 min", "$ 1.318", "PETG Rojo Printalot"):
+        assert text in row
+    await user.should_not_see("nota privada")
+
+
+async def test_headers(user: User, db, ana):
+    printer, filament = _catalogs(db)
+    _seed(db, _job(printer, filament))
+
+    await _open(user)
+    table = _one(user, "job-list")
+    headers = [c.text for c in table.default_slot.children if isinstance(c, ui.label)]
+    assert headers == [
+        messages.HEADER_IMAGE,
+        "Fecha",
+        "Pieza",
+        "Impresora",
+        "Filamento",
+        "Gramos",
+        "Duración",
+        "Estado",
+        "Costo",
+        "2x",
+        "3x",
+        "4x",
+        "Acciones",
+    ]
+    assert "sr-only" in table.default_slot.children[0].classes
+
+
+async def test_printer_snapshot_after_rename(user: User, db, ana):
+    """AC-DSH-15 / D13: `Impresora` shows the snapshot, not the renamed catalog row."""
+    printer, filament = _catalogs(db)
+    (job,) = _seed(db, _job(printer, filament))
+    printer_service.update_printer(db, printer.id, PrinterUpdate(name="Prusa Core One"))
+
+    await _open(user)
+    row = _row(user, job.id)
+    assert row[2] == "Bambu Lab A1"
+    await user.should_not_see("Prusa Core One")
+
+
+async def test_failure_reason_line(user: User, db, ana):
+    """AC-DSH-16 (D12): 60 chars + `…` for 75; the full 20; none for OK."""
+    printer, filament = _catalogs(db)
+    long_reason, short_reason = "a" * 75, "b" * 20
+    long_job, short_job, ok_job = _seed(
+        db,
+        _job(printer, filament, status="FAILED", failure_reason=long_reason),
+        _job(printer, filament, status="FAILED", failure_reason=short_reason),
+        _job(printer, filament),
+    )
+
+    await _open(user)
+    assert _one(user, f"job-{long_job.id}-reason").text == "a" * 60 + "…"
+    assert _one(user, f"job-{long_job.id}-reason").text == failure_reason_preview(long_reason)
+    assert _one(user, f"job-{short_job.id}-reason").text == short_reason
+    assert _marked(user, f"job-{ok_job.id}-reason") == []
+    assert _one(user, f"job-{long_job.id}-status").text == "FAILED"
+    assert _one(user, f"job-{ok_job.id}-status").text == "OK"
+
+
+async def test_thumbnails(user: User, db, ana):
+    """AC-DSH-10 (attributes), AC-DSH-17: signed lazy URL or the placeholder; same `onerror`."""
+    printer, filament = _catalogs(db)
+    stem = str(uuid.uuid4())
+    with_image, without_image = _seed(
+        db,
+        _job(printer, filament, image_path=f"{stem}.jpg"),
+        _job(printer, filament),
+    )
+
+    await _open(user)
+    img = _one(user, f"job-{with_image.id}-thumb")
+    assert img.tag == "img"
+    assert img.props["src"].startswith(f"/api/v1/jobs/{with_image.id}/image?v={stem}&exp=")
+    assert img.props["loading"] == "lazy"
+    placeholder = _one(user, f"job-{without_image.id}-thumb")
+    assert placeholder.props["src"] == dashboard.PLACEHOLDER_SRC
+    assert placeholder.props["loading"] == "lazy"
+    assert img.props["onerror"] == placeholder.props["onerror"] == dashboard.THUMBNAIL_ONERROR
+    assert dashboard.PLACEHOLDER_SRC in dashboard.THUMBNAIL_ONERROR
+
+
+async def test_filter_resets_on_page_load(user: User, db, ana):
+    """AC-DSH-14: every page load starts on **Todos**."""
+    printer, filament = _catalogs(db)
+    ok, failed = _seed(
+        db, _job(printer, filament), _job(printer, filament, status="FAILED")
+    )
+
+    await _open(user)
+    _set_filter(user, "FAILED")
+    await user.should_not_see(marker=f"job-{ok.id}")
+    assert _row_ids(user) == [failed.id]
+
+    await user.open("/")
+    await user.should_see(marker="status-filter")
+    assert _one(user, "status-filter").value == dashboard.ALL
+    assert sorted(_row_ids(user)) == sorted([ok.id, failed.id])
+
+
+async def test_reload_reads_catalog_activity(user: User, db, ana):
+    """Activity is read on every `reload()`: deactivating the printer -> state 1."""
+    printer, _ = _catalogs(db)
+
+    await _open(user)
+    await user.should_see(messages.NO_JOBS)
+    printer_service.deactivate_printer(db, printer.id)
+    await user.open("/")
+    await user.should_see(messages.NO_ACTIVE_CATALOG)

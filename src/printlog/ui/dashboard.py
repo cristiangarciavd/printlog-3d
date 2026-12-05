@@ -1,0 +1,252 @@
+"""The `/` page: the print jobs dashboard (spec §5 `/` -> *Job list*).
+
+The list comes from `job_service.list_jobs(db, status)` in the service order
+(`printed_at DESC, id DESC`, at most 200) and is never re-sorted; the limit
+note shows when `count_jobs(db, status)` is over the limit. Like
+`ui/catalogs.py`, the table is a CSS grid of plain elements (one `display:
+contents` wrapper per row, marked `job-row job-{id}`), so the `User` fixture
+sees every cell text and finds each row's buttons by marker
+(`job-{id}-edit`, `job-{id}-delete`, `job-{id}-quote`).
+
+States, in priority order (one message at a time): no active printer or
+filament (the list is still shown below it); then, with an empty list, *no
+jobs at all* or *no jobs with this filter*. The status filter is kept per
+page instance (every page load starts on **Todos**). Reads run on the loop
+(non-mutating); names and labels come only from the job's snapshot columns.
+
+**Nueva impresión** and the row actions are rendered disabled until their
+tasks wire them (#35, #37, M4.2).
+"""
+
+import base64
+import logging
+from datetime import datetime
+from pathlib import PurePosixPath
+
+from nicegui import ui
+
+from printlog.database import db_session
+from printlog.models import PrintJob
+from printlog.services import clock, storage
+from printlog.services import filament as filament_service
+from printlog.services import print_job as job_service
+from printlog.services import printer as printer_service
+from printlog.ui import layout, messages
+from printlog.ui.catalogs import CATALOGS_PATH
+from printlog.ui.formatting import (
+    failure_reason_preview,
+    format_ars,
+    format_datetime,
+    format_duration,
+    format_grams,
+)
+
+logger = logging.getLogger(__name__)
+
+DASHBOARD_PATH = "/"
+
+ALL = "ALL"
+"""Filter value for **Todos** (`status=None` in the job service)."""
+FILTER_OPTIONS = {ALL: messages.FILTER_ALL, "OK": "OK", "FAILED": "FAILED"}
+
+NO_PRICE = "—"
+"""`2x` / `3x` / `4x` cell of a `FAILED` job."""
+
+_PLACEHOLDER_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">'
+    '<rect width="48" height="48" fill="#e0e0e0"/>'
+    '<path d="M12 34l8-10 6 7 4-5 6 8z" fill="#9e9e9e"/>'
+    '<circle cx="30" cy="17" r="3" fill="#9e9e9e"/></svg>'
+)
+PLACEHOLDER_SRC = "data:image/svg+xml;base64," + base64.b64encode(
+    _PLACEHOLDER_SVG.encode("ascii")
+).decode("ascii")
+"""The one placeholder thumbnail: the `src` of a job without image and the
+`onerror` target of a missing file (the image route answers `404`)."""
+THUMBNAIL_ONERROR = f"this.onerror=null;this.src='{PLACEHOLDER_SRC}'"
+
+_TEXT = "overflow-wrap: anywhere"
+_NUMBER = "whitespace-nowrap text-right"
+
+# Thumbnail, Fecha, Pieza, Impresora, Filamento, Gramos, Duración, Estado,
+# Costo, 2x, 3x, 4x, Acciones. Text columns share the free width (`fr`), so
+# they wrap and the table fits at 1280 px (D11).
+_GRID_TEMPLATE = " ".join(
+    [
+        "48px",
+        "auto",
+        "minmax(0, 2fr)",
+        "minmax(0, 1.5fr)",
+        "minmax(0, 2fr)",
+        "auto",
+        "auto",
+        "minmax(0, 1.5fr)",
+        "auto",
+        "auto",
+        "auto",
+        "auto",
+        "auto",
+    ]
+)
+_HEADERS = (
+    messages.HEADER_DATE,
+    messages.HEADER_PART,
+    messages.HEADER_PRINTER,
+    messages.HEADER_FILAMENT,
+    messages.HEADER_GRAMS,
+    messages.HEADER_DURATION,
+    messages.HEADER_STATUS,
+    messages.HEADER_COST,
+    messages.HEADER_2X,
+    messages.HEADER_3X,
+    messages.HEADER_4X,
+    messages.HEADER_ACTIONS,
+)
+
+# Not wired yet: #35 drops this for **Nueva impresión** and **Editar**, #37
+# for **Eliminar**, M4.2 for **Presupuesto PDF**.
+_NEW_JOB_WIRED = False
+_EDIT_WIRED = False
+_DELETE_WIRED = False
+_QUOTE_WIRED = False
+
+
+def thumbnail_src(job: PrintJob, now: datetime) -> str:
+    """Signed URL of the job's image (`v` = stem of `image_path`), else the placeholder."""
+    if job.image_path is None:
+        return PLACEHOLDER_SRC
+    return storage.signed_image_url(job.id, PurePosixPath(job.image_path).stem, now)
+
+
+def quote_enabled(job: PrintJob) -> bool:
+    """**Presupuesto PDF** only for `OK` jobs (AC-QTE-10), once wired (M4.2)."""
+    return job.status == "OK" and _QUOTE_WIRED
+
+
+class Dashboard:
+    """The section title, filter, **Nueva impresión**, state message, list and note."""
+
+    def __init__(self) -> None:
+        self.status = ALL
+        self.new_job_buttons: list[ui.button] = []
+        ui.label(messages.NAV_JOBS).classes("text-h5")
+        with ui.row().classes("w-full items-center gap-4"):
+            ui.toggle(FILTER_OPTIONS, value=ALL, on_change=self._on_filter).mark("status-filter")
+            ui.space()
+            self._new_job_button("new-job")
+        self.content = ui.column().classes("w-full gap-4").mark("job-content")
+        self.render(*self.load())
+
+    def _new_job_button(self, marker: str) -> ui.button:
+        button = ui.button(messages.NEW_JOB).mark(marker)
+        self.new_job_buttons.append(button)
+        return button
+
+    @property
+    def filter_status(self) -> job_service.JobStatus | None:
+        return None if self.status == ALL else self.status
+
+    def load(self) -> tuple[bool, list[PrintJob], int, int]:
+        """`(can_create, jobs, matching, total)`, read in one session on the loop."""
+        status = self.filter_status
+        with db_session() as db:
+            has_printer = bool(printer_service.list_printers(db, active_only=True))
+            has_filament = bool(filament_service.list_filaments(db, active_only=True))
+            jobs = job_service.list_jobs(db, status, limit=job_service.LIST_LIMIT)
+            matching = job_service.count_jobs(db, status)
+            total = matching if status is None else job_service.count_jobs(db, None)
+        return has_printer and has_filament, jobs, matching, total
+
+    def reload(self) -> bool:
+        """Re-read states, list and note keeping the filter; `False` (logged) if it fails."""
+        try:
+            loaded = self.load()
+        except Exception:
+            logger.exception("Reloading the job list failed")
+            ui.notify(messages.UNEXPECTED_ERROR, type="negative")
+            return False
+        self.render(*loaded)
+        return True
+
+    def _on_filter(self, event) -> None:
+        self.status = event.value
+        self.reload()
+
+    def render(self, can_create: bool, jobs: list[PrintJob], matching: int, total: int) -> None:
+        self.new_job_buttons = self.new_job_buttons[:1]
+        self.content.clear()
+        with self.content:
+            if not can_create:
+                with ui.row().classes("items-center gap-4").mark("state-message"):
+                    ui.label(messages.NO_ACTIVE_CATALOG)
+                    ui.button(
+                        messages.GO_TO_CATALOGS, on_click=lambda: ui.navigate.to(CATALOGS_PATH)
+                    ).props("outline").mark("go-to-catalogs")
+            elif not jobs:
+                with ui.column().classes("items-start gap-2").mark("state-message"):
+                    ui.label(messages.NO_JOBS if total == 0 else messages.NO_FILTERED_JOBS)
+                    self._new_job_button("new-job-empty")
+            if jobs:
+                self._render_list(jobs)
+                if matching > job_service.LIST_LIMIT:
+                    ui.label(messages.LIST_LIMIT_NOTE).classes("text-grey-8").mark("list-note")
+        for button in self.new_job_buttons:
+            button.set_enabled(can_create and _NEW_JOB_WIRED)
+
+    def _render_list(self, jobs: list[PrintJob]) -> None:
+        now = clock.now()
+        with ui.element("div").classes("w-full items-center gap-x-3 gap-y-2").style(
+            f"display: grid; grid-template-columns: {_GRID_TEMPLATE}"
+        ).mark("job-list"):
+            ui.label(messages.HEADER_IMAGE).classes("sr-only")
+            for header in _HEADERS:
+                ui.label(header).classes("text-weight-bold")
+            for job in jobs:
+                self._render_row(job, now)
+
+    def _render_row(self, job: PrintJob, now: datetime) -> None:
+        key = f"job-{job.id}"
+        failed = job.status == "FAILED"
+        with ui.element("div").style("display: contents").mark(f"job-row {key}"):
+            img = ui.element("img").classes("rounded-borders").style(
+                "width: 48px; height: 48px; object-fit: cover"
+            ).mark(f"{key}-thumb")
+            img.props["src"] = thumbnail_src(job, now)
+            img.props["alt"] = ""
+            img.props["loading"] = "lazy"
+            img.props["onerror"] = THUMBNAIL_ONERROR
+            ui.label(format_datetime(job.printed_at)).classes("whitespace-nowrap")
+            ui.label(job.part_name).style(_TEXT)
+            ui.label(job.printer_name_snapshot).style(_TEXT)
+            ui.label(job.filament_label_snapshot).style(_TEXT)
+            ui.label(format_grams(job.grams_used)).classes(_NUMBER)
+            ui.label(format_duration(job.print_time_minutes)).classes("whitespace-nowrap")
+            with ui.column().classes("gap-1"):
+                ui.badge(job.status, color="negative" if failed else "positive").mark(f"{key}-status")
+                if failed and job.failure_reason:
+                    ui.label(failure_reason_preview(job.failure_reason)).classes(
+                        "text-caption text-grey-8"
+                    ).style(_TEXT).mark(f"{key}-reason")
+            ui.label(format_ars(job.production_cost)).classes(_NUMBER)
+            for price in (job.price_2x, job.price_3x, job.price_4x):
+                text = NO_PRICE if failed or price is None else format_ars(price)
+                ui.label(text).classes(_NUMBER)
+            with ui.row().classes("no-wrap gap-1"):
+                _action(key, "edit", "edit", messages.EDIT, _EDIT_WIRED)
+                _action(key, "delete", "delete", messages.DELETE, _DELETE_WIRED)
+                _action(key, "quote", "picture_as_pdf", messages.QUOTE_PDF, quote_enabled(job))
+
+
+def _action(key: str, name: str, icon: str, label: str, enabled: bool) -> ui.button:
+    """An icon button whose tooltip and `aria-label` are the *UI texts* label."""
+    button = ui.button(icon=icon).props("flat dense round").tooltip(label).mark(f"{key}-{name}")
+    button.props["aria-label"] = label
+    button.set_enabled(enabled)
+    return button
+
+
+def dashboard_page() -> None:
+    layout.header()
+    with ui.column().classes("w-full max-w-screen-xl mx-auto q-pa-md gap-4"):
+        Dashboard()
+
