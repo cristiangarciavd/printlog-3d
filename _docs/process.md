@@ -166,3 +166,4 @@ names only when a decision needs it.
   implemented, and may groom several issues in one PM run
 - A research task follows the same lifecycle with the Researcher in place
   of the engineer
+| 2026-12-05 | 203aacf | Windows 11 | owner's browser | partial: 3 (PR #42: items 2, 3 price part, 6 catalog part; empty-catalog messages, price `20.000` shown as `= $ 20.000`, negative values rejected, create/edit/deactivate/reactivate, 100-character name, expired-session save redirects to `/login`) | none | owner |

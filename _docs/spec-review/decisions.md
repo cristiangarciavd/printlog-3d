@@ -42,3 +42,8 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 
 - **D15 — Recalculate with current prices (MVP, manual only):** catalog edits and `DEFAULT_KWH_COST` changes never rewrite existing jobs automatically; snapshots keep the history. `refresh_snapshots` returns to the MVP: the **Recalcular con precios actuales** checkbox in the job edit modal, plus a bulk button in the job list that recaptures snapshots and recalculates costs and prices after a confirmation. Tracked in #18 (M3); the spec changes are made while grooming it.
 - **D16 — Cost constants tab (after the MVP):** a UI tab to edit the kWh cost and other cost factors (the UI-editable `settings` table already planned for *After the MVP*). Tracked in #19.
+
+## Owner feedback, M2.2 browser check (decided 2026-12-05)
+
+- **D17 — Unsaved changes in modals (MVP):** a modal with unsaved changes does not close on outside click or Esc; it asks to confirm discarding them. Applies to the catalog modals and the job modal (#35). Tracked in #43 (M3).
+- **D18 — Printer power maximum 10000 W:** the printer power maximum is raised from 5000 W to 10000 W. Tracked in #44 (M3), which changes the spec bounds. Context: the owner wants to cover larger machines; the idea of printer spare-parts and maintenance costs is filed as #45 (after the MVP).
