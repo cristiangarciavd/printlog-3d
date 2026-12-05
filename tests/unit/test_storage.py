@@ -265,6 +265,66 @@ def test_output_is_rgb_jpeg_q85_without_exif_or_gps(monkeypatch):
     assert "exif" not in out.info
 
 
+METADATA_MARKER = "META-MARKER-GPS-x7q"
+
+
+def _jpeg_segments(data: bytes) -> list[int]:
+    """The marker bytes of every segment before the scan data (SOS)."""
+    markers, pos = [], 2
+    while pos + 4 <= len(data) and data[pos] == 0xFF:
+        marker = data[pos + 1]
+        markers.append(marker)
+        if marker == 0xDA:  # SOS: entropy-coded data follows
+            break
+        pos += 2 + int.from_bytes(data[pos + 2 : pos + 4], "big")
+    return markers
+
+
+def _metadata_inputs() -> dict[str, bytes]:
+    from PIL import ImageCms, PngImagePlugin
+
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    exif = Image.Exif()
+    exif[0x010E] = METADATA_MARKER  # ImageDescription
+    exif[0x8825] = {1: "N", 2: (34.0, 36.0, 0.0)}
+    xmp = f'<x:xmpmeta xmlns:x="adobe:ns:meta/">{METADATA_MARKER}</x:xmpmeta>'.encode()
+    img = Image.new("RGB", (60, 40), RED)
+    jpeg = _encode(
+        img,
+        "JPEG",
+        comment=METADATA_MARKER.encode(),
+        exif=exif.tobytes(),
+        xmp=xmp,
+        icc_profile=icc,
+    )
+    text = PngImagePlugin.PngInfo()
+    text.add_text("comment", METADATA_MARKER)
+    text.add_text("Description", METADATA_MARKER)
+    png = _encode(img, "PNG", pnginfo=text, icc_profile=icc, exif=exif.tobytes())
+    return {"jpeg": jpeg, "png": png}
+
+
+@pytest.mark.parametrize("kind", ["jpeg", "png"])
+def test_no_input_metadata_in_output(kind):
+    data = _metadata_inputs()[kind]
+    assert METADATA_MARKER.encode() in data
+    src = Image.open(io.BytesIO(data))
+    assert "icc_profile" in src.info
+    if kind == "jpeg":
+        assert {"comment", "exif", "xmp"} <= set(src.info)
+
+    out_bytes = storage.process_image(data)
+    assert METADATA_MARKER.encode() not in out_bytes
+    # Only JFIF (APP0) and image segments: no APPn (EXIF, XMP, ICC) and no COM.
+    segments = _jpeg_segments(out_bytes)
+    assert 0xFE not in segments
+    assert [m for m in segments if 0xE0 <= m <= 0xEF] == [0xE0]
+    out = _open(out_bytes)
+    for key in ("comment", "exif", "xmp", "icc_profile"):
+        assert key not in out.info
+    assert len(out.getexif()) == 0
+
+
 def _two_frames(fmt: str) -> bytes:
     red = Image.new("RGB", (40, 40), RED)
     blue = Image.new("RGB", (40, 40), BLUE)
@@ -576,6 +636,16 @@ def test_wrong_combinations_raise_value_error(intent, data, settings):
     assert _upload_files(settings) == []
 
 
+@pytest.mark.parametrize("intent", ["replace", "remove"])
+def test_malformed_current_path_fails_before_commit(intent, settings):
+    calls, commit = _commits()
+    data = _png() if intent == "replace" else None
+    with pytest.raises(ValueError):
+        storage.save_with_image(intent, data, "../evil.jpg", commit)
+    assert calls == []
+    assert _upload_files(settings) == []
+
+
 # --- signed URL ------------------------------------------------------------
 
 
@@ -630,6 +700,9 @@ def test_non_utc_now_same_as_utc_equivalent():
 def test_naive_now_rejected():
     with pytest.raises(ValueError):
         storage.signed_image_url(1, IMAGE_UUID, datetime(2026, 3, 10))
+    job_id, v, exp, sig = _signed()
+    with pytest.raises(ValueError):
+        storage.verify_image_signature(job_id, v, exp, sig, datetime(2026, 3, 10, 12))
 
 
 def _signed(job_id=5, now=datetime(2026, 3, 10, 12, tzinfo=UTC)):

@@ -107,6 +107,9 @@ def process_image(data: bytes) -> bytes:
                 upright = ImageOps.exif_transpose(img)
                 rgb = _to_rgb(upright)
                 rgb.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
+                # Pillow's encoders fall back to `info` (e.g. a JPEG comment):
+                # drop it so no metadata from the input reaches the output.
+                rgb.info = {}
                 out = io.BytesIO()
                 rgb.save(out, format="JPEG", quality=JPEG_QUALITY)
     except _PILLOW_ERRORS as exc:
@@ -158,6 +161,8 @@ def save_with_image(
     `commit(image_path)` stores the resulting path in the database. Returns
     the image path after the save (`None` when there is no image).
     """
+    if intent in ("replace", "remove") and current_image_path is not None:
+        image_file(current_image_path)  # a malformed path fails before any write or commit
     if intent == "keep":
         if data is not None:
             raise ValueError("keep takes no image data")
@@ -210,6 +215,8 @@ def signed_image_url(job_id: int, uuid: str, now: datetime) -> str:
 
 def verify_image_signature(job_id: int, v: str, exp: int, sig: str, now: datetime) -> bool:
     """`True` only for an unexpired (`now < exp`) lowercase-hex signature of `job_id`, `v`, `exp`."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must be an aware datetime")
     if not isinstance(sig, str) or not _SIG_RE.match(sig):
         return False
     if now.timestamp() >= exp:
