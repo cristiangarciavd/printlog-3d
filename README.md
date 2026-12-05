@@ -73,7 +73,7 @@ session; remove them with `Remove-Item Env:PRINTLOG_PASSWORD`.
 
 - Specification v1.8 approved; split by topic in
   [`_docs/spec/`](_docs/spec/index.md)
-- Current milestone: **M1, walking skeleton**
+- M1 (walking skeleton) is done. Now working on **M2 (catalogs) and M3 (print jobs)** in the backlog's execution order; merged so far: the catalog services (M2.1), the pricing service (M3.1) and the image storage service (M3.2)
 - MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));
   production work comes after ([roadmap](_docs/spec/roadmap.md))
 

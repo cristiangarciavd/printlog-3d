@@ -49,3 +49,30 @@
   `tests/ui` runs before `tests/integration`.
 - **Checking order:** run `uv run pytest tests/ui tests/integration` as well
   as the default order after changing `register_ui()` or the middleware.
+
+## Exact cost rounding (M3.1, 2026-12-05)
+
+- **Symptom:** QA found whole-number costs rounded up by 1 ARS: 7 min at 60/h
+  gave `production_cost == 8` (true cost 7); 1 min at 3000/h gave 51 (true 50).
+  152 of 200,000 random jobs and 11,003 of 241,920 minute-sweep cases were off.
+- **Cause:** `hours = Decimal(minutes) / 60` is inexact in a 28-digit context
+  (1/60 does not terminate). The error, multiplied by wear and power, pushed a
+  whole sum just above the integer, and `ROUND_CEILING` added 1.
+- **Fix:** no `hours`. One exact integer numerator over `60000`
+  (`grams*price*60 + watts*minutes*kwh + minutes*wear*1000`) and a single
+  ceiling with `divmod`; the quote uses the same helper.
+- **Test it with exact arithmetic:** regression cases (7 min at 60/h -> 7) and
+  a sweep of every minute from 1 to 20160 for several rate sets, compared with
+  a `fractions.Fraction` reference. Hand-picked examples pass by luck (60 min
+  makes 60/60 exact). Any rounding rule needs this kind of reference.
+
+## Image metadata stripping (M3.2, 2026-12-05)
+
+- **Symptom:** QA saved a JPEG with a `COM` comment (GPS text). The re-encode
+  removed EXIF and XMP, but the stored file still held the comment.
+- **Cause:** Pillow's JPEG `save()` falls back to `im.info["comment"]` when no
+  `comment=` is passed, so metadata kept in `info` survives the re-encode.
+- **Fix:** clear `info` before saving. The ICC profile goes too (the spec says
+  all metadata), so wide-gamut inputs shift colour slightly.
+- **Test the output bytes:** parse the stored JPEG's segments (COM, APP1, ICC)
+  for JPEG and PNG inputs, not only `getexif()`.
