@@ -88,9 +88,8 @@ The manual UI checklist (spec §7).
     (`uv run --project <repo> printlog`). Expected: the log shows the same
     database, upload directory, `.env` and `<PRINTLOG_HOME>/.nicegui` paths,
     no secret is generated again, the printer is still listed at `/`, and
-    the same browser session keeps its `app.storage.user` data (until login
-    exists, the stub counter on `/` keeps counting; from M1.2b, the session
-    is still valid).
+    the same browser session is still valid (it keeps its `app.storage.user`
+    data and stays logged in).
 
 ### Run log
 
@@ -101,6 +100,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-03 | 9ecde13 | Windows 11 (10.0.26200) | none | `uv run pytest` on the M1.1c branch: 147 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
 | 2026-12-03 | 9ecde13 | Windows 11 (10.0.26200) | none (HTTP with `curl`, same cookie jar) | partial: 11 | none | software-engineer agent |
 | 2026-12-03 | 715af31 | Windows 11 (10.0.26200) | none (HTTP with `curl`) | partial: 1 (fresh home with the README admin one-liner: admin seeded, `/` and `/catalogs` redirect to `/login`, `/login` shows the form; login, **Salir**, expiry and `set-password` need a browser) | none | software-engineer agent |
+| 2026-12-05 | 4307ec9 | Windows 11 | owner's browser | partial: 1 (fresh home with the README admin one-liner: admin login OK, wrong-password notify OK, `set-password` then next navigation lands on `/login` OK, `SESSION_EXPIRE_MINUTES=1` expiry OK; **Salir** not checked separately) | none | owner |
 
 ## Git rules
 

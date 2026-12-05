@@ -59,6 +59,10 @@ uv run python -m printlog.cli create-admin <username>
 uv run python -m printlog.cli set-password <username>
 ```
 
+Run these commands exactly as written: `uv run printlog set-password` is
+not a command, because `uv run printlog` always starts the app and ignores
+any arguments.
+
 `set-password` signs the user out of every open session. Once a user exists,
 first-run seeding is skipped, so a leftover exported `PRINTLOG_PASSWORD`
 (for example from a non-interactive `set-password`) is ignored by
