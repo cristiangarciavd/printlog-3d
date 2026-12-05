@@ -282,16 +282,20 @@ class CatalogSection:
         self.render_rows(catalog.load_rows())
 
     def _build_dialog(self) -> None:
-        with ui.dialog() as self.dialog, ui.card().classes("w-96"):
+        with ui.dialog().mark(f"{self.catalog.key}-dialog") as self.dialog, ui.card().classes("w-96"):
             self.dialog_title = ui.label().classes("text-h6")
             for field in self.catalog.fields:
                 field_input = ui.input(field.label).classes("w-full").mark(f"{self.catalog.key}-{field.name}")
                 self.inputs[field.name] = field_input
                 if field.kind != TEXT:
-                    self.helpers[field.name] = ui.label().classes("text-caption text-grey-7")
+                    self.helpers[field.name] = (
+                        ui.label().classes("text-caption text-grey-7").mark(f"{self.catalog.key}-{field.name}-helper")
+                    )
                 field_input.on_value_change(lambda _, f=field: self._on_change(f))
             with ui.row().classes("w-full justify-end"):
-                ui.button(messages.CANCEL, on_click=self.dialog.close).props("flat")
+                ui.button(messages.CANCEL, on_click=self.dialog.close).props("flat").mark(
+                    f"{self.catalog.key}-cancel"
+                )
                 self.save_button = ui.button(
                     messages.SAVE, on_click=lambda: self.save_guard.run(self.save)
                 ).mark(f"{self.catalog.key}-save")
@@ -365,16 +369,19 @@ class CatalogSection:
 
     @require_user
     async def set_active(self, row: dict[str, Any], active: bool) -> None:
-        try:
-            await run.io_bound(_set_active, self.catalog, row["id"], active)
-        except NotFoundError:
-            self._not_found()
-            return
-        except Exception:
-            logger.exception("Changing the state of a %s failed", self.catalog.key)
-            ui.notify(messages.UNEXPECTED_ERROR, type="negative")
-            return
-        self._reload_and_notify(self.catalog.reactivated if active else self.catalog.deactivated)
+        # The reload deletes the clicked button, so the UI work after the
+        # service call runs in the table's (stable) slot, not the button's.
+        with self.table:
+            try:
+                await run.io_bound(_set_active, self.catalog, row["id"], active)
+            except NotFoundError:
+                self._not_found()
+                return
+            except Exception:
+                logger.exception("Changing the state of a %s failed", self.catalog.key)
+                ui.notify(messages.UNEXPECTED_ERROR, type="negative")
+                return
+            self._reload_and_notify(self.catalog.reactivated if active else self.catalog.deactivated)
 
     def render_rows(self, rows: Sequence[dict[str, Any]]) -> None:
         catalog = self.catalog

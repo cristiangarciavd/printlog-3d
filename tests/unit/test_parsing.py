@@ -9,6 +9,7 @@ from decimal import Decimal
 import pytest
 
 from printlog.ui import messages
+from printlog.ui import parsing as parsing_module
 from printlog.ui.parsing import (
     NumberParseError,
     money_helper,
@@ -147,8 +148,6 @@ def test_watts_helper(text, expected):
 
 
 def test_parsing_does_not_import_nicegui():
-    import printlog.ui.parsing as parsing
-
-    assert "nicegui" not in parsing.__dict__
-    source = open(parsing.__file__, encoding="utf-8").read()
-    assert "nicegui" not in source
+    # Module object imported at collection time: `User` tests pop `printlog.ui.*`.
+    with open(parsing_module.__file__, encoding="utf-8") as source:
+        assert "nicegui" not in source.read()
