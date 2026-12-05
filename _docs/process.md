@@ -57,6 +57,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-03 | 9ecde13 | Windows 11 (10.0.26200) | none | `uv run pytest` on the M1.1c branch: 147 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
 | 2026-12-03 | 9ecde13 | Windows 11 (10.0.26200) | none (HTTP with `curl`, same cookie jar) | partial: 11 | none | software-engineer agent |
+| 2026-12-03 | 715af31 | Windows 11 (10.0.26200) | none (HTTP with `curl`) | partial: 1 (fresh home with the README admin one-liner: admin seeded, `/` and `/catalogs` redirect to `/login`, `/login` shows the form; login, **Salir**, expiry and `set-password` need a browser) | none | software-engineer agent |
 
 ## Git rules
 
