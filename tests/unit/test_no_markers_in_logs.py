@@ -1,6 +1,8 @@
 """No customer data or credentials in logs (spec §1.1; AC-LOG-01).
 
-One parametrized test; M3.3a (job save) and M4.1 (PDF generation) add their cases.
+One parametrized test (failed login). The job-save case (M3.3a) lives in
+tests/integration/test_print_job_service.py; M4.1 (PDF generation) adds its own
+test next to the PDF tests. All use `assert_no_markers`.
 """
 
 import logging
