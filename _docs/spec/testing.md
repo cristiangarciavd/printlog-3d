@@ -16,7 +16,7 @@
     * Cost and snapshot rules, including the official numerical example and the six-snapshot capture/preservation/recapture rules.
     * Status transitions on the merged state (§4.2), including `failure_reason_required` with the same `type`/`loc` on create and on update.
     * Maximum-bounds test (`price_4x` fits in a 32-bit `Integer`).
-    * **Preview = saved:** parametrized over the three snapshot scenarios of §4.2 (create, edit with the same printer and filament, edit with a changed printer or filament), the output of `compute_job_costs()` equals the values persisted by the job service.
+    * **Preview = saved:** parametrized over the four snapshot paths of §4.2 (create, edit with the same printer and filament, edit with a changed printer or filament, edit with `refresh_snapshots=True`), the output of `compute_job_costs()` equals the values persisted by the job service.
     * The quote live total (`compute_quote()`) equals the total printed in the PDF.
   * **Validation, rounding & quotes (on the Pydantic schemas):**
     * Rounding-up rules and the order of checks (every §3.1 example, including float inputs `27.3` → `27.3`, `27.19` → `27.2`, `0.3` → `1` for money, and `5000.01` → error).

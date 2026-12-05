@@ -519,7 +519,9 @@ def _expected_costs(row_or_input, existing, printer, filament, kwh):
     return compute_job_costs(state, existing, printer, filament, kwh)
 
 
-@pytest.mark.parametrize("case", ["create", "edit_same_items", "edit_changed_item"])
+@pytest.mark.parametrize(
+    "case", ["create", "edit_same_items", "edit_changed_item", "edit_refresh"]
+)
 def test_preview_equals_saved(db, engine, monkeypatch, case):  # AC-JOB-27
     printer = make_printer(db)
     filament = make_filament(db)
@@ -531,11 +533,14 @@ def test_preview_equals_saved(db, engine, monkeypatch, case):  # AC-JOB-27
         set_kwh(monkeypatch, 777)
         if case == "edit_same_items":
             data = PrintJobUpdate(grams_used=101.01, print_time_minutes=1234)
+        elif case == "edit_refresh":
+            data = PrintJobUpdate(grams_used=101.01)
         else:
             other = make_filament(db, color="Rojo", price=33333)
             data = PrintJobUpdate(filament_id=other.id, grams_used=101.01)
-        existing = before
-        job_service.update_job(db, job.id, data)
+        refresh = case == "edit_refresh"
+        existing = None if refresh else before
+        job_service.update_job(db, job.id, data, refresh_snapshots=refresh)
     row = stored_row(engine, job.id)
     preview_printer = db.get(Printer, row["printer_id"])
     preview_filament = db.get(Filament, row["filament_id"])
