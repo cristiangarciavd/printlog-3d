@@ -37,7 +37,7 @@
       * EXIF orientation is applied.
       * Any color mode (CMYK, P, LA, I;16, …) is converted to RGBA, transparency is flattened onto white, and the result is converted to RGB. High-bit-depth grayscale modes (`I;16`, `I;16B`, `I;16L`, `I`) are first scaled to 8-bit `L` (because a direct conversion to `RGBA` is not supported for them in every Pillow version); a 16-bit grayscale PNG is part of the image tests.
       * Resized to at most `1600 px` on the longest side.
-      * Re-encoded as JPEG quality `85`, which also strips all metadata, including GPS.
+      * Re-encoded as JPEG quality `85`, which also strips all metadata, including GPS (the input's `info`, including a JPEG `COM` comment, is cleared before saving, because Pillow's JPEG `save()` reuses `info["comment"]`).
     * **Save order:** (1) validate and process in memory; (2) write `<new-uuid>.jpg` to `UPLOAD_DIR`; (3) commit the database change; (4) delete the previous file, if any. If step 3 fails, the new file is deleted and the error propagates. If step 4 fails, a warning is logged and the operation still succeeds.
     * Images over `10 MB`, invalid images, or images that cannot be processed are rejected with `422` (code `invalid_image`). The UI shows: *"La imagen es demasiado grande o no se pudo procesar. Probá con una más chica (JPG, PNG o WebP)."*
     * **Serving:** `GET /api/v1/jobs/{id}/image` (§6), where `v=<uuid>` is the stem of the stored filename. The response is `image/jpeg`. The route accepts **only** a valid signed URL (UI thumbnails rendered with plain `<img>` tags); it does not read the NiceGUI session or a Bearer token (both post-MVP, §8).

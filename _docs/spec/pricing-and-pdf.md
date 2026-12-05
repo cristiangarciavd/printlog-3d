@@ -14,6 +14,7 @@
 * Energy cost = `(Decimal(printer_power_watts_snapshot) / Decimal("1000")) * Hours * kwh_cost_snapshot`
 * Wear cost = `Hours * printer_wear_per_hour_snapshot`
 * `production_cost` = `ceil(Filament cost + Energy cost + Wear cost)` (`quantize(Decimal("1"), rounding=ROUND_CEILING)`)
+* **Implementation (M3.1):** the formulas above are the definition, not the code. `Hours` is never computed as a `Decimal` (1/60 is not exact, and a whole sum would round up by 1 ARS). `pricing.py` sums everything as one integer numerator over `60000` (`grams*price*60 + watts*minutes*kwh + minutes*wear*1000`) and takes a single exact ceiling with `divmod`; `compute_quote` uses the same exact ceiling.
 
 **Suggested Prices (only when `status == "OK"`):**
 * `price_2x` = `production_cost * 2`
