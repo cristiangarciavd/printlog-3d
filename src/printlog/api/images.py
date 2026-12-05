@@ -27,6 +27,23 @@ CACHE_CONTROL = "private, max-age=86400"
 
 _DIGITS_RE = re.compile(r"[0-9]+")
 
+# Bounds checked on the text before `int()`: Python refuses to parse over
+# 4300 digits (a `ValueError`, so a `500`), and SQLite stores ids as signed
+# 64-bit integers. No real job id or `exp` timestamp comes near either.
+_MAX_JOB_ID = 2**63 - 1
+_MAX_DIGITS = len(str(_MAX_JOB_ID))  # 19
+
+
+def _bounded_int(text: str) -> int | None:
+    """`int(text)` for ASCII digits within the SQLite integer range, else `None`."""
+    if not _DIGITS_RE.fullmatch(text):
+        return None
+    significant = text.lstrip("0") or "0"  # `007` is 7, however many zeros lead
+    if len(significant) > _MAX_DIGITS:
+        return None
+    value = int(significant)
+    return value if value <= _MAX_JOB_ID else None
+
 
 def _not_found() -> JSONResponse:
     return JSONResponse({"detail": "Not found"}, status_code=404)
@@ -45,13 +62,14 @@ def job_image(
     db: Session = Depends(get_db),
 ) -> Response:
     """Serve the job's current image to an `<img>` tag (§6)."""
-    if not _DIGITS_RE.fullmatch(id):
+    job_id = _bounded_int(id)
+    if job_id is None:  # not ASCII digits, or no job could have this id
         return _not_found()
-    job_id = int(id)
 
-    if not v or not sig or not exp or not _DIGITS_RE.fullmatch(exp):
+    exp_value = _bounded_int(exp) if exp else None
+    if not v or not sig or exp_value is None:
         return _not_authenticated()
-    if not storage.verify_image_signature(job_id, v, int(exp), sig, clock.now()):
+    if not storage.verify_image_signature(job_id, v, exp_value, sig, clock.now()):
         return _not_authenticated()
 
     try:

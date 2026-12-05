@@ -130,6 +130,27 @@ def test_id_not_ascii_digits_is_404(anon, db, raw_id):  # AC-RTE-13
     assert_404(anon.get(f"/api/v1/jobs/{raw_id}/image"))
 
 
+@pytest.mark.parametrize(
+    "raw_id", ["1" * 5000, "9" * 20, str(2**63)]
+)
+def test_id_too_large_is_404_never_500(db, raw_id):
+    # Over Python's 4300-digit `int()` limit, or outside SQLite's 64-bit range:
+    # no job can have it, so check 1 answers `404` even with a signature-shaped query.
+    from printlog.main import app
+
+    response = TestClient(app, raise_server_exceptions=False).get(
+        f"/api/v1/jobs/{raw_id}/image?v=x&exp=1&sig={'a' * 64}"
+    )
+    assert_404(response)
+
+
+def test_many_leading_zeros_still_name_the_job(anon, db):
+    job = make_job(db)
+    query = urlsplit(url_for(job)).query
+    response = anon.get(f"/api/v1/jobs/{'0' * 5000}{job.id}/image?{query}")
+    assert response.status_code == 200
+
+
 def test_leading_zeros_parse_to_the_same_job(anon, db):  # AC-RTE-14
     for _ in range(6):
         make_job(db, with_image=False)
@@ -188,13 +209,18 @@ def test_uppercase_sig_is_401(anon, db):
         {"v": ""},
         {"sig": ""},
         {"exp": None},
+        {"exp": "9" * 5000},
+        {"exp": "9" * 30},
     ],
 )
-def test_malformed_query_is_401_never_422(anon, db, change):  # AC-RTE-08
+def test_malformed_query_is_401_never_422(db, change):  # AC-RTE-08
+    from printlog.main import app
+
     job = make_job(db)
     q = {**query_of(url_for(job)), **change}
     params = {key: value for key, value in q.items() if value is not None}
-    assert_401(anon.get(f"/api/v1/jobs/{job.id}/image", params=params))
+    client = TestClient(app, raise_server_exceptions=False)
+    assert_401(client.get(f"/api/v1/jobs/{job.id}/image", params=params))
 
 
 def test_expiry_boundary(anon, db, monkeypatch):  # AC-RTE-07

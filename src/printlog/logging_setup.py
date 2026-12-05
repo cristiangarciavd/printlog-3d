@@ -10,23 +10,22 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 _HANDLER_NAME = "printlog-console"
 
-# Paths whose query string never reaches the access log: the signed image
-# route's `v`, `exp` and `sig` (spec §1.1 *No customer data or credentials in logs*).
-_REDACTED_PREFIX = "/api/"
-
-
 class AccessQueryFilter(logging.Filter):
-    """Drop the query string from uvicorn access lines for `/api/` paths.
+    """Drop the query string from every uvicorn access line.
 
-    uvicorn's access record has `args = (client, method, full_path,
-    http_version, status)`; the line is kept, only its path is shortened.
+    The signed image route's `v`, `exp` and `sig` must never reach a log
+    (spec §1.1 *No customer data or credentials in logs*). Matching on the
+    path is not enough: a percent-encoded path (`/%61pi/...`) is still routed
+    to the image route, so every query string is dropped. uvicorn's access
+    record has `args = (client, method, full_path, http_version, status)`;
+    the line is kept, only its path is shortened.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2]
-            if path.startswith(_REDACTED_PREFIX) and "?" in path:
+            if "?" in path:
                 record.args = (*args[:2], path.split("?", 1)[0], *args[3:])
         return True
 

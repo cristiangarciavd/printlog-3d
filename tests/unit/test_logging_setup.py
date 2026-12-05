@@ -72,10 +72,13 @@ def test_access_log_drops_the_image_query_string(clean_printlog_logger, caplog):
     caplog.set_level(logging.INFO, logger="uvicorn.access")
     access = logging.getLogger("uvicorn.access")
     access.handle(access_record(SIGNED_PATH))
+    # A percent-encoded prefix is still routed to the image route (QA on #52)
+    access.handle(access_record(SIGNED_PATH.replace("/api/", "/%61pi/", 1)))
     access.handle(access_record("/catalogs"))
     messages = [r.getMessage() for r in caplog.records if r.name == "uvicorn.access"]
     assert messages == [
         '127.0.0.1:50000 - "GET /api/v1/jobs/7/image HTTP/1.1" 200',
+        '127.0.0.1:50000 - "GET /%61pi/v1/jobs/7/image HTTP/1.1" 200',
         '127.0.0.1:50000 - "GET /catalogs HTTP/1.1" 200',
     ]
     for message in messages:
