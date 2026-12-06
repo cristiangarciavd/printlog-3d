@@ -23,6 +23,7 @@ INVALID_NUMBER = "Ingresá un número válido."
 # UI parse message (§5 *Numeric input*), not a Pydantic type.
 DECIMAL_COMMA = "Usá coma para los decimales (ej.: 27,32)."
 INVALID_DATE = "Ingresá una fecha válida (dd/mm/aaaa)."
+INVALID_TIME = "Ingresá una hora válida (HH:mm)."
 UNIT_PRICE_NOT_ALLOWED = "El precio unitario solo se usa con Otro precio."
 
 VALIDATION_MESSAGES: dict[str, str] = {
@@ -182,3 +183,20 @@ NO_ACTIVE_CATALOG = "Necesitás al menos una impresora y un filamento activos."
 NO_JOBS = "Todavía no registraste impresiones."
 NO_FILTERED_JOBS = "No hay trabajos con este filtro."
 LIST_LIMIT_NOTE = "Mostrando los 200 trabajos más recientes."
+
+# --- Job modal (labels reuse the list headers where the text is the same) ---
+EDIT_JOB = "Editar impresión"
+# The create title is `NEW_JOB` ("Nueva impresión").
+JOB_GRAMS = "Gramos usados"
+JOB_MINUTES = "Tiempo de impresión (min)"
+JOB_DATE = "Fecha de impresión"
+JOB_TIME = "Hora (24 h)"
+JOB_FAILURE_REASON = "Motivo de la falla"
+JOB_NOTES = "Notas (opcional)"
+CHOOSE_PRINTER = "Elegí una impresora"
+CHOOSE_FILAMENT = "Elegí un filamento"
+GRAMS_HINT = "¿Quisiste decir {suggestion}?"
+PREVIEW_COST = "Costo de producción"
+PREVIEW_HINT = "Completá impresora, filamento, gramos y minutos para ver el costo."
+JOB_CREATED = "Impresión registrada."
+JOB_SAVED = "Cambios guardados."
