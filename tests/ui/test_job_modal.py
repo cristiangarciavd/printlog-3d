@@ -304,7 +304,7 @@ async def test_printer_not_found_on_save(user: User, db, ana, monkeypatch):
     _printer(db)
     _filament(db)
 
-    def gone(job_id, payload):
+    def gone(*args):
         raise job_service.NotFoundError("printer", "printer_id")
 
     monkeypatch.setattr(job_modal, "_save_job", gone)
@@ -367,7 +367,7 @@ async def test_unexpected_error_keeps_values(user: User, db, ana, monkeypatch, c
     _printer(db)
     _filament(db)
 
-    def boom(job_id, payload):
+    def boom(*args):
         raise RuntimeError("disk on fire")
 
     monkeypatch.setattr(job_modal, "_save_job", boom)

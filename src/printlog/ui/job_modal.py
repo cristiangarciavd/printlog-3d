@@ -17,7 +17,12 @@ Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
 (`job-grams-helper`, `job-grams-hint`, `job-minutes-helper`), the preview
 (`job-preview-cost`, `job-preview-2x` / `3x` / `4x`, `job-preview-hint`),
 `job-cancel`, `job-save`, the discard confirmation `job-discard` and the
-`job-image-slot` that #36 fills.
+`job-image-slot` with the image input (`ui/image_input.py`, its own markers).
+
+The image intent (`ImageState.to_service()`) goes to the service with the
+job input on **Guardar**; an edit with no field change but a `replace` or
+`remove` intent is a real update (an empty `PrintJobUpdate`). Closing the
+modal drops the pending image bytes.
 """
 
 import logging
@@ -33,10 +38,13 @@ from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
+from printlog.schemas.print_job import PrintJobUpdate
 from printlog.services.errors import DomainError, NotFoundError
+from printlog.services.storage import ImageIntent
 from printlog.ui import messages
 from printlog.ui.auth_guard import require_user
 from printlog.ui.dialogs import guard_unsaved_changes
+from printlog.ui.image_input import KEEP, ImageInput
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_form import (
     OK,
@@ -69,13 +77,18 @@ _PREVIEW_MARKERS = {
 _HELPER = "text-caption text-grey-7"
 
 
-def _save_job(job_id: int | None, payload: BaseModel) -> None:
-    """Worker (`run.io_bound`): create or update the job in its own session."""
+def _save_job(
+    job_id: int | None,
+    payload: BaseModel,
+    image_intent: ImageIntent = "keep",
+    image_data: bytes | None = None,
+) -> None:
+    """Worker (`run.io_bound`): create or update the job and its image in its own session."""
     with db_session() as db:
         if job_id is None:
-            job_service.create_job(db, payload)  # type: ignore[arg-type]
+            job_service.create_job(db, payload, image_intent, image_data)  # type: ignore[arg-type]
         else:
-            job_service.update_job(db, job_id, payload)  # type: ignore[arg-type]
+            job_service.update_job(db, job_id, payload, image_intent, image_data)  # type: ignore[arg-type]
 
 
 def _read_options(
@@ -138,7 +151,8 @@ class JobModal:
                 "flex: 1 1 auto; min-height: 0; overflow-y: auto"
             ).mark("job-body"):
                 self._build_inputs()
-                self.image_slot = ui.column().classes("w-full").mark("job-image-slot")  # #36
+                with ui.column().classes("w-full gap-1").mark("job-image-slot") as self.image_slot:
+                    self.image = ImageInput()
                 self._build_preview()
             with ui.row().classes("w-full justify-end q-pa-md"):
                 ui.button(messages.CANCEL, on_click=lambda: self.request_close()).props(
@@ -147,6 +161,7 @@ class JobModal:
                 self.save_button = ui.button(messages.SAVE, on_click=self._on_save).mark("job-save")
         self.save_guard = InFlightGuard(self.save_button)
         self.request_close = guard_unsaved_changes(self.dialog, self.is_dirty, marker="job-discard")
+        self.dialog.on_value_change(lambda e: None if e.value else self.image.discard())
 
     def _build_inputs(self) -> None:
         self.part = ui.input(messages.HEADER_PART).classes("w-full").mark("job-part_name")
@@ -252,11 +267,9 @@ class JobModal:
         )
 
     def is_dirty(self) -> bool:
-        """Any text, selector, status or date/time differs from its opening value (D17).
-
-        #36 adds "a pending image or **Quitar imagen**" as one more condition.
-        """
-        return self.form() != self.opened
+        """Any text, selector, status or date/time differs from its opening value,
+        or an image is pending, or **Quitar imagen** is pending (D17)."""
+        return self.form() != self.opened or self.image.state.is_changed()
 
     def _set_options(self) -> None:
         for select, options in ((self.printer, self.printers), (self.filament, self.filaments)):
@@ -342,6 +355,10 @@ class JobModal:
         self._on_status_change()
         self._on_change(self.part)
         self.opened = self.form()
+        if loaded is None:
+            self.image.open(None, None)
+        else:
+            self.image.open(loaded.id, loaded.image_path)
         self.dialog.open()
 
     def open_create(self) -> None:
@@ -396,12 +413,16 @@ class JobModal:
         self.show_errors(result.errors)
         if result.errors:
             return
-        if result.payload is None:  # edit with no change: no write, no notify
-            self.dialog.close()
-            return
+        image_intent, image_data = self.image.state.to_service()
+        payload = result.payload
+        if payload is None:
+            if (image_intent, image_data) == KEEP:  # edit with no change: no write, no notify
+                self.dialog.close()
+                return
+            payload = PrintJobUpdate()  # only the image changes
         job_id = None if loaded is None else loaded.id
         try:
-            await run.io_bound(_save_job, job_id, result.payload)
+            await run.io_bound(_save_job, job_id, payload, image_intent, image_data)
         except ValidationError as exc:
             self.show_errors(_validation_errors(exc))
             return
@@ -421,7 +442,9 @@ class JobModal:
 
     def _domain_error(self, exc: DomainError) -> None:
         message = messages.ERROR_MESSAGES.get(exc.code, messages.UNEXPECTED_ERROR)
-        if exc.field in self._error_inputs():
+        if exc.field == "image":  # the pending image stays, so it can be removed
+            self.image.show_error(message)
+        elif exc.field in self._error_inputs():
             self.show_errors({exc.field: message})
         else:
             ui.notify(message, type="negative")
