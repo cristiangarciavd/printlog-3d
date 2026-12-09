@@ -4,7 +4,14 @@ Public API:
 
 - `create_job(db, data, image_intent="keep", image_data=None) -> PrintJob`;
   on create, `keep` and `remove` both mean "no image"
-- `update_job(db, job_id, data, image_intent="keep", image_data=None) -> PrintJob`
+- `update_job(db, job_id, data, image_intent="keep", image_data=None, *,
+  refresh_snapshots=False) -> PrintJob`; with `refresh_snapshots=True` all six
+  snapshots are recaptured from the job's current printer and filament rows
+  (inactive ones too) and the current `DEFAULT_KWH_COST`, and the costs are
+  recalculated (decision D15); a job whose values do not change is not written
+- `recalculate_jobs(db, status=None) -> int`: the same refresh for every job of
+  the status filter (`None` = all, no list limit) in one transaction, one
+  commit; any error rolls back every job. Returns how many jobs changed
 - `delete_job(db, job_id) -> None`
 - `get_job(db, job_id) -> PrintJob`
 - `list_jobs(db, status=None, limit=200) -> list[PrintJob]`
@@ -18,8 +25,11 @@ active checks run only for an id that differs from the stored one. The ORM
 row is changed only after every check has passed and the image (if any) has
 been processed, inside the commit step of `storage.save_with_image()`; a
 failed commit is rolled back, so the session keeps no half-applied edit.
-Snapshots and costs come only from `pricing.compute_job_costs()`. Log records
-name only the job id, never job text.
+Snapshots and costs come only from `pricing.compute_job_costs()`, called by
+the private `_costs()` step. Nothing recalculates saved jobs automatically:
+catalog and `DEFAULT_KWH_COST` changes reach a job only through an edit that
+changes its printer or filament, or through the manual refresh above. Log
+records name only job ids, status filters and counts, never job text.
 """
 
 import logging
@@ -108,11 +118,15 @@ def update_job(
     data: PrintJobUpdate,
     image_intent: ImageIntent = "keep",
     image_data: bytes | None = None,
+    *,
+    refresh_snapshots: bool = False,
 ) -> PrintJob:
     """Apply the fields sent and the image intent; a no-op writes nothing.
 
     Snapshots are kept while the printer and filament stay the same, and all
-    six are recaptured when either changes (§4.2).
+    six are recaptured when either changes (§4.2), or always with
+    `refresh_snapshots=True` (decision D15). The flag changes only the
+    `existing_job` passed to the cost step, not the checks.
     """
     job = get_job(db, job_id)
     now = clock.now()
@@ -120,7 +134,8 @@ def update_job(
     merged.update(data.model_dump(exclude_unset=True))
     printer = _check_printer(db, merged["printer_id"], job.printer_id)
     filament = _check_filament(db, merged["filament_id"], job.filament_id)
-    values = _final_values(merged, now, job, printer, filament)
+    existing_job = None if refresh_snapshots else job
+    values = _final_values(merged, now, existing_job, printer, filament)
 
     image_unchanged = image_intent == "keep" or (
         image_intent == "remove" and job.image_path is None
@@ -139,6 +154,48 @@ def update_job(
     storage.save_with_image(image_intent, image_data, job.image_path, commit)
     logger.info("Updated print job %d", job_id)
     return job
+
+
+def recalculate_jobs(db: Session, status: JobStatus | None = None) -> int:
+    """Recapture snapshots and costs of every job with `status` (`None`: all).
+
+    Every matching job, not only the `LIST_LIMIT` most recent. Each job gets
+    the values `update_job(..., refresh_snapshots=True)` would give it; only
+    the jobs whose values change are written, with `updated_at = clock.now()`.
+    One transaction: any exception rolls back and no job changes. Returns the
+    number of jobs changed.
+    """
+    now = clock.now()
+    kwh_cost = get_settings().default_kwh_cost
+    printers: dict[int, Printer] = {}
+    filaments: dict[int, Filament] = {}
+    query = select(PrintJob).order_by(PrintJob.id)
+    if status is not None:
+        query = query.where(PrintJob.status == status)
+    changed = 0
+    try:
+        for job in db.scalars(query).all():
+            if job.printer_id not in printers:
+                printers[job.printer_id] = get_printer(db, job.printer_id)
+            if job.filament_id not in filaments:
+                filaments[job.filament_id] = get_filament(db, job.filament_id)
+            merged = {field: getattr(job, field) for field in _INPUT_FIELDS}
+            values = _costs(
+                merged, None, printers[job.printer_id], filaments[job.filament_id], kwh_cost
+            )
+            if all(getattr(job, name) == value for name, value in values.items()):
+                continue
+            for name, value in values.items():
+                setattr(job, name, value)
+            job.updated_at = now
+            changed += 1
+        if changed:
+            db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    logger.info("Recalculated %d print jobs (status filter: %s)", changed, status or "all")
+    return changed
 
 
 def delete_job(db: Session, job_id: int) -> None:
@@ -205,7 +262,8 @@ def _final_values(
     if merged["printed_at"] > now:
         raise DomainError(ErrorCode.PRINTED_AT_IN_FUTURE, "printed_at")
     values = {**merged, "failure_reason": validate_job_state(merged)}
-    values.update(_costs(values, existing_job, printer, filament))
+    kwh_cost = get_settings().default_kwh_cost
+    values.update(_costs(values, existing_job, printer, filament, kwh_cost))
     return values
 
 
@@ -214,6 +272,7 @@ def _costs(
     existing_job: PrintJob | None,
     printer: Printer,
     filament: Filament,
+    kwh_cost: int,
 ) -> dict[str, Any]:
     """The `JobCosts` fields by column name (`existing_job=None` recaptures every snapshot)."""
     state = JobState(
@@ -223,7 +282,6 @@ def _costs(
         printer_id=merged["printer_id"],
         filament_id=merged["filament_id"],
     )
-    kwh_cost = get_settings().default_kwh_cost
     return asdict(compute_job_costs(state, existing_job, printer, filament, kwh_cost))
 
 
