@@ -295,8 +295,8 @@ async def test_failed_row_prices(user: User, db, ana):
             ("quote", messages.QUOTE_PDF),
         ):
             button = _one(user, f"job-{job.id}-{name}")
-            # **Editar** is wired by #35; **Eliminar** (#37) and the PDF (M4.2) not yet.
-            assert button.enabled is (name == "edit")
+            # **Editar** (#35) and **Eliminar** (#37) are wired; the PDF (M4.2) not yet.
+            assert button.enabled is (name != "quote")
             assert button.props["aria-label"] == label
 
 

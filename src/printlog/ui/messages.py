@@ -163,6 +163,10 @@ FILAMENT_REACTIVATED = "Filamento reactivado."
 # The section title is `NAV_JOBS` ("Trabajos").
 NEW_JOB = "Nueva impresión"
 DELETE = "Eliminar"
+# Delete confirmation (buttons `CANCEL` / `DELETE`) and its success notification
+DELETE_JOB_TITLE = "¿Eliminar «{part_name}»?"
+DELETE_JOB_TEXT = "Se borra el trabajo y su imagen. No se puede deshacer."
+JOB_DELETED = "Trabajo eliminado."
 QUOTE_PDF = "Presupuesto PDF"
 GO_TO_CATALOGS = "Ir a Catálogos"
 FILTER_ALL = "Todos"
