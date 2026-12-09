@@ -103,6 +103,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-05 | 4307ec9 | Windows 11 | owner's browser | partial: 1 (fresh home with the README admin one-liner: admin login OK, wrong-password notify OK, `set-password` then next navigation lands on `/login` OK, `SESSION_EXPIRE_MINUTES=1` expiry OK; **Salir** not checked separately) | none | owner |
 | 2026-12-05 | 203aacf | Windows 11 | owner's browser | partial: 3 (PR #42: items 2, 3 price part, 6 catalog part; empty-catalog messages, price `20.000` shown as `= $ 20.000`, negative values rejected, create/edit/deactivate/reactivate, 100-character name, expired-session save redirects to `/login`) | none | owner |
 | 2026-12-05 | e51172d | Windows 11 | owner's browser | partial: #43 steps 1-4 (D17 discard guard on a dirty catalog modal: outside click and Esc shake and show *¿Descartar los cambios?*; **Seguir editando** keeps the data; **Cancelar** then **Descartar** saves nothing; a clean modal closes without asking) | none | owner |
+| 2026-12-09 | d192ff0 | Windows 11 (10.0.26300) | none | `uv run pytest` on the #58 branch (D20 disabled Guardar): 1136 passed, 1 skipped (POSIX-only test); the browser check is the owner's | none | software-engineer agent |
 
 ## Git rules
 
