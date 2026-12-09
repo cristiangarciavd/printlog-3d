@@ -24,6 +24,14 @@ changes*): **Cancelar**, Esc or an outside click close it. Its **Eliminar**
 is guarded by an `InFlightGuard` (outer) and `@require_user`; the service
 call runs in `run.io_bound` through `_delete_job()`, which opens its own
 session. **Presupuesto PDF** stays disabled until M4.2.
+
+**Recalcular con precios actuales** (D15), next to the filter, is enabled
+exactly when the current filter has jobs (re-evaluated on every render). A
+click re-reads `count_jobs(db, status)` and opens the one bulk confirmation,
+built once outside the container and not `persistent` either; it keeps the
+filter shown when it opened. Its **Recalcular** follows the delete pattern
+(`InFlightGuard`, `@require_user`, `_recalculate_jobs()` in `run.io_bound`)
+and always closes the confirmation; only a success reloads the list.
 """
 
 import base64
@@ -51,6 +59,7 @@ from printlog.ui.formatting import (
     format_datetime,
     format_duration,
     format_grams,
+    format_int,
 )
 
 logger = logging.getLogger(__name__)
@@ -132,6 +141,28 @@ def _delete_job(job_id: int) -> None:
         job_service.delete_job(db, job_id)
 
 
+def _recalculate_jobs(status: job_service.JobStatus | None) -> int:
+    """The bulk recalculation worker (blocking; run in `run.io_bound`), with its own session."""
+    with db_session() as db:
+        return job_service.recalculate_jobs(db, status)
+
+
+def recalculate_title(n: int) -> str:
+    """The bulk confirmation title for `n` matching jobs (singular for `1`)."""
+    if n == 1:
+        return messages.RECALCULATE_TITLE_ONE
+    return messages.RECALCULATE_TITLE.format(n=format_int(n))
+
+
+def recalculated_message(changed: int) -> str:
+    """The bulk recalculation notify for `changed` jobs (`0`: already current)."""
+    if changed == 0:
+        return messages.JOBS_ALREADY_CURRENT
+    if changed == 1:
+        return messages.JOB_RECALCULATED_ONE
+    return messages.JOBS_RECALCULATED.format(n=format_int(changed))
+
+
 def quote_enabled(job: PrintJob) -> bool:
     """**Presupuesto PDF** only for `OK` jobs (AC-QTE-10), once wired (M4.2)."""
     return job.status == "OK" and _QUOTE_WIRED
@@ -146,9 +177,14 @@ class Dashboard:
         self.modal = JobModal(self.reload)
         self.deleting: int | None = None
         self._build_delete_dialog()
+        self.recalculate_status: job_service.JobStatus | None = None
+        self._build_recalculate_dialog()
         ui.label(messages.NAV_JOBS).classes("text-h5")
         with ui.row().classes("w-full items-center gap-4"):
             ui.toggle(FILTER_OPTIONS, value=ALL, on_change=self._on_filter).mark("status-filter")
+            self.recalculate_all_button = ui.button(
+                messages.RECALCULATE_ALL, on_click=self.open_recalculate
+            ).props("outline").mark("recalculate-all")
             ui.space()
             self._new_job_button("new-job")
         self.content = ui.column().classes("w-full gap-4").mark("job-content")
@@ -197,6 +233,60 @@ class Dashboard:
         self.delete_dialog.close()  # inside the guarded action (§5 *No double submit*)
         if self.reload():
             ui.notify(messages.JOB_DELETED, type="positive")
+
+    def _build_recalculate_dialog(self) -> None:
+        with ui.dialog().mark("recalculate-dialog") as self.recalculate_dialog, ui.card().classes(
+            "max-w-md"
+        ):
+            self.recalculate_heading = ui.label().classes("text-h6").mark("recalculate-title")
+            ui.label(messages.RECALCULATE_TEXT)
+            with ui.row().classes("w-full justify-end"):
+                ui.button(messages.CANCEL, on_click=self.recalculate_dialog.close).props(
+                    "flat"
+                ).mark("recalculate-cancel")
+                self.recalculate_button = ui.button(
+                    messages.RECALCULATE, on_click=self._on_recalculate
+                ).mark("recalculate-confirm")
+        self.recalculate_guard = InFlightGuard(self.recalculate_button)
+
+    def open_recalculate(self) -> None:
+        """**Recalcular con precios actuales**: ask for confirmation (not mutating)."""
+        if self.recalculate_dialog.value:  # one confirmation at a time
+            return
+        status = self.filter_status
+        try:
+            with db_session() as db:
+                n = job_service.count_jobs(db, status)
+        except Exception as exc:  # noqa: BLE001 - never customer text in logs
+            logger.error("Counting print jobs failed: %s", type(exc).__name__)
+            ui.notify(messages.UNEXPECTED_ERROR, type="negative")
+            return
+        if n == 0:  # the jobs went away since the last render: disable the button
+            self.reload()
+            return
+        self.recalculate_status = status
+        self.recalculate_heading.set_text(recalculate_title(n))
+        self.recalculate_dialog.open()
+
+    async def _on_recalculate(self) -> None:
+        if not self.recalculate_dialog.value:  # a queued click after the confirmation closed
+            return
+        await self.recalculate_guard.run(self.recalculate)
+
+    @require_user
+    async def recalculate(self) -> None:
+        if not self.recalculate_dialog.value:
+            return
+        try:
+            changed = await run.io_bound(_recalculate_jobs, self.recalculate_status)
+        except Exception as exc:  # noqa: BLE001 - the service rolled back
+            logger.error("Recalculating print jobs failed: %s", type(exc).__name__)
+            self.recalculate_dialog.close()
+            ui.notify(messages.UNEXPECTED_ERROR, type="negative")
+            return
+        self.recalculate_dialog.close()  # inside the guarded action (§5 *No double submit*)
+        if self.reload():
+            ui.notify(recalculated_message(changed), type="positive")
 
     def _new_job_button(self, marker: str) -> ui.button:
         button = ui.button(messages.NEW_JOB, on_click=self.modal.open_create).mark(marker)
@@ -253,6 +343,7 @@ class Dashboard:
                     ui.label(messages.LIST_LIMIT_NOTE).classes("text-grey-8").mark("list-note")
         for button in self.new_job_buttons:
             button.set_enabled(can_create)
+        self.recalculate_all_button.set_enabled(matching > 0)
         # One **Nueva impresión** at a time: the empty state's replaces the toolbar's.
         self.new_job_buttons[0].set_visibility(len(self.new_job_buttons) == 1)
 
