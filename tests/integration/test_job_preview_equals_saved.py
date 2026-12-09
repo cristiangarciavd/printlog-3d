@@ -13,6 +13,7 @@ import pytest
 from printlog.config import get_settings
 from printlog.models import Filament, Printer
 from printlog.schemas.filament import FilamentUpdate
+from printlog.schemas.print_job import PrintJobUpdate
 from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
@@ -89,3 +90,28 @@ def test_preview_equals_saved(db, items, scenario):
         assert saved.filament_price_kg_snapshot == 20000
     if scenario == "edit_changed_item":
         assert saved.filament_price_kg_snapshot == 45000
+
+
+def test_refresh_preview_equals_saved(db, items):
+    """D15: the checked preview (`existing_job=None`) equals `update_job(..., refresh_snapshots=True)`."""
+    printers, filaments = items
+    kwh = get_settings().default_kwh_cost
+    now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    p_opts, f_opts = _options(db, printers, filaments)
+    form = new_form(p_opts, f_opts, now, TZ).with_values(
+        part_name="Soporte", printer_id=printers[0].id, filament_id=filaments[0].id,
+        grams="27,19", minutes="56", date="05/12/2026", time="10:00",
+    )
+    created = job_service.create_job(db, build_job_input(form, TZ).payload)
+    filament_service.update_filament(db, filaments[0].id, FilamentUpdate(price_per_kg=30000))
+    loaded = LoadedJob.from_model(job_service.get_job(db, created.id))
+    p_opts, f_opts = _options(db, printers, filaments)
+    opened = form_from_job(loaded, TZ)
+    for edited in (opened, opened.with_values(minutes="112")):
+        preview = preview_costs(edited, None, p_opts, f_opts, kwh)
+        payload = diff_job_form(loaded, edited, opened, TZ).payload or PrintJobUpdate()
+        saved = job_service.update_job(db, created.id, payload, refresh_snapshots=True)
+        assert preview is not None
+        assert {name: getattr(saved, name) for name in asdict(preview)} == asdict(preview)
+        assert saved.filament_price_kg_snapshot == 30000
+    assert saved.print_time_minutes == 112

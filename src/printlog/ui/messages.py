@@ -209,3 +209,6 @@ PREVIEW_COST = "Costo de producción"
 PREVIEW_HINT = "Completá impresora, filamento, gramos y minutos para ver el costo."
 JOB_CREATED = "Impresión registrada."
 JOB_SAVED = "Cambios guardados."
+# Edit only: per-job snapshot refresh (D15)
+JOB_REFRESH = "Recalcular con precios actuales"
+JOB_REFRESH_HINT = "Usa los valores actuales de la impresora, el filamento y el costo del kWh."

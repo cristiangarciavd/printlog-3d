@@ -1,7 +1,7 @@
 """The job create / edit modal under the `User` fixture (spec §5, §7 *UI tests* 3 and 4).
 
 AC-UIT-04 (extended), AC-UIT-05; AC-JOB-15 (UI part), 26 (edit part), 29,
-30, 34, 36, 38, 40, 41, 43, 44, 50; AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
+30, 34, 36, 38, 40, 41, 43, 44, 45 to 49, 50; AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
 (edit part); AC-DSH-13; AC-CAT-08 / 18 (selector part).
 
 Inputs are marked `job-{field}` (see `ui/job_modal.py`); selectors and the
@@ -21,11 +21,15 @@ from nicegui.testing import User
 
 from printlog.config import get_settings
 from printlog.models import Filament, Printer, PrintJob
+from printlog.schemas.filament import FilamentUpdate
+from printlog.schemas.print_job import PrintJobUpdate
 from printlog.services import clock
+from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.errors import DomainError, ErrorCode
-from printlog.ui import job_modal, messages
+from printlog.ui import dashboard, job_modal, messages
+from printlog.ui.formatting import format_int
 from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in
 
 pytestmark = pytest.mark.asyncio
@@ -767,3 +771,199 @@ async def test_reopening_resets_the_save_button(user: User, db, ana, monkeypatch
     await _notified(user, messages.NOT_FOUND)
     await _closed(user)
     await check_reopen()
+
+
+# --- Recalcular con precios actuales (D15, D20) ---
+
+
+def _refresh(user: User) -> None:
+    """Toggle the checkbox the way a click does."""
+    user.find(marker="job-refresh").click()
+
+
+async def _official_job_with_new_price(user: User, db) -> PrintJob:
+    """AC-PRC-01's job (`659`), then its filament price changed to `30000`."""
+    _printer(db)
+    filament = _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    filament_service.update_filament(db, filament.id, FilamentUpdate(price_per_kg=30000))
+    (job,) = _jobs(db)
+    return job
+
+
+async def test_refresh_checkbox_edit_only(user: User, db, ana):
+    # AC-JOB-45
+    job = await _official_job_with_new_price(user, db)
+    await _new(user)
+    assert not _el(user, "job-refresh-slot").visible
+    user.find(marker="job-cancel").click()
+    await _closed(user)
+    await _edit(user, job.id)
+    assert _el(user, "job-refresh-slot").visible
+    assert _el(user, "job-refresh").text == messages.JOB_REFRESH
+    assert _el(user, "job-refresh-hint").text == messages.JOB_REFRESH_HINT
+    assert _el(user, "job-refresh").value is False
+    assert not _save_enabled(user)
+    _refresh(user)
+    assert _el(user, "job-refresh").value is True
+    assert _save_enabled(user)
+    _refresh(user)
+    assert not _save_enabled(user)
+    # Unchecked again after a discard ...
+    _refresh(user)
+    user.find(marker="job-cancel").click()
+    user.find(marker="job-discard-discard").click()
+    await _closed(user)
+    await _edit(user, job.id)
+    assert _el(user, "job-refresh").value is False and not _save_enabled(user)
+    # ... and after a save
+    _refresh(user)
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    await _closed(user)
+    await _edit(user, job.id)
+    assert _el(user, "job-refresh").value is False and not _save_enabled(user)
+    # The create modal after an edit with the box checked: still hidden
+    _refresh(user)
+    user.find(marker="job-cancel").click()
+    user.find(marker="job-discard-discard").click()
+    await _closed(user)
+    await _new(user)
+    assert not _el(user, "job-refresh-slot").visible
+    assert _el(user, "job-refresh").value is False
+
+
+async def test_refresh_preview(user: User, db, ana):
+    # AC-JOB-46
+    job = await _official_job_with_new_price(user, db)
+    await _edit(user, job.id)
+    assert _preview(user) == ["$ 659", "$ 1.318", "$ 1.977", "$ 2.636"]
+    _refresh(user)
+    assert _preview(user) == ["$ 931", "$ 1.862", "$ 2.793", "$ 3.724"]
+    _refresh(user)
+    assert _preview(user) == ["$ 659", "$ 1.318", "$ 1.977", "$ 2.636"]
+
+
+async def test_refresh_save_writes_then_no_op(user: User, db, ana, monkeypatch):
+    # AC-JOB-47
+    reloads = []
+    real_reload = dashboard.Dashboard.reload
+
+    def spy(self):
+        reloads.append(1)
+        return real_reload(self)
+
+    monkeypatch.setattr(dashboard.Dashboard, "reload", spy)
+    calls = []
+    real_save = job_modal._save_job
+
+    def save(*args):
+        calls.append(args)
+        return real_save(*args)
+
+    monkeypatch.setattr(job_modal, "_save_job", save)
+    job = await _official_job_with_new_price(user, db)
+    calls.clear()
+    reloads.clear()
+    user.notify.messages.clear()
+    before = job.updated_at
+    # Written: the snapshots move to the current values
+    await _edit(user, job.id)
+    _refresh(user)
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    await _closed(user)
+    ((job_id, payload, intent, data, refresh),) = calls
+    assert (job_id, payload, intent, data, refresh) == (job.id, PrintJobUpdate(), "keep", None, True)
+    saved = _jobs(db)[0]
+    assert (saved.production_cost, saved.filament_price_kg_snapshot) == (931, 30000)
+    assert saved.updated_at != before
+    assert reloads
+    await user.should_see("$ 931")
+    # Nothing written: the values are already current
+    calls.clear()
+    reloads.clear()
+    user.notify.messages.clear()
+    await _edit(user, job.id)
+    _refresh(user)
+    assert _save_enabled(user)
+    _save(user)
+    await _closed(user)
+    await asyncio.sleep(0.1)
+    assert len(calls) == 1 and calls[0][4] is True
+    assert reloads == []
+    assert user.notify.messages == []
+    assert _jobs(db)[0].updated_at == saved.updated_at
+
+
+async def test_refresh_with_a_field_change(user: User, db, ana):
+    # AC-JOB-48
+    job = await _official_job_with_new_price(user, db)
+    await _edit(user, job.id)
+    _refresh(user)
+    _type(user, "minutes", "112")
+    preview = _preview(user)
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    saved = _jobs(db)[0]
+    assert (saved.print_time_minutes, saved.filament_price_kg_snapshot) == (112, 30000)
+    assert preview[0] == f"$ {format_int(saved.production_cost)}"
+    row = _el(user, f"job-{job.id}")
+    assert preview[0] in [getattr(e, "text", None) for e in row.descendants()]
+
+
+@pytest.mark.parametrize("close", ["shake", "cancel"])
+async def test_refresh_counts_as_unsaved_change(user: User, db, ana, close):
+    # AC-JOB-49 / D17
+    job = await _official_job_with_new_price(user, db)
+
+    def attempt() -> None:
+        if close == "shake":
+            user.find(marker="job-dialog").trigger("shake")
+        else:
+            user.find(marker="job-cancel").click()
+
+    await _edit(user, job.id)
+    _refresh(user)
+    attempt()
+    await user.should_see(messages.DISCARD_TITLE)
+    assert _dialog_open(user)
+    user.find(marker="job-discard-keep").click()
+    assert _dialog_open(user) and _el(user, "job-refresh").value is True
+    _refresh(user)  # unchecked again: no change
+    attempt()
+    await _closed(user)
+    assert not _el(user, "job-discard").value
+    assert _jobs(db)[0].filament_price_kg_snapshot == 20000
+
+
+async def test_refresh_with_inline_errors(user: User, db, ana):
+    job = await _official_job_with_new_price(user, db)
+    await _edit(user, job.id)
+    _refresh(user)
+    _type(user, "grams", "")
+    _save(user)
+    for _ in range(RETRIES):
+        if _el(user, "job-grams").error:
+            break
+        await asyncio.sleep(0.05)
+    assert _el(user, "job-grams").error
+    assert _dialog_open(user)
+    assert _el(user, "job-refresh").value is True and _save_enabled(user)
+    assert _jobs(db)[0].filament_price_kg_snapshot == 20000
+
+
+async def test_refresh_on_inactive_items(user: User, db, ana):
+    # AC-PRC-08 through the modal: the inactive items' current values are recaptured
+    job = await _official_job_with_new_price(user, db)
+    printer_service.deactivate_printer(db, job.printer_id)
+    filament_service.deactivate_filament(db, job.filament_id)
+    await _edit(user, job.id)
+    assert not _save_enabled(user)
+    _refresh(user)
+    assert _preview(user)[0] == "$ 931"
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    saved = _jobs(db)[0]
+    assert (saved.production_cost, saved.filament_price_kg_snapshot) == (931, 30000)
