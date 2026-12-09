@@ -74,9 +74,11 @@ The manual UI checklist (spec §7).
    and the placeholder for the job without image; the two printers show the
    same name (accepted, spec §8). In the 1280 px window, the long job shows
    every column without horizontal scroll.
-8. Double-click **Guardar** quickly on a new job; then save a job with a
-   large photo (≥ 20 MP) while a second tab is open. Expected: a single job
-   is created; the second open tab does not freeze.
+8. Double-click **Guardar** quickly on a new job; double-click **Recalcular**
+   in the bulk confirmation; then save a job with a large photo (≥ 20 MP)
+   while a second tab is open. Expected: a single job is created; the
+   recalculation runs once and shows one notify; the second open tab does
+   not freeze.
 9. Download a quote PDF with a discount; then download one for a job without
    an image. Expected: the PDF downloads with the discount; the PDF of the
    job without an image has no empty image space.

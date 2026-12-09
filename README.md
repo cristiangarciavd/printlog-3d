@@ -73,7 +73,9 @@ session; remove them with `Remove-Item Env:PRINTLOG_PASSWORD`.
 
 - Specification v1.8 approved; split by topic in
   [`_docs/spec/`](_docs/spec/index.md)
-- M1 (walking skeleton) and M2 (catalogs) are done. Now working on **M3 (print jobs)**
+- M1 (walking skeleton) and M2 (catalogs) are done. **M3 (print jobs)**: the dashboard, job modal, images, delete,
+  bulk recalculation and disabled **Guardar** are merged; the per-job
+  **Recalcular con precios actuales** checkbox and later M3 tasks remain
 - MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));
   production work comes after ([roadmap](_docs/spec/roadmap.md))
 
