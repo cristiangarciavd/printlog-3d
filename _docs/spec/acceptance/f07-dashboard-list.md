@@ -8,7 +8,7 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-DSH-02 | M3.3a, M3.4 | 201 jobs / exactly 200 jobs | Open `/` (Todos) | 201: 200 rows + *"Mostrando los 200 trabajos más recientes."*; 200: 200 rows, no note | §5 |
 | AC-DSH-03 | M3.3a, M3.4 | 250 FAILED and 10 OK jobs | Filter `FAILED` / `OK` | `FAILED`: 200 rows + note; `OK`: 10 rows, no note | §5 |
 | AC-DSH-04 | M3.4 | Jobs exist, no active printer (or no active filament) | Open `/` | *"Necesitás al menos una impresora y un filamento activos."*, **Ir a Catálogos** button, every **Nueva impresión** disabled, job list still shown | §5 |
-| AC-DSH-05 | M3.4 | Active catalogs, no jobs | Open `/` | *"Todavía no registraste impresiones."* + **Nueva impresión** | §5 |
+| AC-DSH-05 | M3.4 | Active catalogs, no jobs | Open `/` | *"Todavía no registraste impresiones."* + **Nueva impresión**; the toolbar **Nueva impresión** is hidden, so exactly one is visible (also with *"No hay trabajos con este filtro."*; in the other states only the toolbar one) | §5 |
 | AC-DSH-06 | M3.4 | Only OK jobs | Filter `FAILED` | *"No hay trabajos con este filtro."* | §5 |
 | AC-DSH-07 | M3.4 | FAILED job in the list | View row | `production_cost` shown; `2x/3x/4x` show `—` | §5 |
 | AC-DSH-08 | M2.0, M3.4 | Job `printed_at` `2026-03-01T02:30Z`, grams `1500.0`, 135 min, `price_2x 1318` | View row | `28/02/2026 23:30`, `1.500,0 g`, `2 h 15 min`, `$ 1.318`; filament from `filament_label_snapshot` | §1.2, §5 |

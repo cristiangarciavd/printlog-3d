@@ -23,6 +23,7 @@ INVALID_NUMBER = "Ingresá un número válido."
 # UI parse message (§5 *Numeric input*), not a Pydantic type.
 DECIMAL_COMMA = "Usá coma para los decimales (ej.: 27,32)."
 INVALID_DATE = "Ingresá una fecha válida (dd/mm/aaaa)."
+INVALID_TIME = "Ingresá una hora válida (HH:mm)."
 UNIT_PRICE_NOT_ALLOWED = "El precio unitario solo se usa con Otro precio."
 
 VALIDATION_MESSAGES: dict[str, str] = {
@@ -157,3 +158,50 @@ PRINTER_DEACTIVATED = "Impresora desactivada."
 FILAMENT_DEACTIVATED = "Filamento desactivado."
 PRINTER_REACTIVATED = "Impresora reactivada."
 FILAMENT_REACTIVATED = "Filamento reactivado."
+
+# --- / (job list) ---
+# The section title is `NAV_JOBS` ("Trabajos").
+NEW_JOB = "Nueva impresión"
+DELETE = "Eliminar"
+QUOTE_PDF = "Presupuesto PDF"
+GO_TO_CATALOGS = "Ir a Catálogos"
+FILTER_ALL = "Todos"
+# Job list headers; the thumbnail header is screen-reader-only text.
+HEADER_IMAGE = "Imagen"
+HEADER_DATE = "Fecha"
+HEADER_PART = "Pieza"
+HEADER_PRINTER = "Impresora"
+HEADER_FILAMENT = "Filamento"
+HEADER_GRAMS = "Gramos"
+HEADER_DURATION = "Duración"
+HEADER_COST = "Costo"
+HEADER_2X = "2x"
+HEADER_3X = "3x"
+HEADER_4X = "4x"
+# States and the list-limit note
+NO_ACTIVE_CATALOG = "Necesitás al menos una impresora y un filamento activos."
+NO_JOBS = "Todavía no registraste impresiones."
+NO_FILTERED_JOBS = "No hay trabajos con este filtro."
+LIST_LIMIT_NOTE = "Mostrando los 200 trabajos más recientes."
+
+# --- Job modal (labels reuse the list headers where the text is the same) ---
+EDIT_JOB = "Editar impresión"
+# The create title is `NEW_JOB` ("Nueva impresión").
+JOB_GRAMS = "Gramos usados"
+JOB_MINUTES = "Tiempo de impresión (min)"
+JOB_DATE = "Fecha de impresión"
+JOB_TIME = "Hora (24 h)"
+JOB_FAILURE_REASON = "Motivo de la falla"
+JOB_NOTES = "Notas (opcional)"
+JOB_IMAGE = "Imagen (opcional)"
+CHOOSE_IMAGE = "Elegir imagen"
+REMOVE_IMAGE = "Quitar imagen"
+IMAGE_HINT = "JPG, PNG o WebP, hasta 10 MB."
+IMAGE_PENDING = "Se aplica al guardar."
+CHOOSE_PRINTER = "Elegí una impresora"
+CHOOSE_FILAMENT = "Elegí un filamento"
+GRAMS_HINT = "¿Quisiste decir {suggestion}?"
+PREVIEW_COST = "Costo de producción"
+PREVIEW_HINT = "Completá impresora, filamento, gramos y minutos para ver el costo."
+JOB_CREATED = "Impresión registrada."
+JOB_SAVED = "Cambios guardados."

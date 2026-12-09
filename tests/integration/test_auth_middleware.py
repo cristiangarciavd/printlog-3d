@@ -34,9 +34,10 @@ def test_nicegui_paths_are_not_redirected(client, path):
 
 
 def test_image_route_is_not_redirected(client):
-    # AC-AUTH-13 (the `401` is M3.3b; M1.1c placeholder `404` until then)
+    # AC-AUTH-13: `/api/` is public; the route itself answers `401`, never a redirect
     response = client.get("/api/v1/jobs/1/image", follow_redirects=False)
-    assert response.status_code == 404
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Not authenticated"}
 
 
 def test_login_prefix_path_is_public_but_has_no_page(client):
