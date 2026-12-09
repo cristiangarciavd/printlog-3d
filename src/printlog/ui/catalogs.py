@@ -14,6 +14,8 @@ on the loop.
 Each modal is guarded by `ui/dialogs.guard_unsaved_changes()` (D17): an
 outside click, Esc or **Cancelar** asks before discarding typed changes;
 saving and `not_found` close it with `dialog.close()`, which never asks.
+In the edit modal **Guardar** is disabled while `is_dirty()` is false (D20,
+`_sync_save_button()`); the create modal keeps it enabled.
 """
 
 import logging
@@ -303,7 +305,7 @@ class CatalogSection:
                     f"{self.catalog.key}-cancel"
                 )
                 self.save_button = ui.button(
-                    messages.SAVE, on_click=lambda: self.save_guard.run(self.save)
+                    messages.SAVE, on_click=self._on_save
                 ).mark(f"{self.catalog.key}-save")
         self.save_guard = InFlightGuard(self.save_button)
         self.request_close = guard_unsaved_changes(
@@ -322,6 +324,19 @@ class CatalogSection:
         field_input.error = None
         if field.name in self.helpers:
             self.helpers[field.name].text = helper_text(field, field_input.value or "")
+        self._sync_save_button()
+
+    def _sync_save_button(self) -> None:
+        """D20: in the edit modal **Guardar** is enabled only while the form is dirty
+        and no save is in flight; the create modal keeps it enabled."""
+        create = self.editing is None
+        self.save_button.set_enabled(
+            create or (self.is_dirty() and not self.save_guard.in_flight)
+        )
+
+    async def _on_save(self) -> None:
+        await self.save_guard.run(self.save)
+        self._sync_save_button()  # the guard's `finally` re-enabled the button
 
     def _open(self, row: dict[str, Any] | None) -> None:
         self.editing = row
@@ -331,6 +346,7 @@ class CatalogSection:
             self.inputs[field.name].value = text
             self._on_change(field)
         self.opened_texts = self._texts()
+        self._sync_save_button()  # after `opened_texts` is set
         self.dialog.open()
 
     def open_create(self) -> None:

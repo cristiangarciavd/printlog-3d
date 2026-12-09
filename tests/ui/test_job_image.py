@@ -1,7 +1,7 @@
 """The job modal's optional image under the `User` fixture (spec §1.1 *Images*, §5).
 
 AC-IMG-03 (`on_rejected` part), 08, 09, 10, 11, 14, 15, 16; AC-JOB-44
-(pending-image part). Files are uploaded with `handle_uploads()`; the
+(pending-image part); AC-JOB-50 (image part). Files are uploaded with `handle_uploads()`; the
 upload handler runs as a background task, so the tests wait for its result.
 """
 
@@ -33,6 +33,7 @@ from tests.ui.test_job_modal import (
     _open_page,
     _printer,
     _save,
+    _save_enabled,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -325,3 +326,50 @@ async def test_saved_image_on_a_job_without_image(user: User, db, ana):
     (job,) = _jobs(db)
     await _edit(user, job.id)
     assert not _preview_shown(user)
+
+
+# --- Guardar disabled until something changes (D20) ---
+
+
+async def test_edit_with_saved_image_save_button(user: User, db, ana):
+    # AC-JOB-50 (image), AC-IMG-18 a: on a saved image, upload then remove is `remove`
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    job = await _create_with_image(user, db, _png())
+    await _edit(user, job.id)
+    assert _preview_shown(user)
+    assert not _save_enabled(user)  # a saved image is no change
+    user.find(marker="job-image-remove").click()
+    assert _save_enabled(user)
+    user.find(marker="job-cancel").click()
+    user.find(marker="job-discard-discard").click()
+    await _closed(user)
+    await _edit(user, job.id)
+    assert not _save_enabled(user)
+    await _upload(user, _png(color="blue"))
+    assert _save_enabled(user)
+    user.find(marker="job-image-remove").click()
+    assert _save_enabled(user)  # `remove` of the saved image
+
+
+async def test_edit_without_image_save_button(user: User, db, ana):
+    # AC-JOB-50 (image), AC-IMG-18 b: on a job without image, upload then remove is `keep`
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    (job,) = _jobs(db)
+    await _edit(user, job.id)
+    assert not _save_enabled(user)
+    # A rejected upload (wrong type, or over the size limit) is no change
+    await _upload(user, b"not an image", name="nota.txt", content_type="text/plain")
+    assert _error(user) == _invalid_image()
+    assert not _save_enabled(user)
+    user.find(marker="job-image-upload").trigger("rejected")
+    await asyncio.sleep(0.1)
+    assert not _save_enabled(user)
+    await _upload(user, _png())
+    assert _save_enabled(user)
+    user.find(marker="job-image-remove").click()
+    assert not _save_enabled(user)  # back to `keep`

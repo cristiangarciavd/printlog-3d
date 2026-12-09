@@ -1,6 +1,6 @@
 """`/catalogs` under the `User` fixture (spec §5 `/catalogs`, §7 *UI tests*).
 
-AC-CAT-01 (table part), 02, 10, 11, 15, 17, 20-28; AC-PRS-02 (catalog part),
+AC-CAT-01 (table part), 02, 10, 11, 15, 17, 20-29; AC-PRS-02 (catalog part),
 04, 07; AC-ERR-02; AC-AUTH-16.
 
 Rows are plain elements: each row is a `display: contents` wrapper marked
@@ -10,6 +10,7 @@ Rows are plain elements: each row is a `display: contents` wrapper marked
 
 import asyncio
 import logging
+import threading
 from datetime import timedelta
 
 import pytest
@@ -94,6 +95,12 @@ def _value(user: User, key: str, field: str) -> str:
 def _error(user: User, key: str, field: str) -> str | None:
     (element,) = user.find(marker=f"{key}-{field}").elements
     return element.error
+
+
+def _save_enabled(user: User, key: str) -> bool:
+    """**Guardar**'s state (D20); `User.click()` ignores a disabled element."""
+    (button,) = user.find(marker=f"{key}-save").elements
+    return button.enabled
 
 
 async def _should_notify(user: User, text: str) -> None:
@@ -305,7 +312,12 @@ async def test_edit_opens_with_stored_values_and_no_change_is_a_no_op(user: User
     assert _value(user, "printer", "name") == "Prusa"
     assert _value(user, "printer", "power_watts") == "1.500"
     assert _value(user, "printer", "wear_cost_per_hour") == "20.000"
-    _type(user, "printer", "name", "  Prusa ")
+    assert not _save_enabled(user, "printer")  # D20
+    user.find(marker="printer-save").click()  # ignored: the button is disabled
+    await asyncio.sleep(0.1)
+    assert _dialog_open(user, "printer")
+    _type(user, "printer", "name", "  Prusa ")  # another text, the same stored value
+    assert _save_enabled(user, "printer")
     user.find(marker="printer-save").click()
     for _ in range(RETRIES):
         if not _dialog_open(user, "printer"):
@@ -610,7 +622,7 @@ async def _wait_closed(user: User, key: str) -> None:
 
 
 async def test_saving_never_asks(user: User, db, ana):
-    # AC-CAT-28: successful save, no-op edit save
+    # AC-CAT-28: successful save, save after a change that parses to the stored value
     printer = _printer(db, "Prusa", 1500, 20000)
     await _open_catalogs(user)
     user.find(marker="printer-new").click()
@@ -623,6 +635,7 @@ async def test_saving_never_asks(user: User, db, ana):
     assert not _confirm_open(user, "printer")
 
     user.find(marker=f"printer-{printer.id}-edit").click()
+    assert not _save_enabled(user, "printer")
     _type(user, "printer", "name", "  Prusa ")
     user.find(marker="printer-save").click()
     await _wait_closed(user, "printer")
@@ -667,3 +680,135 @@ async def test_discarding_works_with_an_expired_session(user: User, db, ana, mon
     assert not _dialog_open(user, "filament")
     assert user.notify.messages == []
     assert _filaments(db) == []
+
+
+# --- Guardar disabled until something changes (D20): AC-CAT-29 ---
+
+
+@pytest.mark.parametrize("key", ["printer", "filament"])
+async def test_edit_save_follows_changes_and_create_is_enabled(user: User, db, ana, key):
+    item = _printer(db, "Prusa", 1500, 20000) if key == "printer" else _filament(db)
+    fields = (
+        ("name", "power_watts", "wear_cost_per_hour")
+        if key == "printer"
+        else ("material", "color", "brand", "price_per_kg")
+    )
+    await _open_catalogs(user)
+    user.find(marker=f"{key}-{item.id}-edit").click()
+    assert _dialog_open(user, key)
+    assert not _save_enabled(user, key)
+    for field in fields:
+        opened = _value(user, key, field)
+        _type(user, key, field, opened + "1")
+        assert _save_enabled(user, key), field
+        _type(user, key, field, opened)
+        assert not _save_enabled(user, key), field
+    _type(user, key, fields[0], _value(user, key, fields[0]) + " ")  # an added space
+    assert _save_enabled(user, key)
+    user.find(marker=f"{key}-cancel").click()
+    user.find(marker=f"{key}-discard-discard").click()
+    assert not _dialog_open(user, key)
+
+    user.find(marker=f"{key}-new").click()
+    assert _save_enabled(user, key)
+    _type(user, key, fields[0], "x")
+    _type(user, key, fields[0], "")
+    assert _save_enabled(user, key)
+    user.find(marker=f"{key}-save").click()
+    await user.should_see(messages.REQUIRED)
+    assert _dialog_open(user, key) and _save_enabled(user, key)
+
+
+async def test_edit_save_enabled_again_after_errors(user: User, db, ana, monkeypatch, caplog):
+    printer = _printer(db, "Prusa", 1500, 20000)
+    await _open_catalogs(user)
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "power_watts", "abc")
+    user.find(marker="printer-save").click()
+    for _ in range(RETRIES):
+        if _error(user, "printer", "power_watts"):
+            break
+        await asyncio.sleep(0.01)
+    assert _error(user, "printer", "power_watts")
+    assert _dialog_open(user, "printer") and _save_enabled(user, "printer")
+
+    def boom(*args):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(catalogs, "_save_item", boom)
+    _type(user, "printer", "power_watts", "1.600")
+    user.find(marker="printer-save").click()
+    await _should_notify(user, messages.UNEXPECTED_ERROR)
+    assert _dialog_open(user, "printer") and _save_enabled(user, "printer")
+    caplog.clear()  # the `user` fixture fails on unexpected ERROR logs
+
+
+async def test_edit_save_stays_disabled_while_in_flight(user: User, db, ana, monkeypatch):
+    printer = _printer(db, "Prusa", 1500, 20000)
+    started, release = threading.Event(), threading.Event()
+    real_save = catalogs._save_item
+
+    def slow(*args):
+        started.set()
+        release.wait(5)
+        real_save(*args)
+
+    monkeypatch.setattr(catalogs, "_save_item", slow)
+    await _open_catalogs(user)
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "name", "Prusa MK4")
+    user.find(marker="printer-save").click()
+    for _ in range(RETRIES):
+        if started.is_set():
+            break
+        await asyncio.sleep(0.05)
+    assert started.is_set()
+    assert not _save_enabled(user, "printer")
+    _type(user, "printer", "power_watts", "1.600")
+    assert not _save_enabled(user, "printer")
+    release.set()
+    await _should_notify(user, messages.PRINTER_SAVED)
+
+
+async def test_reopening_resets_the_save_button(user: User, db, ana):
+    printer = _printer(db, "Prusa", 1500, 20000)
+    gone = _printer(db, "Ender")
+    await _open_catalogs(user)
+
+    async def check_reopen() -> None:
+        user.find(marker=f"printer-{printer.id}-edit").click()
+        assert _dialog_open(user, "printer") and not _save_enabled(user, "printer")
+        user.find(marker="printer-cancel").click()
+        user.find(marker="printer-new").click()
+        assert _dialog_open(user, "printer") and _save_enabled(user, "printer")
+        user.find(marker="printer-cancel").click()
+        assert not _dialog_open(user, "printer")
+
+    # A successful save
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "name", "Prusa MK4")
+    user.find(marker="printer-save").click()
+    await _should_notify(user, messages.PRINTER_SAVED)
+    await _wait_closed(user, "printer")
+    await check_reopen()
+    # A save after a change that parses to the stored value
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "power_watts", "1500")
+    user.find(marker="printer-save").click()
+    await _wait_closed(user, "printer")
+    await check_reopen()
+    # Descartar
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    _type(user, "printer", "power_watts", "1.600")
+    user.find(marker="printer-cancel").click()
+    user.find(marker="printer-discard-discard").click()
+    await check_reopen()
+    # A `not_found` close
+    user.find(marker=f"printer-{gone.id}-edit").click()
+    db.delete(db.get(Printer, gone.id))
+    db.commit()
+    _type(user, "printer", "name", "Ender 3")
+    user.find(marker="printer-save").click()
+    await _should_notify(user, messages.NOT_FOUND)
+    await _wait_closed(user, "printer")
+    await check_reopen()

@@ -9,7 +9,9 @@ plain dataclasses (`ui/job_form.py`), so the live preview never lazy-loads.
 the service call runs in `run.io_bound` through `_save_job()`, which opens
 its own session. A save closes the modal inside the guarded action, and a
 click that finds the modal closed does nothing (§5 *No double submit*).
-The modal is guarded by `guard_unsaved_changes()` (D17).
+The modal is guarded by `guard_unsaved_changes()` (D17). In the edit modal
+**Guardar** is disabled while `is_dirty()` is false (D20, `_sync_save_button()`);
+the create modal keeps it enabled.
 
 Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
 `job-filament_id`, `job-grams`, `job-minutes`, `job-date`, `job-time`,
@@ -152,7 +154,7 @@ class JobModal:
             ).mark("job-body"):
                 self._build_inputs()
                 with ui.column().classes("w-full gap-1").mark("job-image-slot") as self.image_slot:
-                    self.image = ImageInput()
+                    self.image = ImageInput(on_change=self._sync_save_button)
                 self._build_preview()
             with ui.row().classes("w-full justify-end q-pa-md"):
                 ui.button(messages.CANCEL, on_click=lambda: self.request_close()).props(
@@ -318,6 +320,7 @@ class JobModal:
         self.grams_hint.text = grams_hint(self.grams.value or "")
         self.minutes_helper.text = minutes_helper(self.minutes.value or "")
         self.refresh_preview()
+        self._sync_save_button()
 
     def _on_date_time_change(self, element: ui.input) -> None:
         if self._printed_at_error:  # one `printed_at` error shown on both inputs
@@ -329,6 +332,15 @@ class JobModal:
     def _on_status_change(self) -> None:
         self.reason.set_visibility(self.status.value == FAILED)
         self.refresh_preview()
+        self._sync_save_button()
+
+    def _sync_save_button(self) -> None:
+        """D20: in the edit modal **Guardar** is enabled only while the form is dirty
+        and no save is in flight; the create modal keeps it enabled."""
+        create = self.loaded is None
+        self.save_button.set_enabled(
+            create or (self.is_dirty() and not self.save_guard.in_flight)
+        )
 
     def refresh_preview(self) -> None:
         costs = preview_costs(
@@ -359,6 +371,7 @@ class JobModal:
             self.image.open(None, None)
         else:
             self.image.open(loaded.id, loaded.image_path)
+        self._sync_save_button()  # after `opened` and the image state are set
         self.dialog.open()
 
     def open_create(self) -> None:
@@ -399,6 +412,7 @@ class JobModal:
         if not self.dialog.value:  # a queued click after the modal closed
             return
         await self.save_guard.run(self.save)
+        self._sync_save_button()  # the guard's `finally` re-enabled the button
 
     @require_user
     async def save(self) -> None:
