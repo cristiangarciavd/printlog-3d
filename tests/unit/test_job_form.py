@@ -192,6 +192,29 @@ def test_preview_edit_keeps_snapshots_until_an_item_changes():
     assert changed == fresh
 
 
+def test_preview_refresh_uses_current_values():
+    # AC-JOB-46 / D15: the modal passes `existing_job=None` while the box is checked
+    pricier = FilamentOption(1, "PLA", "Negro", "Grilon3", 30000, True)
+    loaded = _loaded()
+    kept = _preview(_form(), loaded, filaments=[pricier, PETG])
+    assert [kept[k] for k in (messages.PREVIEW_COST, "2x", "3x", "4x")] == [
+        "$ 659", "$ 1.318", "$ 1.977", "$ 2.636"
+    ]
+    current = _preview(_form(), None, filaments=[pricier, PETG])
+    assert [current[k] for k in (messages.PREVIEW_COST, "2x", "3x", "4x")] == [
+        "$ 931", "$ 1.862", "$ 2.793", "$ 3.724"
+    ]
+    # New grams with the current price: 30 g x 30 + 93,33 wear + 21 energy = 1.014,33
+    regrams = _preview(_form(grams="30"), None, filaments=[pricier, PETG])
+    assert regrams[messages.PREVIEW_COST] == "$ 1.015"
+
+
+def test_loaded_job_copies_updated_at():
+    stamp = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+    assert _loaded(updated_at=stamp).updated_at == stamp
+    assert _loaded().updated_at is None
+
+
 # --- Create input ---
 
 

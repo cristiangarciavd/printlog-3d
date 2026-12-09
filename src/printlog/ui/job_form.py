@@ -111,6 +111,7 @@ class LoadedJob:
     printer_wear_per_hour_snapshot: int
     kwh_cost_snapshot: int
     image_path: str | None = None
+    updated_at: datetime | None = None  # compared after a refresh save (D15, D20)
 
     @classmethod
     def from_model(cls, job: PrintJob) -> "LoadedJob":
