@@ -1,7 +1,7 @@
 """The job create / edit modal under the `User` fixture (spec §5, §7 *UI tests* 3 and 4).
 
 AC-UIT-04 (extended), AC-UIT-05; AC-JOB-15 (UI part), 26 (edit part), 29,
-30, 34, 36, 38, 40, 41, 43, 44; AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
+30, 34, 36, 38, 40, 41, 43, 44, 50; AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
 (edit part); AC-DSH-13; AC-CAT-08 / 18 (selector part).
 
 Inputs are marked `job-{field}` (see `ui/job_modal.py`); selectors and the
@@ -10,11 +10,13 @@ status toggle are set through their `value`, like a user's pick.
 
 import asyncio
 import logging
+import threading
 from datetime import timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
+from nicegui import ui
 from nicegui.testing import User
 
 from printlog.config import get_settings
@@ -22,6 +24,7 @@ from printlog.models import Filament, Printer, PrintJob
 from printlog.services import clock
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
+from printlog.services.errors import DomainError, ErrorCode
 from printlog.ui import job_modal, messages
 from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in
 
@@ -121,6 +124,11 @@ async def _notified(user: User, text: str) -> None:
 
 def _save(user: User) -> None:
     user.find(marker="job-save").click()
+
+
+def _save_enabled(user: User) -> bool:
+    """**Guardar**'s state (D20); `User.click()` ignores a disabled element."""
+    return _el(user, "job-save").enabled
 
 
 async def _create_via_modal(user: User) -> None:
@@ -407,6 +415,12 @@ async def test_no_change_save_is_a_no_op(user: User, db, ana, monkeypatch):
     await _edit(user, job.id)
     assert _el(user, "job-grams").value == "27,2"
     assert _el(user, "job-minutes").value == "56"
+    assert not _save_enabled(user)  # D20: nothing changed, nothing to save
+    _save(user)  # ignored: the button is disabled
+    await asyncio.sleep(0.1)
+    assert _dialog_open(user)
+    _type(user, "grams", "27,20")  # another text, the same value
+    assert _save_enabled(user)
     _save(user)
     await _closed(user)
     assert not _dialog_open(user)
@@ -466,6 +480,7 @@ async def test_edit_shows_inactive_current_printer(user: User, db, ana):
     select = _el(user, "job-printer_id")
     assert select.value == old.id
     assert select.options == {2: "Bambu (#2)", 1: "Bambu (#1) (inactivo)"}
+    assert not _save_enabled(user)  # D20: an inactive current item is no change
     # Saving without touching the inactive printer is allowed.
     _type(user, "minutes", "60")
     _save(user)
@@ -553,3 +568,202 @@ async def test_errors_keep_changes_counted(user: User, db, ana):
     user.find(marker="job-cancel").click()
     await user.should_see(messages.DISCARD_TITLE)
     assert _dialog_open(user)
+
+
+# --- Guardar disabled until something changes (D20) ---
+
+
+def _picker(user: User, kind: type):
+    """The `ui.date` / `ui.time` picker bound to the job modal's date / time input."""
+    (picker,) = [e for e in _el(user, "job-dialog").descendants() if isinstance(e, kind)]
+    return picker
+
+
+async def test_edit_save_follows_every_input(user: User, db, ana):
+    # AC-JOB-50 (inputs): disabled on open, enabled by a change, disabled when reverted
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    other_printer = _printer(db, "Otra")
+    other_filament = _filament(db, color="Blanco")
+    (job,) = _jobs(db)
+    await _edit(user, job.id)
+    assert not _save_enabled(user)
+    opened = {
+        f: _el(user, f"job-{f}").value
+        for f in ("part_name", "printer_id", "filament_id", "grams", "minutes", "date", "time",
+                  "status", "failure_reason", "notes")
+    }
+    changes = {
+        "part_name": "Otra pieza",
+        "printer_id": other_printer.id,
+        "filament_id": other_filament.id,
+        "grams": "30",
+        "minutes": "60",
+        "date": "01/01/2025",
+        "time": "00:01",
+        "status": "FAILED",
+        "failure_reason": "Se despegó",
+        "notes": "Nota",
+    }
+    for field, value in changes.items():
+        _set(user, field, value)
+        assert _save_enabled(user), field
+        _set(user, field, opened[field])
+        assert not _save_enabled(user), field
+    # Typing and erasing back is no change; an added space is a change (D17 rule)
+    _type(user, "part_name", "x")
+    assert _save_enabled(user)
+    _type(user, "part_name", opened["part_name"])
+    assert not _save_enabled(user)
+    _type(user, "part_name", opened["part_name"] + " ")
+    assert _save_enabled(user)
+    _type(user, "part_name", opened["part_name"])
+    # The date and time pickers write into their inputs
+    _picker(user, ui.date).value = "01/01/2025"
+    assert _save_enabled(user)
+    _picker(user, ui.date).value = opened["date"]
+    assert not _save_enabled(user)
+    _picker(user, ui.time).value = "00:01"
+    assert _save_enabled(user)
+    _picker(user, ui.time).value = opened["time"]
+    assert not _save_enabled(user)
+
+
+async def test_create_save_is_always_enabled(user: User, db, ana):
+    # AC-JOB-50 (create)
+    _printer(db)
+    _printer(db, "Otra")  # two printers: nothing preselected
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    assert _save_enabled(user)
+    _type(user, "part_name", "x")
+    _type(user, "part_name", "")
+    assert _save_enabled(user)
+    _save(user)
+    await user.should_see(messages.REQUIRED)
+    assert _el(user, "job-printer_id").error
+    assert _dialog_open(user) and _save_enabled(user)
+
+
+async def test_edit_save_enabled_again_after_errors(user: User, db, ana, monkeypatch, caplog):
+    # AC-JOB-50: inline errors, a DomainError and an unexpected error keep it enabled
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    (job,) = _jobs(db)
+    await _edit(user, job.id)
+    _type(user, "grams", "27.32")
+    _save(user)
+    await user.should_see(messages.DECIMAL_COMMA)
+    assert _dialog_open(user) and _save_enabled(user)
+
+    def inactive(*args):
+        raise DomainError(ErrorCode.INACTIVE_PRINTER, "printer_id")
+
+    monkeypatch.setattr(job_modal, "_save_job", inactive)
+    _type(user, "grams", "30")
+    _save(user)
+    message = messages.ERROR_MESSAGES[ErrorCode.INACTIVE_PRINTER]
+    for _ in range(RETRIES):
+        if _el(user, "job-printer_id").error == message:
+            break
+        await asyncio.sleep(0.05)
+    assert _el(user, "job-printer_id").error == message
+    assert _dialog_open(user) and _save_enabled(user)
+
+    def boom(*args):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(job_modal, "_save_job", boom)
+    _save(user)
+    await _notified(user, messages.UNEXPECTED_ERROR)
+    assert _dialog_open(user) and _save_enabled(user)
+    caplog.clear()  # the `user` fixture fails on unexpected ERROR logs
+
+
+async def test_edit_save_stays_disabled_while_in_flight(user: User, db, ana, monkeypatch):
+    # AC-JOB-50: a change during the save does not enable it
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    (job,) = _jobs(db)
+    started, release = threading.Event(), threading.Event()
+    real_save = job_modal._save_job
+
+    def slow(*args):
+        started.set()
+        release.wait(5)
+        real_save(*args)
+
+    monkeypatch.setattr(job_modal, "_save_job", slow)
+    await _edit(user, job.id)
+    _type(user, "grams", "30")
+    _save(user)
+    for _ in range(RETRIES):
+        if started.is_set():
+            break
+        await asyncio.sleep(0.05)
+    assert started.is_set()
+    assert not _save_enabled(user)
+    _type(user, "notes", "durante el guardado")
+    assert not _save_enabled(user)
+    release.set()
+    await _notified(user, messages.JOB_SAVED)
+
+
+async def test_reopening_resets_the_save_button(user: User, db, ana, monkeypatch):
+    # AC-JOB-50: after every kind of close, Editar opens disabled, Nueva enabled
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    user.notify.messages.clear()
+    await _new(user)
+    _fill(user, part="Segunda")
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    first, second = sorted(_jobs(db), key=lambda j: j.id)
+
+    async def check_reopen() -> None:
+        await _edit(user, first.id)
+        assert not _save_enabled(user)
+        user.find(marker="job-cancel").click()  # clean: closes at once
+        await _closed(user)
+        await _new(user)
+        assert _save_enabled(user)
+        user.find(marker="job-cancel").click()
+        await _closed(user)
+
+    # A successful save
+    await _edit(user, first.id)
+    _type(user, "minutes", "60")
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    await _closed(user)
+    await check_reopen()
+    # A no-op save (same value, other text)
+    await _edit(user, first.id)
+    _type(user, "minutes", "060")
+    _save(user)
+    await _closed(user)
+    await check_reopen()
+    # Descartar
+    await _edit(user, first.id)
+    _type(user, "minutes", "61")
+    user.find(marker="job-cancel").click()
+    user.find(marker="job-discard-discard").click()
+    await _closed(user)
+    await check_reopen()
+    # A `not_found` close
+    await _edit(user, second.id)
+    _type(user, "minutes", "61")
+    job_service.delete_job(db, second.id)
+    _save(user)
+    await _notified(user, messages.NOT_FOUND)
+    await _closed(user)
+    await check_reopen()

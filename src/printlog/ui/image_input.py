@@ -20,6 +20,7 @@ Markers: `job-image-upload`, `job-image-hint`, `job-image-error`,
 """
 
 import base64
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -109,8 +110,10 @@ _THUMB_STYLE = "width: 96px; height: 96px; object-fit: cover"
 class ImageInput:
     """Upload control, message and preview; built inside the modal's `job-image-slot`."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_change: Callable[[], None] | None = None) -> None:
+        """`on_change`: called after `open()`, an accepted upload and **Quitar imagen**."""
         self.state = ImageState()
+        self._on_change = on_change
         self._saved_src: str | None = None
         ui.label(messages.JOB_IMAGE).classes("text-caption text-grey-8")
         with ui.row().classes("items-center gap-3 no-wrap").mark("job-image-preview") as self.preview:
@@ -148,6 +151,7 @@ class ImageInput:
             self._saved_src = storage.signed_image_url(job_id, stem, clock.now())
         self.show_error(None)
         self._render()
+        self._changed()
 
     def discard(self) -> None:
         """Drop the pending bytes (the modal closed or saved)."""
@@ -179,6 +183,10 @@ class ImageInput:
         self.pending_note.set_visibility(state.pending is not None)
         self.preview.set_visibility(state.pending is not None or state.shows_saved)
 
+    def _changed(self) -> None:
+        if self._on_change is not None:
+            self._on_change()
+
     # --- Handlers (not mutating) ---
 
     async def _on_upload(self, e: events.UploadEventArguments) -> None:
@@ -193,6 +201,7 @@ class ImageInput:
         self.state.upload(data)
         self.show_error(None)
         self._render()
+        self._changed()
 
     def _on_rejected(self) -> None:
         self.show_invalid_image()
@@ -201,3 +210,4 @@ class ImageInput:
         self.state.remove()
         self.show_error(None)
         self._render()
+        self._changed()
