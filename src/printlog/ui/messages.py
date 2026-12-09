@@ -187,6 +187,19 @@ NO_ACTIVE_CATALOG = "Necesitás al menos una impresora y un filamento activos."
 NO_JOBS = "Todavía no registraste impresiones."
 NO_FILTERED_JOBS = "No hay trabajos con este filtro."
 LIST_LIMIT_NOTE = "Mostrando los 200 trabajos más recientes."
+# Bulk recalculation (D15): button, confirmation (buttons `CANCEL` / `RECALCULATE`)
+# and result notify; `{n}` is es-AR formatted (`format_int`)
+RECALCULATE_ALL = "Recalcular con precios actuales"
+RECALCULATE = "Recalcular"
+RECALCULATE_TITLE = "¿Recalcular {n} trabajos con los precios actuales?"
+RECALCULATE_TITLE_ONE = "¿Recalcular 1 trabajo con los precios actuales?"
+RECALCULATE_TEXT = (
+    "Se actualizan el costo y los precios sugeridos con los valores actuales "
+    "de los catálogos y el costo del kWh. No se puede deshacer."
+)
+JOBS_RECALCULATED = "Se recalcularon {n} trabajos."
+JOB_RECALCULATED_ONE = "Se recalculó 1 trabajo."
+JOBS_ALREADY_CURRENT = "Los trabajos ya tenían los precios actuales."
 
 # --- Job modal (labels reuse the list headers where the text is the same) ---
 EDIT_JOB = "Editar impresión"
