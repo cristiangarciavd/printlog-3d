@@ -17,7 +17,13 @@ page instance (every page load starts on **Todos**). Reads run on the loop
 **Nueva impresión** (enabled exactly when `can_create`) and each row's
 **Editar** open the one `JobModal` (`ui/job_modal.py`), built once outside
 the re-rendered container; a save reloads the list keeping the filter.
-**Eliminar** and **Presupuesto PDF** stay disabled until #37 and M4.2.
+
+Each row's **Eliminar** opens the one delete confirmation, also built once
+outside the container. It is not `persistent` (nothing to lose, §5 *Unsaved
+changes*): **Cancelar**, Esc or an outside click close it. Its **Eliminar**
+is guarded by an `InFlightGuard` (outer) and `@require_user`; the service
+call runs in `run.io_bound` through `_delete_job()`, which opens its own
+session. **Presupuesto PDF** stays disabled until M4.2.
 """
 
 import base64
@@ -25,7 +31,7 @@ import logging
 from datetime import datetime
 from pathlib import PurePosixPath
 
-from nicegui import ui
+from nicegui import run, ui
 
 from printlog.database import db_session
 from printlog.models import PrintJob
@@ -33,8 +39,11 @@ from printlog.services import clock, storage
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
+from printlog.services.errors import NotFoundError
 from printlog.ui import layout, messages
+from printlog.ui.auth_guard import require_user
 from printlog.ui.catalogs import CATALOGS_PATH
+from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_modal import JobModal
 from printlog.ui.formatting import (
     failure_reason_preview,
@@ -106,8 +115,7 @@ _HEADERS = (
     messages.HEADER_ACTIONS,
 )
 
-# Not wired yet: #37 drops this for **Eliminar**, M4.2 for **Presupuesto PDF**.
-_DELETE_WIRED = False
+# Not wired yet: M4.2 drops this for **Presupuesto PDF**.
 _QUOTE_WIRED = False
 
 
@@ -116,6 +124,12 @@ def thumbnail_src(job: PrintJob, now: datetime) -> str:
     if job.image_path is None:
         return PLACEHOLDER_SRC
     return storage.signed_image_url(job.id, PurePosixPath(job.image_path).stem, now)
+
+
+def _delete_job(job_id: int) -> None:
+    """The delete worker (blocking; run in `run.io_bound`), with its own session."""
+    with db_session() as db:
+        job_service.delete_job(db, job_id)
 
 
 def quote_enabled(job: PrintJob) -> bool:
@@ -130,6 +144,8 @@ class Dashboard:
         self.status = ALL
         self.new_job_buttons: list[ui.button] = []
         self.modal = JobModal(self.reload)
+        self.deleting: int | None = None
+        self._build_delete_dialog()
         ui.label(messages.NAV_JOBS).classes("text-h5")
         with ui.row().classes("w-full items-center gap-4"):
             ui.toggle(FILTER_OPTIONS, value=ALL, on_change=self._on_filter).mark("status-filter")
@@ -137,6 +153,50 @@ class Dashboard:
             self._new_job_button("new-job")
         self.content = ui.column().classes("w-full gap-4").mark("job-content")
         self.render(*self.load())
+
+    def _build_delete_dialog(self) -> None:
+        with ui.dialog().mark("delete-dialog") as self.delete_dialog, ui.card().classes("max-w-md"):
+            self.delete_title = ui.label().classes("text-h6").style(_TEXT).mark("delete-title")
+            ui.label(messages.DELETE_JOB_TEXT)
+            with ui.row().classes("w-full justify-end"):
+                ui.button(messages.CANCEL, on_click=self.delete_dialog.close).props("flat").mark(
+                    "delete-cancel"
+                )
+                self.delete_button = ui.button(
+                    messages.DELETE, color="negative", on_click=self._on_delete
+                ).mark("delete-confirm")
+        self.delete_guard = InFlightGuard(self.delete_button)
+
+    def open_delete(self, job_id: int, part_name: str) -> None:
+        """**Eliminar** on a row: ask for confirmation (not mutating)."""
+        self.deleting = job_id
+        self.delete_title.set_text(messages.DELETE_JOB_TITLE.format(part_name=part_name))
+        self.delete_dialog.open()
+
+    async def _on_delete(self) -> None:
+        if not self.delete_dialog.value:  # a queued click after the confirmation closed
+            return
+        await self.delete_guard.run(self.delete)
+
+    @require_user
+    async def delete(self) -> None:
+        job_id = self.deleting
+        if not self.delete_dialog.value or job_id is None:
+            return
+        try:
+            await run.io_bound(_delete_job, job_id)
+        except NotFoundError:
+            self.delete_dialog.close()
+            self.reload()
+            ui.notify(messages.NOT_FOUND, type="negative")
+            return
+        except Exception as exc:  # noqa: BLE001 - never customer text in logs
+            logger.error("Deleting print job %d failed: %s", job_id, type(exc).__name__)
+            ui.notify(messages.UNEXPECTED_ERROR, type="negative")
+            return
+        self.delete_dialog.close()  # inside the guarded action (§5 *No double submit*)
+        if self.reload():
+            ui.notify(messages.JOB_DELETED, type="positive")
 
     def _new_job_button(self, marker: str) -> ui.button:
         button = ui.button(messages.NEW_JOB, on_click=self.modal.open_create).mark(marker)
@@ -238,7 +298,14 @@ class Dashboard:
                 _action(
                     key, "edit", "edit", messages.EDIT, True, lambda j=job.id: self.modal.open_edit(j)
                 )
-                _action(key, "delete", "delete", messages.DELETE, _DELETE_WIRED)
+                _action(
+                    key,
+                    "delete",
+                    "delete",
+                    messages.DELETE,
+                    True,
+                    lambda j=job.id, name=job.part_name: self.open_delete(j, name),
+                )
                 _action(key, "quote", "picture_as_pdf", messages.QUOTE_PDF, quote_enabled(job))
 
 
