@@ -200,6 +200,9 @@ RECALCULATE_TEXT = (
 JOBS_RECALCULATED = "Se recalcularon {n} trabajos."
 JOB_RECALCULATED_ONE = "Se recalculó 1 trabajo."
 JOBS_ALREADY_CURRENT = "Los trabajos ya tenían los precios actuales."
+# Row action (D23): its label is `RECALCULATE_ALL`; result notify
+JOB_PRICES_UPDATED = "Precios actualizados."
+JOB_ALREADY_CURRENT = "Ya tenía los precios actuales."
 
 # --- Job modal (labels reuse the list headers where the text is the same) ---
 EDIT_JOB = "Editar impresión"
@@ -222,9 +225,6 @@ PREVIEW_COST = "Costo de producción"
 PREVIEW_HINT = "Completá impresora, filamento, gramos y minutos para ver el costo."
 JOB_CREATED = "Impresión registrada."
 JOB_SAVED = "Cambios guardados."
-# Edit only: per-job snapshot refresh (D15)
-JOB_REFRESH = "Recalcular con precios actuales"
-JOB_REFRESH_HINT = "Usa los valores actuales de la impresora, el filamento y el costo del kWh."
 
 # --- Quote modal (the title is `QUOTE_PDF`, "Presupuesto PDF") ---
 QUOTE_CLIENT = "Cliente (opcional)"
