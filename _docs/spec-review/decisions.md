@@ -63,3 +63,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Owner decision, job date (decided 2026-12-14)
 
 - **D22 — Job date only, no time:** a job records only a date. The job modal has one date input (`dd/mm/aaaa`, date picker) and no time input; the job list shows `dd/mm/aaaa`. Storage is unchanged and needs no migration: the UI sends the chosen date as 00:00 local in `TIMEZONE` (`zoneinfo`, `fold=0`), so today is never "in the future" and the service's `printed_at > now` check means "a date after today". An edit that does not change the date text does not send `printed_at`, so older jobs keep their stored time (no longer shown). Sort order stays `printed_at DESC, id DESC`. The quote PDF `Fecha` is the generation date and does not change. Tracked in #69 (M4).
+
+## Owner decision, #70 (decided 2026-12-14)
+
+- **D23 — Per-job recalculation is a row action:** one job is recalculated with current prices from its job list row, not from the edit modal. Each row (`OK` and `FAILED`) gets an icon button **Recalcular con precios actuales** (`autorenew`) after **Presupuesto PDF**: one click, no confirmation, `update_job(..., refresh_snapshots=True)`, then the list reloads keeping the filter and shows *"Precios actualizados."*, or *"Ya tenía los precios actuales."* when nothing was written. The edit modal checkbox is removed. This replaces the per-job part of D15 and the checkbox sentences of D20; the bulk button of D15 and the rest of D20 stay. Tracked in #70 (M4).

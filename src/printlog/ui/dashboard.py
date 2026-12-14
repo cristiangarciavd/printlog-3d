@@ -6,7 +6,7 @@ note shows when `count_jobs(db, status)` is over the limit. Like
 `ui/catalogs.py`, the table is a CSS grid of plain elements (one `display:
 contents` wrapper per row, marked `job-row job-{id}`), so the `User` fixture
 sees every cell text and finds each row's buttons by marker
-(`job-{id}-edit`, `job-{id}-delete`, `job-{id}-quote`).
+(`job-{id}-edit`, `job-{id}-delete`, `job-{id}-quote`, `job-{id}-recalculate`).
 
 States, in priority order (one message at a time): no active printer or
 filament (the list is still shown below it); then, with an empty list, *no
@@ -35,6 +35,14 @@ built once outside the container and not `persistent` either; it keeps the
 filter shown when it opened. Its **Recalcular** follows the delete pattern
 (`InFlightGuard`, `@require_user`, `_recalculate_jobs()` in `run.io_bound`)
 and always closes the confirmation; only a success reloads the list.
+
+Each row's **Recalcular con precios actuales** icon (D23) recalculates that
+one job in one click, with no confirmation: an `InFlightGuard` per job id
+(kept across renders, so a re-rendered button of a job in flight starts
+disabled; the guard holds no button, the row's current one is looked up),
+`@require_user`, and `_recalculate_job()` in `run.io_bound`. A
+success reloads the list keeping the filter; the notify says whether the job
+was written.
 """
 
 import base64
@@ -46,6 +54,7 @@ from nicegui import run, ui
 
 from printlog.database import db_session
 from printlog.models import PrintJob
+from printlog.schemas.print_job import PrintJobUpdate
 from printlog.services import clock, storage
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
@@ -162,6 +171,23 @@ def _delete_job(job_id: int) -> None:
         job_service.delete_job(db, job_id)
 
 
+def _recalculate_job(job_id: int) -> bool:
+    """The row recalculation worker (blocking; run in `run.io_bound`), with its own session.
+
+    `True` when the job was written (D23). The service writes only when a
+    value changes, so this compares the stored values, not `updated_at`
+    (the clock may not tick between two fast calls).
+    """
+    with db_session() as db:
+        before = _stored_values(job_service.get_job(db, job_id))
+        job = job_service.update_job(db, job_id, PrintJobUpdate(), refresh_snapshots=True)
+        return _stored_values(job) != before
+
+
+def _stored_values(job: PrintJob) -> dict[str, object]:
+    return {column.key: getattr(job, column.key) for column in PrintJob.__table__.columns}
+
+
 def _recalculate_jobs(status: job_service.JobStatus | None) -> int:
     """The bulk recalculation worker (blocking; run in `run.io_bound`), with its own session."""
     with db_session() as db:
@@ -200,6 +226,8 @@ class Dashboard:
         self.deleting: int | None = None
         self._build_delete_dialog()
         self.recalculate_status: job_service.JobStatus | None = None
+        self.row_recalculate_guards: dict[int, InFlightGuard] = {}
+        self.row_recalculate_buttons: dict[int, ui.button] = {}
         self._build_recalculate_dialog()
         ui.label(messages.NAV_JOBS).classes("text-h5")
         with ui.row().classes("w-full items-center gap-4"):
@@ -310,6 +338,42 @@ class Dashboard:
         if self.reload():
             ui.notify(recalculated_message(changed), type="positive")
 
+    async def _on_recalculate_job(self, job_id: int) -> None:
+        guard = self.row_recalculate_guards.setdefault(job_id, InFlightGuard())
+        with self.content:  # stable slot: the reload deletes the clicked row button
+            await guard.run(self._recalculate_row, job_id)
+
+    async def _recalculate_row(self, job_id: int) -> None:
+        """Disable the job's current button around the call; a reload replaces
+        the button, so it is looked up again at the end, not kept."""
+        self._set_recalculate_enabled(job_id, False)
+        try:
+            await self.recalculate_job(job_id)
+        finally:
+            self._set_recalculate_enabled(job_id, True)
+
+    def _set_recalculate_enabled(self, job_id: int, enabled: bool) -> None:
+        button = self.row_recalculate_buttons.get(job_id)
+        if button is not None:
+            button.set_enabled(enabled)
+
+    @require_user
+    async def recalculate_job(self, job_id: int) -> None:
+        """The row's **Recalcular con precios actuales** (D23): one job, no confirmation."""
+        try:
+            written = await run.io_bound(_recalculate_job, job_id)
+        except NotFoundError:
+            self.reload()
+            ui.notify(messages.NOT_FOUND, type="negative")
+            return
+        except Exception as exc:  # noqa: BLE001 - never customer text in logs
+            logger.error("Recalculating print job %d failed: %s", job_id, type(exc).__name__)
+            ui.notify(messages.UNEXPECTED_ERROR, type="negative")
+            return
+        if self.reload():
+            message = messages.JOB_PRICES_UPDATED if written else messages.JOB_ALREADY_CURRENT
+            ui.notify(message, type="positive")
+
     def _new_job_button(self, marker: str) -> ui.button:
         button = ui.button(messages.NEW_JOB, on_click=self.modal.open_create).mark(marker)
         self.new_job_buttons.append(button)
@@ -347,6 +411,7 @@ class Dashboard:
 
     def render(self, can_create: bool, jobs: list[PrintJob], matching: int, total: int) -> None:
         self.new_job_buttons = self.new_job_buttons[:1]
+        self.row_recalculate_buttons = {}
         self.content.clear()
         with self.content:
             if not can_create:
@@ -366,6 +431,12 @@ class Dashboard:
         for button in self.new_job_buttons:
             button.set_enabled(can_create)
         self.recalculate_all_button.set_enabled(matching > 0)
+        # Keep only the guards of shown jobs, and any still in flight.
+        self.row_recalculate_guards = {
+            job_id: guard
+            for job_id, guard in self.row_recalculate_guards.items()
+            if job_id in self.row_recalculate_buttons or guard.in_flight
+        }
         # One **Nueva impresión** at a time: the empty state's replaces the toolbar's.
         self.new_job_buttons[0].set_visibility(len(self.new_job_buttons) == 1)
 
@@ -433,6 +504,19 @@ class Dashboard:
                     quote_enabled(job),
                     lambda j=job.id: self.quote.open(j),
                 )
+                self._recalculate_action(key, job.id)
+
+    def _recalculate_action(self, key: str, job_id: int) -> None:
+        """The row's recalculation icon; its guard outlives the re-rendered button."""
+        guard = self.row_recalculate_guards.get(job_id)
+        self.row_recalculate_buttons[job_id] = _action(
+            key,
+            "recalculate",
+            "autorenew",
+            messages.RECALCULATE_ALL,
+            guard is None or not guard.in_flight,
+            lambda j=job_id: self._on_recalculate_job(j),
+        )
 
 
 def _action(

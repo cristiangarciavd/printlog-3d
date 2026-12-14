@@ -19,26 +19,20 @@ Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
 (`job-grams-helper`, `job-grams-hint`, `job-minutes-helper`), the preview
 (`job-preview-cost`, `job-preview-2x` / `3x` / `4x`, `job-preview-hint`),
 `job-cancel`, `job-save`, the discard confirmation `job-discard`, the
-`job-image-slot` with the image input (`ui/image_input.py`, its own markers)
-and, in the edit modal only, `job-refresh-slot` with the **Recalcular con
-precios actuales** checkbox `job-refresh` and its hint `job-refresh-hint` (D15).
+`job-image-slot` with the image input (`ui/image_input.py`, its own markers).
 
 The image intent (`ImageState.to_service()`) goes to the service with the
 job input on **Guardar**; an edit with no field change but a `replace` or
 `remove` intent is a real update (an empty `PrintJobUpdate`). Closing the
 modal drops the pending image bytes.
 
-A checked **Recalcular con precios actuales** (edit only, unchecked on every
-open) makes the preview use `existing_job=None` and the save call
-`update_job(..., refresh_snapshots=True)`, also with no other change; it
-counts as a change for D17 and D20. When that save writes nothing (the
-returned `updated_at` equals the loaded one) the modal just closes: no list
-reload, no notify (D20).
+The edit preview uses the loaded job's snapshots while printer and filament
+are unchanged; recalculating one job with current prices is the job list's
+row action (D23, `ui/dashboard.py`).
 """
 
 import logging
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 from nicegui import run, ui
@@ -93,25 +87,13 @@ def _save_job(
     payload: BaseModel,
     image_intent: ImageIntent = "keep",
     image_data: bytes | None = None,
-    refresh_snapshots: bool = False,
-) -> datetime:
-    """Worker (`run.io_bound`): create or update the job and its image in its own session.
-
-    Returns the saved job's `updated_at`, read while the session is open.
-    """
+) -> None:
+    """Worker (`run.io_bound`): create or update the job and its image in its own session."""
     with db_session() as db:
         if job_id is None:
-            job = job_service.create_job(db, payload, image_intent, image_data)  # type: ignore[arg-type]
+            job_service.create_job(db, payload, image_intent, image_data)  # type: ignore[arg-type]
         else:
-            job = job_service.update_job(
-                db,
-                job_id,
-                payload,  # type: ignore[arg-type]
-                image_intent,
-                image_data,
-                refresh_snapshots=refresh_snapshots,
-            )
-        return job.updated_at
+            job_service.update_job(db, job_id, payload, image_intent, image_data)  # type: ignore[arg-type]
 
 
 def _read_options(
@@ -175,7 +157,6 @@ class JobModal:
                 self._build_inputs()
                 with ui.column().classes("w-full gap-1").mark("job-image-slot") as self.image_slot:
                     self.image = ImageInput(on_change=self._sync_save_button)
-                self._build_refresh()
                 self._build_preview()
             with ui.row().classes("w-full justify-end q-pa-md"):
                 ui.button(messages.CANCEL, on_click=lambda: self.request_close()).props(
@@ -236,12 +217,6 @@ class JobModal:
                 ui.icon("event").classes("cursor-pointer").on("click", menu.open)
         return field
 
-    def _build_refresh(self) -> None:
-        with ui.column().classes("w-full gap-0").mark("job-refresh-slot") as self.refresh_slot:
-            self.refresh = ui.checkbox(messages.JOB_REFRESH, value=False).mark("job-refresh")
-            ui.label(messages.JOB_REFRESH_HINT).classes(_HELPER).mark("job-refresh-hint")
-        self.refresh.on_value_change(self._on_refresh_change)
-
     def _build_preview(self) -> None:
         self.preview_values: dict[str, ui.label] = {}
         with ui.element("div").classes("gap-x-6 gap-y-1 q-mt-sm").style(
@@ -286,13 +261,8 @@ class JobModal:
 
     def is_dirty(self) -> bool:
         """Any text, selector, status or the date differs from its opening value,
-        or an image is pending, or **Quitar imagen** is pending, or
-        **Recalcular con precios actuales** is checked (D17, D15)."""
-        return (
-            self.form() != self.opened
-            or self.image.state.is_changed()
-            or bool(self.refresh.value)
-        )
+        or an image is pending, or **Quitar imagen** is pending (D17)."""
+        return self.form() != self.opened or self.image.state.is_changed()
 
     def _set_options(self) -> None:
         for select, options in ((self.printer, self.printers), (self.filament, self.filaments)):
@@ -344,10 +314,6 @@ class JobModal:
         self.refresh_preview()
         self._sync_save_button()
 
-    def _on_refresh_change(self) -> None:
-        self.refresh_preview()
-        self._sync_save_button()
-
     def _sync_save_button(self) -> None:
         """D20: in the edit modal **Guardar** is enabled only while the form is dirty
         and no save is in flight; the create modal keeps it enabled."""
@@ -359,7 +325,7 @@ class JobModal:
     def refresh_preview(self) -> None:
         costs = preview_costs(
             self.form(),
-            None if self.refresh.value else self.loaded,  # D15: current values
+            self.loaded,
             self.printers,
             self.filaments,
             get_settings().default_kwh_cost,
@@ -373,8 +339,6 @@ class JobModal:
     def _open(self, loaded: LoadedJob | None, form: JobForm) -> None:
         self.loaded = loaded
         self.title.text = messages.NEW_JOB if loaded is None else messages.EDIT_JOB
-        self.refresh.value = False  # unchecked on every open (D15)
-        self.refresh_slot.set_visibility(loaded is not None)
         self.printer.set_value(None)
         self.filament.set_value(None)
         self._set_options()
@@ -444,18 +408,15 @@ class JobModal:
         if result.errors:
             return
         image_intent, image_data = self.image.state.to_service()
-        refresh = loaded is not None and bool(self.refresh.value)
         payload = result.payload
         if payload is None:
-            if (image_intent, image_data) == KEEP and not refresh:
+            if (image_intent, image_data) == KEEP:
                 self.dialog.close()  # edit with no change: no write, no notify
                 return
-            payload = PrintJobUpdate()  # only the image changes, or only the refresh
+            payload = PrintJobUpdate()  # only the image changes
         job_id = None if loaded is None else loaded.id
         try:
-            updated_at = await run.io_bound(
-                _save_job, job_id, payload, image_intent, image_data, refresh
-            )
+            await run.io_bound(_save_job, job_id, payload, image_intent, image_data)
         except ValidationError as exc:
             self.show_errors(_validation_errors(exc))
             return
@@ -470,8 +431,6 @@ class JobModal:
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
             return
         self.dialog.close()  # inside the guarded action (§5 *No double submit*)
-        if refresh and loaded is not None and updated_at == loaded.updated_at:
-            return  # D20: the values were already current, nothing written
         if self.reload_list():
             ui.notify(messages.JOB_CREATED if loaded is None else messages.JOB_SAVED, type="positive")
 

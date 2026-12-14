@@ -206,12 +206,6 @@ def test_preview_refresh_uses_current_values():
     assert regrams[messages.PREVIEW_COST] == "$ 1.015"
 
 
-def test_loaded_job_copies_updated_at():
-    stamp = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
-    assert _loaded(updated_at=stamp).updated_at == stamp
-    assert _loaded().updated_at is None
-
-
 # --- Create input ---
 
 
