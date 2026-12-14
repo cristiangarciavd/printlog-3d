@@ -59,3 +59,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Owner decision, #62 grooming (decided 2026-12-13)
 
 - **D21 — PDF dependencies:** `fpdf2` is added to the runtime dependencies and `pypdf` to the `dev` group (tests only), each pinned from the resolved version to the next major. Both were already in the spec's stack list but not in `pyproject.toml`. fpdf2's own transitive dependency (`fonttools`) comes with it; nothing else is added. Tracked in #62 (M4.1).
+
+## Owner decision, #70 (decided 2026-12-14)
+
+- **D23 — Per-job recalculation is a row action:** one job is recalculated with current prices from its job list row, not from the edit modal. Each row (`OK` and `FAILED`) gets an icon button **Recalcular con precios actuales** (`autorenew`) after **Presupuesto PDF**: one click, no confirmation, `update_job(..., refresh_snapshots=True)`, then the list reloads keeping the filter and shows *"Precios actualizados."*, or *"Ya tenía los precios actuales."* when nothing was written. The edit modal checkbox is removed. This replaces the per-job part of D15 and the checkbox sentences of D20; the bulk button of D15 and the rest of D20 stay. Tracked in #70 (M4).
