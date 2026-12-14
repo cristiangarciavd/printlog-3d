@@ -55,3 +55,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Owner decision, PR #53 review (decided 2026-12-09)
 
 - **D20 — Nothing changed, nothing saved:** in an edit modal **Guardar** stays disabled until `is_dirty()` is true, and a save that writes nothing shows no notify. Checking **Recalcular con precios actuales** (D15) counts as a change, but if the refresh then writes nothing because the values were already current, the modal just closes with no notify (not *"Cambios guardados."*). The disabled **Guardar** in the job and catalog edit modals is implemented by #58; the D15 checkbox behaviour by #50.
+
+## Owner decision, #62 grooming (decided 2026-12-13)
+
+- **D21 — PDF dependencies:** `fpdf2` is added to the runtime dependencies and `pypdf` to the `dev` group (tests only), each pinned from the resolved version to the next major. Both were already in the spec's stack list but not in `pyproject.toml`. fpdf2's own transitive dependency (`fonttools`) comes with it; nothing else is added. Tracked in #62 (M4.1).

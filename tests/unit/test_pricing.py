@@ -401,3 +401,11 @@ def test_minute_sweep_matches_exact_arithmetic(watts, wear, kwh, price_kg, grams
         != exact_cost(grams_d, minutes, price_kg, watts, wear, kwh)
     ]
     assert mismatches == []
+
+
+def test_format_int_lives_in_pricing_and_is_reexported():
+    from printlog.ui import formatting
+
+    assert formatting.format_int is pricing.format_int
+    assert pricing.format_int(1000) == "1.000"
+    assert pricing.format_int(4) == "4"
