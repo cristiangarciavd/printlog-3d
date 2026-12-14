@@ -59,3 +59,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Owner decision, #62 grooming (decided 2026-12-13)
 
 - **D21 — PDF dependencies:** `fpdf2` is added to the runtime dependencies and `pypdf` to the `dev` group (tests only), each pinned from the resolved version to the next major. Both were already in the spec's stack list but not in `pyproject.toml`. fpdf2's own transitive dependency (`fonttools`) comes with it; nothing else is added. Tracked in #62 (M4.1).
+
+## Owner decision, job date (decided 2026-12-14)
+
+- **D22 — Job date only, no time:** a job records only a date. The job modal has one date input (`dd/mm/aaaa`, date picker) and no time input; the job list shows `dd/mm/aaaa`. Storage is unchanged and needs no migration: the UI sends the chosen date as 00:00 local in `TIMEZONE` (`zoneinfo`, `fold=0`), so today is never "in the future" and the service's `printed_at > now` check means "a date after today". An edit that does not change the date text does not send `printed_at`, so older jobs keep their stored time (no longer shown). Sort order stays `printed_at DESC, id DESC`. The quote PDF `Fecha` is the generation date and does not change. Tracked in #69 (M4).
