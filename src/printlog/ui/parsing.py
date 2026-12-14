@@ -2,7 +2,7 @@
 
 Pure functions: no NiceGUI import. Parsing checks the **format** only; ranges
 are the schemas' job. Also the job modal's grams / minutes helpers, the grams
-"¿Quisiste decir…?" hint and the `printed_at` date and time parsing (§5). `,` is the decimal separator and `.` the thousands
+"¿Quisiste decir…?" hint and the `printed_at` date parsing (§5, D22). `,` is the decimal separator and `.` the thousands
 separator; a `.` that is not a valid thousands group is never read silently.
 Patterns use `[0-9]`, never `\\d`, which also matches non-ASCII digits.
 """
@@ -16,8 +16,6 @@ from printlog.ui import messages
 from printlog.ui.formatting import format_ars, format_duration, format_grams, format_int
 
 __all__ = [
-    "DATE_FIELD",
-    "TIME_FIELD",
     "NumberParseError",
     "PrintedAtParseError",
     "grams_helper",
@@ -26,7 +24,7 @@ __all__ = [
     "money_helper",
     "parse_decimal",
     "parse_int",
-    "parse_printed_at",
+    "parse_printed_date",
     "watts_helper",
 ]
 
@@ -37,10 +35,6 @@ _DECIMAL_RE = re.compile(rf"-?{_INT_PART}(?:,[0-9]+)?")
 _HINT_CHARS_RE = re.compile(r"[0-9.,]+")
 _GRAMS_HINT_RE = re.compile(r"[0-9]{1,3}\.[0-9]{3}")
 _DATE_RE = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})")
-_TIME_RE = re.compile(r"([0-9]{1,2}):([0-9]{2})")
-
-DATE_FIELD = "date"
-TIME_FIELD = "time"
 
 
 class NumberParseError(ValueError):
@@ -139,11 +133,11 @@ def minutes_helper(text: str) -> str:
 
 
 class PrintedAtParseError(ValueError):
-    """Date and/or time text that is not valid; `errors` maps `"date"` / `"time"` to its message."""
+    """Date text that is not valid; `str(error)` is the Spanish message."""
 
-    def __init__(self, errors: dict[str, str]) -> None:
-        super().__init__(", ".join(sorted(errors)))
-        self.errors = errors
+    @property
+    def message(self) -> str:
+        return str(self.args[0])
 
 
 def _parse_date(text: str) -> date | None:
@@ -157,36 +151,21 @@ def _parse_date(text: str) -> date | None:
         return None
 
 
-def _parse_time(text: str) -> time | None:
-    match = _TIME_RE.fullmatch(text.strip())
-    if match is None:
-        return None
-    hour, minute = (int(part) for part in match.groups())
-    if hour > 23 or minute > 59:
-        return None
-    return time(hour, minute)
+def parse_printed_date(date_text: str, timezone: str) -> datetime:
+    """`dd/mm/aaaa` -> 00:00 of that day in `timezone`, aware (`fold=0`, D22).
 
-
-def parse_printed_at(date_text: str, time_text: str, timezone: str) -> datetime:
-    """`dd/mm/aaaa` + `HH:mm` in `timezone` -> an aware datetime (`fold=0`).
-
-    Accepted after trimming: date `d/m/aaaa` or `dd/mm/aaaa` (ASCII digits, a
-    real calendar date), time `H:mm` or `HH:mm` from `00:00` to `23:59`. A DST
-    gap or overlap never raises (`zoneinfo` with `fold=0`). Raises
-    `PrintedAtParseError` with every invalid part; any date or time-zone
-    conversion error is the date message.
+    Accepted after trimming: `d/m/aaaa` or `dd/mm/aaaa` (ASCII digits, a real
+    calendar date). A 00:00 that falls in a DST gap never raises: `fold=0`
+    keeps the same calendar date and converts with the offset before the
+    switch. Raises `PrintedAtParseError` with the date message; any time-zone
+    conversion error is the same message.
     """
-    day, at = _parse_date(date_text), _parse_time(time_text)
-    errors: dict[str, str] = {}
+    day = _parse_date(date_text)
     if day is None:
-        errors[DATE_FIELD] = messages.INVALID_DATE
-    if at is None:
-        errors[TIME_FIELD] = messages.INVALID_TIME
-    if day is None or at is None:
-        raise PrintedAtParseError(errors)
+        raise PrintedAtParseError(messages.INVALID_DATE)
     try:
-        value = datetime.combine(day, at, tzinfo=ZoneInfo(timezone))
+        value = datetime.combine(day, time(0), tzinfo=ZoneInfo(timezone))
         value.astimezone(UTC)  # surfaces an out-of-range conversion here
     except (ArithmeticError, ValueError, LookupError):
-        raise PrintedAtParseError({DATE_FIELD: messages.INVALID_DATE}) from None
+        raise PrintedAtParseError(messages.INVALID_DATE) from None
     return value

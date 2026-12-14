@@ -36,7 +36,7 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F7 | Dashboard list | [`acceptance/f07-dashboard-list.md`](acceptance/f07-dashboard-list.md) | `AC-DSH-01` to `AC-DSH-37` (37) |
 | F8 | Images | [`acceptance/f08-images.md`](acceptance/f08-images.md) | `AC-IMG-01` to `AC-IMG-18` (18) |
 | F9 | Signed image route | [`acceptance/f09-image-route.md`](acceptance/f09-image-route.md) | `AC-RTE-01` to `AC-RTE-14` (14) |
-| F10 | es-AR number, date and time input | [`acceptance/f10-number-date-input.md`](acceptance/f10-number-date-input.md) | `AC-PRS-01` to `AC-PRS-10` (10) |
+| F10 | es-AR number and date input | [`acceptance/f10-number-date-input.md`](acceptance/f10-number-date-input.md) | `AC-PRS-01` to `AC-PRS-10` (10) |
 | F11 | Quotes & PDF | [`acceptance/f11-quotes-pdf.md`](acceptance/f11-quotes-pdf.md) | `AC-QTE-01` to `AC-QTE-30` (30) |
 | F12 | Error display | [`acceptance/f12-error-display.md`](acceptance/f12-error-display.md) | `AC-ERR-01` to `AC-ERR-07` (7) |
 | F13 | First run with one command (decision D6) | [`acceptance/f13-first-run.md`](acceptance/f13-first-run.md) | `AC-RUN-01` to `AC-RUN-18` (18) |

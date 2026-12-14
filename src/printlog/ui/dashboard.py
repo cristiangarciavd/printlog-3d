@@ -69,7 +69,7 @@ from printlog.ui.quote_modal import QuoteModal
 from printlog.ui.formatting import (
     failure_reason_preview,
     format_ars,
-    format_datetime,
+    format_date,
     format_duration,
     format_grams,
     format_int,
@@ -468,7 +468,7 @@ class Dashboard:
             img.props["alt"] = ""
             img.props["loading"] = "lazy"
             img.props["onerror"] = THUMBNAIL_ONERROR
-            ui.label(format_datetime(job.printed_at)).classes(_LEFT)
+            ui.label(format_date(job.printed_at)).classes(_LEFT)
             ui.label(job.part_name).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
             ui.label(job.printer_name_snapshot).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
             ui.label(job.filament_label_snapshot).classes(_TEXT_CLASSES).style(_TEXT_STYLE)

@@ -23,7 +23,6 @@ INVALID_NUMBER = "Ingresá un número válido."
 # UI parse message (§5 *Numeric input*), not a Pydantic type.
 DECIMAL_COMMA = "Usá coma para los decimales (ej.: 27,32)."
 INVALID_DATE = "Ingresá una fecha válida (dd/mm/aaaa)."
-INVALID_TIME = "Ingresá una hora válida (HH:mm)."
 UNIT_PRICE_NOT_ALLOWED = "El precio unitario solo se usa con Otro precio."
 
 VALIDATION_MESSAGES: dict[str, str] = {
@@ -86,7 +85,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.FAILURE_REASON_REQUIRED: "Contá qué falló para guardar una impresión fallida.",
     ErrorCode.FAILED_JOB_QUOTE: "No se puede cotizar una impresión fallida.",
     ErrorCode.ZERO_UNIT_PRICE: "El precio unitario es $ 0. Elegí otro precio para cotizar.",
-    ErrorCode.PRINTED_AT_IN_FUTURE: "La fecha y hora no pueden ser posteriores a ahora.",
+    ErrorCode.PRINTED_AT_IN_FUTURE: "La fecha no puede ser posterior a hoy.",
     ErrorCode.INVALID_IMAGE: (
         "La imagen es demasiado grande o no se pudo procesar. "
         "Probá con una más chica (JPG, PNG o WebP)."
@@ -210,7 +209,6 @@ EDIT_JOB = "Editar impresión"
 JOB_GRAMS = "Gramos usados"
 JOB_MINUTES = "Tiempo de impresión (min)"
 JOB_DATE = "Fecha de impresión"
-JOB_TIME = "Hora (24 h)"
 JOB_FAILURE_REASON = "Motivo de la falla"
 JOB_NOTES = "Notas (opcional)"
 JOB_IMAGE = "Imagen (opcional)"

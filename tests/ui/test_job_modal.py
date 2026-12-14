@@ -2,7 +2,7 @@
 
 AC-UIT-04 (extended), AC-UIT-05; AC-JOB-15 (UI part), 26 (edit part), 29,
 30, 34, 36, 38, 40, 41, 43, 44, 50; AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
-(edit part); AC-DSH-13; AC-CAT-08 / 18 (selector part).
+(edit part); AC-DSH-13; AC-CAT-08 / 18 (selector part); D22 (date only).
 
 Inputs are marked `job-{field}` (see `ui/job_modal.py`); selectors and the
 status toggle are set through their `value`, like a user's pick.
@@ -11,7 +11,7 @@ status toggle are set through their `value`, like a user's pick.
 import asyncio
 import logging
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -22,6 +22,7 @@ from nicegui.testing import User
 from printlog.config import get_settings
 from printlog.models import Filament, Printer, PrintJob
 from printlog.schemas.filament import FilamentUpdate
+from printlog.schemas.print_job import PrintJobUpdate
 from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
@@ -196,7 +197,10 @@ async def test_create_defaults(user: User, db, ana):
     assert _el(user, "job-status").value == "OK"
     assert not _el(user, "job-failure_reason").visible
     assert _el(user, "job-date").value == before.strftime("%d/%m/%Y")
-    assert _el(user, "job-time").value[:2] == before.strftime("%H")
+    # D22: date only, no time input
+    markers = {m for e in user.current_layout.descendants() for m in e._markers}
+    assert "job-time" not in markers
+    assert not [e for e in user.current_layout.descendants() if isinstance(e, ui.time)]
 
 
 async def test_empty_filament_is_required(user: User, db, ana):
@@ -239,14 +243,12 @@ async def test_inline_errors_all_at_once(user: User, db, ana):
     await _new(user)
     _type(user, "minutes", "0")
     _type(user, "date", "31/02/2026")
-    _type(user, "time", "25:00")
     _save(user)
-    await user.should_see(messages.INVALID_TIME)
+    await user.should_see(messages.INVALID_DATE)
     assert _el(user, "job-part_name").error == messages.REQUIRED
     assert _el(user, "job-grams").error == messages.INVALID_NUMBER
     assert _el(user, "job-minutes").error == "Tiene que ser al menos 1."
     assert _el(user, "job-date").error == messages.INVALID_DATE
-    assert _el(user, "job-time").error == messages.INVALID_TIME
     assert _jobs(db) == []
 
 
@@ -287,26 +289,73 @@ async def test_printer_deactivated_while_open(user: User, db, ana):
     assert _jobs(db) == []
 
 
-async def test_printed_at_in_future(user: User, db, ana):
-    # AC-JOB-41: the error under the date input; the time input only in error state
+# D22 clock: 14/12/2026 10:30 in Mendoza (UTC-3).
+D22_NOW = datetime(2026, 12, 14, 13, 30, tzinfo=UTC)
+
+
+async def test_printed_at_in_future(user: User, db, ana, monkeypatch):
+    # AC-JOB-41 (D22): tomorrow's date shows the message under the date input
+    monkeypatch.setattr(clock, "now", lambda: D22_NOW)
     _printer(db)
     _filament(db)
     await _open_page(user)
     await _new(user)
+    assert _el(user, "job-date").value == "14/12/2026"
     _fill(user)
-    later = (clock.now() + timedelta(minutes=15)).astimezone(ZoneInfo(get_settings().timezone))
-    _type(user, "date", later.strftime("%d/%m/%Y"))
-    _type(user, "time", later.strftime("%H:%M"))
+    _type(user, "date", "15/12/2026")
     _save(user)
     message = messages.ERROR_MESSAGES[job_service.ErrorCode.PRINTED_AT_IN_FUTURE]
+    assert message == "La fecha no puede ser posterior a hoy."
     await user.should_see(message, retries=RETRIES)
     assert _el(user, "job-date").error == message
-    assert _el(user, "job-time").error == ""
-    assert _el(user, "job-time").props["error"] is True
     assert _dialog_open(user)
     assert _jobs(db) == []
-    _type(user, "time", "00:00")  # a change clears both
-    assert _el(user, "job-date").error is None and _el(user, "job-time").error is None
+    _type(user, "date", "14/12/2026")  # a change clears the error; today saves
+    assert _el(user, "job-date").error is None
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (job,) = _jobs(db)
+    assert job.printed_at == datetime(2026, 12, 14, 3, 0, tzinfo=UTC)  # D22: local 00:00
+
+
+async def test_today_saves_at_local_midnight_exactly(user: User, db, ana, monkeypatch):
+    # D22: clock 14/12/2026 00:00 local; 00:00 is not after now
+    monkeypatch.setattr(clock, "now", lambda: datetime(2026, 12, 14, 3, 0, tzinfo=UTC))
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    assert _el(user, "job-date").value == "14/12/2026"
+    _fill(user)
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (job,) = _jobs(db)
+    assert job.printed_at == datetime(2026, 12, 14, 3, 0, tzinfo=UTC)
+
+
+def _row_ids(user: User) -> list[int]:
+    """Job ids in list order (row markers `job-{id}`)."""
+    return [
+        int(m.removeprefix("job-"))
+        for e in user.current_layout.descendants()
+        for m in e._markers
+        if m.startswith("job-") and m.removeprefix("job-").isdigit()
+    ]
+
+
+async def test_same_date_lists_the_later_job_first(user: User, db, ana, monkeypatch):
+    # D22: two jobs on 14/12/2026, both stored at 00:00; `id DESC` breaks the tie
+    monkeypatch.setattr(clock, "now", lambda: D22_NOW)
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    user.notify.messages.clear()
+    await _create_via_modal(user)
+    first, second = sorted(job.id for job in _jobs(db))
+    await user.open("/")
+    await user.should_see(marker=f"job-{second}")
+    assert [i for i in _row_ids(user) if i in (first, second)] == [second, first]
 
 
 async def test_printer_not_found_on_save(user: User, db, ana, monkeypatch):
@@ -429,6 +478,33 @@ async def test_no_change_save_is_a_no_op(user: User, db, ana, monkeypatch):
     assert calls == []
     assert messages.JOB_SAVED not in user.notify.messages
     assert _jobs(db)[0].updated_at == updated_at
+
+
+async def test_edit_keeps_the_stored_time_unless_the_date_changes(user: User, db, ana):
+    # D22: stored 2026-03-01T02:30Z = 28/02/2026 23:30 in Mendoza
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    (job,) = _jobs(db)
+    stored = datetime(2026, 3, 1, 2, 30, tzinfo=UTC)
+    job_service.update_job(db, job.id, PrintJobUpdate(printed_at=stored))
+    await user.open("/")
+    await user.should_see("28/02/2026")
+    await _edit(user, job.id)
+    assert _el(user, "job-date").value == "28/02/2026"
+    assert not _save_enabled(user)  # D20
+    _type(user, "notes", "otra")
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    (job,) = _jobs(db)
+    assert (job.notes, job.printed_at) == ("otra", stored)
+    user.notify.messages.clear()
+    await _edit(user, job.id)
+    _type(user, "date", "27/02/2026")
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    assert _jobs(db)[0].printed_at == datetime(2026, 2, 27, 3, 0, tzinfo=UTC)
 
 
 async def test_edit_saves_a_change(user: User, db, ana):
@@ -576,7 +652,7 @@ async def test_errors_keep_changes_counted(user: User, db, ana):
 
 
 def _picker(user: User, kind: type):
-    """The `ui.date` / `ui.time` picker bound to the job modal's date / time input."""
+    """The `ui.date` picker bound to the job modal's date input."""
     (picker,) = [e for e in _el(user, "job-dialog").descendants() if isinstance(e, kind)]
     return picker
 
@@ -594,7 +670,7 @@ async def test_edit_save_follows_every_input(user: User, db, ana):
     assert not _save_enabled(user)
     opened = {
         f: _el(user, f"job-{f}").value
-        for f in ("part_name", "printer_id", "filament_id", "grams", "minutes", "date", "time",
+        for f in ("part_name", "printer_id", "filament_id", "grams", "minutes", "date",
                   "status", "failure_reason", "notes")
     }
     changes = {
@@ -604,7 +680,6 @@ async def test_edit_save_follows_every_input(user: User, db, ana):
         "grams": "30",
         "minutes": "60",
         "date": "01/01/2025",
-        "time": "00:01",
         "status": "FAILED",
         "failure_reason": "Se despegó",
         "notes": "Nota",
@@ -622,14 +697,10 @@ async def test_edit_save_follows_every_input(user: User, db, ana):
     _type(user, "part_name", opened["part_name"] + " ")
     assert _save_enabled(user)
     _type(user, "part_name", opened["part_name"])
-    # The date and time pickers write into their inputs
+    # The date picker writes into its input
     _picker(user, ui.date).value = "01/01/2025"
     assert _save_enabled(user)
     _picker(user, ui.date).value = opened["date"]
-    assert not _save_enabled(user)
-    _picker(user, ui.time).value = "00:01"
-    assert _save_enabled(user)
-    _picker(user, ui.time).value = opened["time"]
     assert not _save_enabled(user)
 
 

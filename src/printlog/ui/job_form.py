@@ -32,20 +32,16 @@ from printlog.services.pricing import JobCosts, JobState, compute_job_costs, fil
 from printlog.ui import messages
 from printlog.ui.formatting import format_ars, format_grams, selector_labels
 from printlog.ui.parsing import (
-    DATE_FIELD,
-    TIME_FIELD,
     NumberParseError,
     PrintedAtParseError,
     parse_decimal,
     parse_int,
-    parse_printed_at,
+    parse_printed_date,
 )
 
 OK, FAILED = "OK", "FAILED"
 STATUS_OPTIONS = {OK: OK, FAILED: FAILED}
 NO_VALUE = "—"
-TIME_ERROR = "printed_at_time"
-"""Error key of the time input; `printed_at` errors go under the date input."""
 
 _GRAMS = TypeAdapter(Grams)
 _GRAMS_USED = TypeAdapter(GramsUsed)
@@ -149,7 +145,6 @@ class JobForm:
     grams: str = ""
     minutes: str = ""
     date: str = ""
-    time: str = ""
     status: str = OK
     failure_reason: str = ""
     notes: str = ""
@@ -158,10 +153,9 @@ class JobForm:
         return replace(self, **values)
 
 
-def date_time_texts(value: datetime, timezone: str) -> tuple[str, str]:
-    """`("05/12/2026", "10:30")`: `value` in `timezone`, as the date and time inputs show it."""
-    local = value.astimezone(ZoneInfo(timezone))
-    return local.strftime("%d/%m/%Y"), local.strftime("%H:%M")
+def date_text(value: datetime, timezone: str) -> str:
+    """`"05/12/2026"`: `value`'s date in `timezone`, as the date input shows it (D22: no time)."""
+    return value.astimezone(ZoneInfo(timezone)).strftime("%d/%m/%Y")
 
 
 def grams_text(value: Decimal) -> str:
@@ -175,27 +169,23 @@ def new_form(
     now: datetime,
     timezone: str,
 ) -> JobForm:
-    """Create defaults: a selector starts on its only active item, else empty; status `OK`; now."""
-    day, at = date_time_texts(now, timezone)
+    """Create defaults: a selector starts on its only active item, else empty; status `OK`; today."""
     return JobForm(
         printer_id=printers[0].id if len(printers) == 1 else None,
         filament_id=filaments[0].id if len(filaments) == 1 else None,
-        date=day,
-        time=at,
+        date=date_text(now, timezone),
     )
 
 
 def form_from_job(job: LoadedJob, timezone: str) -> JobForm:
     """Edit defaults: every field shows the stored value (`None` -> empty)."""
-    day, at = date_time_texts(job.printed_at, timezone)
     return JobForm(
         part_name=job.part_name,
         printer_id=job.printer_id,
         filament_id=job.filament_id,
         grams=grams_text(job.grams_used),
         minutes=str(job.print_time_minutes),
-        date=day,
-        time=at,
+        date=date_text(job.printed_at, timezone),
         status=job.status,
         failure_reason=job.failure_reason or "",
         notes=job.notes or "",
@@ -282,12 +272,9 @@ def _parse(form: JobForm, timezone: str) -> tuple[dict[str, Any], dict[str, str]
     except NumberParseError as exc:
         errors["print_time_minutes"] = exc.message
     try:
-        values["printed_at"] = parse_printed_at(form.date, form.time, timezone)
+        values["printed_at"] = parse_printed_date(form.date, timezone)
     except PrintedAtParseError as exc:
-        if DATE_FIELD in exc.errors:
-            errors["printed_at"] = exc.errors[DATE_FIELD]
-        if TIME_FIELD in exc.errors:
-            errors[TIME_ERROR] = exc.errors[TIME_FIELD]
+        errors["printed_at"] = exc.message
     return values, errors
 
 
@@ -309,7 +296,7 @@ def build_job_input(form: JobForm, timezone: str) -> FormResult:
 
     An empty selector and empty notes are omitted (never `None`), so an empty
     selector fails with `missing`; `failure_reason` is sent only while
-    `FAILED`; `printed_at` is always sent (a date or time parse error blocks
+    `FAILED`; `printed_at` is always sent (a date parse error blocks
     the save even though an omitted `printed_at` would mean "now").
     """
     values, errors = _parse(form, timezone)
@@ -336,9 +323,9 @@ def diff_job_form(
 
     `opened` is the form as it was when the modal opened. Texts compare
     trimmed; grams after `Grams` rounding; `printed_at` is sent only when the
-    date or time text differs from its opening text; `failure_reason` only
-    while the form status is `FAILED`. No change -> `FormResult({})`
-    (payload `None`).
+    date text differs from its opening text (an untouched date keeps the
+    stored time, D22); `failure_reason` only while the form status is
+    `FAILED`. No change -> `FormResult({})` (payload `None`).
     """
     values, errors = _parse(form, timezone)
     data: dict[str, Any] = {}
@@ -352,7 +339,7 @@ def diff_job_form(
     minutes = values.get("print_time_minutes")
     if minutes is not None and minutes != loaded.print_time_minutes:
         data["print_time_minutes"] = minutes
-    if (form.date, form.time) != (opened.date, opened.time) and "printed_at" in values:
+    if form.date != opened.date and "printed_at" in values:
         data["printed_at"] = values["printed_at"]
     if form.status == FAILED and form.failure_reason.strip() != (loaded.failure_reason or ""):
         data["failure_reason"] = form.failure_reason
