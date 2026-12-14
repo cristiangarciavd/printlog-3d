@@ -6,17 +6,19 @@ Two parts:
   turned into the `keep` / `replace` / `remove` intent the job service takes
   (`to_service()`). Nothing is written before **Guardar**: the pending bytes
   live only here, and `discard()` drops them on a close or after a save.
-- `ImageInput`: the upload control, its hint and message, and the preview
-  (pending bytes as a `data:` URI, or the saved image through its signed
-  URL with the dashboard's placeholder `onerror`). Receiving a file and
-  **Quitar imagen** are not mutating: no `@require_user`, no in-flight guard,
-  no service call, no disk write. On receipt only `storage.check_image_format()`
-  runs (size, `Image.open()`, the format whitelist); full processing happens
-  in the save worker.
+- `ImageInput`: the compact image control, its hint and message. One row
+  holds the preview, **Elegir imagen** and **Quitar imagen**; a hidden
+  `ui.upload` is the transport, its file picker opened from the button on the
+  client. The preview shows the pending bytes as a `data:` URI, or the saved
+  image through its signed URL with the dashboard's placeholder `onerror`.
+  Receiving a file and **Quitar imagen** are not mutating: no `@require_user`,
+  no in-flight guard, no service call, no disk write. On receipt only
+  `storage.check_image_format()` runs (size, `Image.open()`, the format
+  whitelist); full processing happens in the save worker.
 
-Markers: `job-image-upload`, `job-image-hint`, `job-image-error`,
-`job-image-preview`, `job-image-thumb`, `job-image-pending-note`,
-`job-image-remove`.
+Markers: `job-image-upload` (the hidden `ui.upload`), `job-image-choose`,
+`job-image-hint`, `job-image-error`, `job-image-preview`, `job-image-thumb`,
+`job-image-pending-note`, `job-image-remove`.
 """
 
 import base64
@@ -108,7 +110,7 @@ _THUMB_STYLE = "width: 96px; height: 96px; object-fit: cover"
 
 
 class ImageInput:
-    """Upload control, message and preview; built inside the modal's `job-image-slot`."""
+    """Image control, message and preview; built inside the modal's `job-image-slot`."""
 
     def __init__(self, on_change: Callable[[], None] | None = None) -> None:
         """`on_change`: called after `open()`, an accepted upload and **Quitar imagen**."""
@@ -116,28 +118,37 @@ class ImageInput:
         self._on_change = on_change
         self._saved_src: str | None = None
         ui.label(messages.JOB_IMAGE).classes("text-caption text-grey-8")
-        with ui.row().classes("items-center gap-3 no-wrap").mark("job-image-preview") as self.preview:
-            self.thumb = ui.element("img").classes("rounded-borders").style(_THUMB_STYLE).mark(
-                "job-image-thumb"
-            )
-            self.thumb.props["alt"] = ""
+        with ui.row().classes("items-center gap-3 no-wrap"):
+            with ui.element("div").mark("job-image-preview") as self.preview:
+                self.thumb = ui.element("img").classes("rounded-borders block").style(
+                    _THUMB_STYLE
+                ).mark("job-image-thumb")
+                self.thumb.props["alt"] = ""
             with ui.column().classes("gap-1"):
+                with ui.row().classes("items-center gap-2 no-wrap"):
+                    self.choose = ui.button(messages.CHOOSE_IMAGE, icon="image").props(
+                        "outline no-caps"
+                    ).mark("job-image-choose")
+                    self.remove_button = ui.button(
+                        messages.REMOVE_IMAGE, on_click=self._on_remove
+                    ).props("flat no-caps").mark("job-image-remove")
                 self.pending_note = ui.label(messages.IMAGE_PENDING).classes(
                     "text-caption text-grey-7"
                 ).mark("job-image-pending-note")
-                ui.button(messages.REMOVE_IMAGE, on_click=self._on_remove).props(
-                    "flat dense no-caps"
-                ).mark("job-image-remove")
+        # The hidden QUploader is the transport (10 MiB `max_file_size`, `on_rejected`);
+        # its own box (header, `+`, size / percentage, file list) is never shown.
         self.upload = ui.upload(
-            label=messages.CHOOSE_IMAGE,
             auto_upload=True,
             multiple=False,
             max_file_size=storage.MAX_IMAGE_BYTES,
             on_upload=self._on_upload,
             on_rejected=self._on_rejected,
-        ).props("accept=.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp").classes(
-            "w-full"
+        ).props("accept=.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp").style(
+            "display: none"
         ).mark("job-image-upload")
+        # Opened on the client within the click (or Enter / Space): a server round-trip
+        # could lose the browser's user activation and the picker would not open.
+        self.choose.on("click", js_handler=f"() => runMethod({self.upload.id}, 'pickFiles', [])")
         ui.label(messages.IMAGE_HINT).classes("text-caption text-grey-7").mark("job-image-hint")
         self.error = ui.label().classes("text-caption text-negative").mark("job-image-error")
         self._render()
@@ -159,7 +170,7 @@ class ImageInput:
         self._render()
 
     def show_error(self, message: str | None) -> None:
-        """The image message below the upload control (`None` hides it)."""
+        """The image message below the image control (`None` hides it)."""
         self.error.text = message or ""
         self.error.set_visibility(bool(message))
 
@@ -180,8 +191,10 @@ class ImageInput:
             self.thumb.props.pop("src", None)
             self.thumb.props.pop("onerror", None)
         self.thumb.update()
+        has_image = state.pending is not None or state.shows_saved
         self.pending_note.set_visibility(state.pending is not None)
-        self.preview.set_visibility(state.pending is not None or state.shows_saved)
+        self.preview.set_visibility(has_image)
+        self.remove_button.set_visibility(has_image)
 
     def _changed(self) -> None:
         if self._on_change is not None:

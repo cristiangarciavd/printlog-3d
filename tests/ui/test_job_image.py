@@ -10,6 +10,7 @@ import io
 
 import pytest
 from nicegui.elements.upload_files import SmallFileUpload
+from nicegui import ui
 from nicegui.testing import User
 from PIL import Image
 
@@ -83,6 +84,10 @@ def _preview_shown(user: User) -> bool:
     return _el(user, "job-image-preview").visible
 
 
+def _remove_shown(user: User) -> bool:
+    return _el(user, "job-image-remove").visible
+
+
 def _error(user: User) -> str:
     error = _el(user, "job-image-error")
     return error.text if error.visible else ""
@@ -108,15 +113,64 @@ async def test_controls_and_texts(user: User, db, ana):
     await _open_page(user)
     await _new(user)
     upload = _upload_control(user)
-    assert upload.props["label"] == messages.CHOOSE_IMAGE
     assert upload.props["auto-upload"] is True
     assert not upload.props.get("multiple")
     assert upload.props["max-file-size"] == storage.MAX_IMAGE_BYTES
+    assert upload.props["accept"].startswith(".jpg,.jpeg,.png,.webp")
     await user.should_see(messages.JOB_IMAGE)
     await user.should_see(messages.IMAGE_HINT)
-    # A new job: no thumbnail and no **Quitar imagen**, only the upload control
+    await user.should_see(messages.CHOOSE_IMAGE)
+    # A new job: no thumbnail and no **Quitar imagen**, only **Elegir imagen**
     assert not _preview_shown(user)
+    assert not _remove_shown(user)
     assert _error(user) == ""
+
+
+async def test_compact_control(user: User, db, ana):
+    # #71: the QUploader box is hidden; **Elegir imagen** opens its picker on the client
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    upload = _upload_control(user)
+    assert upload._style.get("display") == "none"
+    choose = _el(user, "job-image-choose")
+    assert isinstance(choose, ui.button) and choose.text == messages.CHOOSE_IMAGE
+    assert choose.visible and not choose.props.get("disable")
+    (listener,) = (lst for lst in choose._event_listeners.values() if lst.type == "click")
+    assert listener.handler is None  # no server round-trip: the picker opens in the click
+    assert listener.js_handler == f"() => runMethod({upload.id}, 'pickFiles', [])"
+    # Still visible with a pending image, next to **Quitar imagen**
+    await _upload(user, _png())
+    assert choose.visible and _remove_shown(user) and _preview_shown(user)
+
+
+async def test_size_limit_boundary(user: User, db, ana):
+    # AC-IMG-03: exactly 10 MiB is accepted, one byte more is rejected (message below)
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    png = _png()
+    at_limit = png + b"\0" * (storage.MAX_IMAGE_BYTES - len(png))
+    await _upload(user, at_limit)
+    assert _pending(user) and _error(user) == ""
+    await _upload(user, at_limit + b"\0")
+    assert _error(user) == _invalid_image()
+    assert _el(user, "job-image-thumb").props["src"] == data_uri(at_limit)  # previous stays
+
+
+async def test_same_file_again_after_remove(user: User, db, ana):
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    data = _png()
+    await _upload(user, data)
+    user.find(marker="job-image-remove").click()
+    assert not _preview_shown(user) and not _remove_shown(user)
+    await _upload(user, data)
+    assert _pending(user) and _preview_shown(user) and _remove_shown(user)
 
 
 async def test_create_with_image(user: User, db, ana):
@@ -185,7 +239,8 @@ async def test_remove_then_cancel_keeps_then_save_removes(user: User, db, ana):
     image_path = job.image_path
     await _edit(user, job.id)
     thumb = _el(user, "job-image-thumb")
-    assert _preview_shown(user) and not _pending(user)
+    assert _preview_shown(user) and _remove_shown(user) and not _pending(user)
+    assert _el(user, "job-image-choose").visible
     assert f"/api/v1/jobs/{job.id}/image?v=" in thumb.props["src"]
     assert thumb.props["onerror"].startswith("this.onerror=null")
     user.find(marker="job-image-remove").click()
@@ -325,7 +380,7 @@ async def test_saved_image_on_a_job_without_image(user: User, db, ana):
     await _create_via_modal(user)
     (job,) = _jobs(db)
     await _edit(user, job.id)
-    assert not _preview_shown(user)
+    assert not _preview_shown(user) and not _remove_shown(user)
 
 
 # --- Guardar disabled until something changes (D20) ---
