@@ -90,22 +90,33 @@ PLACEHOLDER_SRC = "data:image/svg+xml;base64," + base64.b64encode(
 `onerror` target of a missing file (the image route answers `404`)."""
 THUMBNAIL_ONERROR = f"this.onerror=null;this.src='{PLACEHOLDER_SRC}'"
 
-_TEXT = "overflow-wrap: anywhere"
+_DIALOG_TEXT = "overflow-wrap: anywhere"
+# Job list cells (spec §5 *Text in the job list*). Text wraps only between
+# words; `break-word` (unlike `anywhere`) leaves a cell's min-content at its
+# longest word, so a `minmax(min-content, …)` track is never narrower than a
+# word and nothing overlaps. `max-width` caps that min-content: a word longer
+# than 16rem (no real column is that wide at 1280 px) is the only text broken
+# inside the word.
+_TEXT_CLASSES = "text-left"
+_TEXT_STYLE = "overflow-wrap: break-word; word-break: normal; max-width: 16rem"
+_LEFT = "whitespace-nowrap text-left"
 _NUMBER = "whitespace-nowrap text-right"
 
 # Thumbnail, Fecha, Pieza, Impresora, Filamento, Gramos, Duración, Estado,
-# Costo, 2x, 3x, 4x, Acciones. Text columns share the free width (`fr`), so
-# they wrap and the table fits at 1280 px (D11).
+# Costo, 2x, 3x, 4x, Acciones. Text columns share the free width (`fr`) but
+# never shrink below their longest word (`min-content`); the other columns
+# are as wide as their widest value or header (`auto`), so the table fits at
+# 1280 px (D11); a narrower window scrolls inside the list's container.
 _GRID_TEMPLATE = " ".join(
     [
         "48px",
         "auto",
-        "minmax(0, 2fr)",
-        "minmax(0, 1.5fr)",
-        "minmax(0, 2fr)",
+        "minmax(min-content, 2fr)",
+        "minmax(min-content, 1.5fr)",
+        "minmax(min-content, 2fr)",
         "auto",
         "auto",
-        "minmax(0, 1.5fr)",
+        "minmax(min-content, 1.5fr)",
         "auto",
         "auto",
         "auto",
@@ -126,6 +137,16 @@ _HEADERS = (
     messages.HEADER_3X,
     messages.HEADER_4X,
     messages.HEADER_ACTIONS,
+)
+_NUMERIC_HEADERS = frozenset(
+    {
+        messages.HEADER_GRAMS,
+        messages.HEADER_DURATION,
+        messages.HEADER_COST,
+        messages.HEADER_2X,
+        messages.HEADER_3X,
+        messages.HEADER_4X,
+    }
 )
 
 def thumbnail_src(job: PrintJob, now: datetime) -> str:
@@ -193,7 +214,7 @@ class Dashboard:
 
     def _build_delete_dialog(self) -> None:
         with ui.dialog().mark("delete-dialog") as self.delete_dialog, ui.card().classes("max-w-md"):
-            self.delete_title = ui.label().classes("text-h6").style(_TEXT).mark("delete-title")
+            self.delete_title = ui.label().classes("text-h6").style(_DIALOG_TEXT).mark("delete-title")
             ui.label(messages.DELETE_JOB_TEXT)
             with ui.row().classes("w-full justify-end"):
                 ui.button(messages.CANCEL, on_click=self.delete_dialog.close).props("flat").mark(
@@ -350,14 +371,20 @@ class Dashboard:
 
     def _render_list(self, jobs: list[PrintJob]) -> None:
         now = clock.now()
-        with ui.element("div").classes("w-full items-center gap-x-3 gap-y-2").style(
-            f"display: grid; grid-template-columns: {_GRID_TEMPLATE}"
-        ).mark("job-list"):
-            ui.label(messages.HEADER_IMAGE).classes("sr-only")
-            for header in _HEADERS:
-                ui.label(header).classes("text-weight-bold")
-            for job in jobs:
-                self._render_row(job, now)
+        # Wider than the window (below 1280 px, D11): scroll here, not the page.
+        with ui.element("div").classes("w-full").style("overflow-x: auto").mark("job-list-scroll"):
+            with ui.element("div").classes("w-full items-center gap-x-3 gap-y-2").style(
+                f"display: grid; grid-template-columns: {_GRID_TEMPLATE}"
+            ).mark("job-list"):
+                # An in-flow cell: an `sr-only` (absolute) grid child takes no
+                # grid cell and shifts every later cell one slot (#68).
+                with ui.element("div").mark("job-list-image-header"):
+                    ui.label(messages.HEADER_IMAGE).classes("sr-only")
+                for header in _HEADERS:
+                    align = _NUMBER if header in _NUMERIC_HEADERS else _LEFT
+                    ui.label(header).classes(f"text-weight-bold {align}")
+                for job in jobs:
+                    self._render_row(job, now)
 
     def _render_row(self, job: PrintJob, now: datetime) -> None:
         key = f"job-{job.id}"
@@ -370,18 +397,18 @@ class Dashboard:
             img.props["alt"] = ""
             img.props["loading"] = "lazy"
             img.props["onerror"] = THUMBNAIL_ONERROR
-            ui.label(format_datetime(job.printed_at)).classes("whitespace-nowrap")
-            ui.label(job.part_name).style(_TEXT)
-            ui.label(job.printer_name_snapshot).style(_TEXT)
-            ui.label(job.filament_label_snapshot).style(_TEXT)
+            ui.label(format_datetime(job.printed_at)).classes(_LEFT)
+            ui.label(job.part_name).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
+            ui.label(job.printer_name_snapshot).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
+            ui.label(job.filament_label_snapshot).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
             ui.label(format_grams(job.grams_used)).classes(_NUMBER)
-            ui.label(format_duration(job.print_time_minutes)).classes("whitespace-nowrap")
-            with ui.column().classes("gap-1"):
+            ui.label(format_duration(job.print_time_minutes)).classes(_NUMBER)
+            with ui.column().classes("gap-1 items-start text-left"):
                 ui.badge(job.status, color="negative" if failed else "positive").mark(f"{key}-status")
                 if failed and job.failure_reason:
                     ui.label(failure_reason_preview(job.failure_reason)).classes(
-                        "text-caption text-grey-8"
-                    ).style(_TEXT).mark(f"{key}-reason")
+                        f"text-caption text-grey-8 {_TEXT_CLASSES}"
+                    ).style(_TEXT_STYLE).mark(f"{key}-reason")
             ui.label(format_ars(job.production_cost)).classes(_NUMBER)
             for price in (job.price_2x, job.price_3x, job.price_4x):
                 text = NO_PRICE if failed or price is None else format_ars(price)

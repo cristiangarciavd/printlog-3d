@@ -1,6 +1,6 @@
 """`/` (job list) under the `User` fixture (spec §5 `/` -> *Job list*, §7 *UI tests* 3).
 
-AC-DSH-01 to 08, 10 (attributes), 12, 14 to 17; AC-UIT-04; AC-QTE-10 (UI part).
+AC-DSH-01 to 08, 10 (attributes), 12, 14 to 17, 24 to 26; AC-UIT-04; AC-QTE-10 (UI part).
 
 Rows are plain elements: each row is a `display: contents` wrapper marked
 `job-row job-{id}`; its thumbnail is `job-{id}-thumb`, its buttons
@@ -325,29 +325,128 @@ async def test_row_formats(user: User, db, ana, settings):
     await user.should_not_see("nota privada")
 
 
+HEADERS = [
+    "Fecha",
+    "Pieza",
+    "Impresora",
+    "Filamento",
+    "Gramos",
+    "Duración",
+    "Estado",
+    "Costo",
+    "2x",
+    "3x",
+    "4x",
+    "Acciones",
+]
+NUMERIC = {"Gramos", "Duración", "Costo", "2x", "3x", "4x"}
+# Cell index (0 = thumbnail) of each column, as in `HEADERS` + 1.
+COLUMN = {name: i + 1 for i, name in enumerate(HEADERS)}
+OUT_OF_FLOW = ("sr-only", "absolute", "fixed")
+
+
+def _cells(element: ui.element) -> list[ui.element]:
+    return list(element.default_slot.children)
+
+
+def _header_cells(user: User) -> list[ui.element]:
+    """The header line: the grid's children before the first row wrapper."""
+    cells = []
+    for child in _cells(_one(user, "job-list")):
+        if "job-row" in child._markers:
+            break
+        cells.append(child)
+    return cells
+
+
+def _in_flow(element: ui.element) -> bool:
+    return not any(c in element.classes for c in OUT_OF_FLOW) and element._style.get(
+        "position"
+    ) not in ("absolute", "fixed")
+
+
+def _wraps_anywhere(element: ui.element) -> bool:
+    return (
+        element._style.get("overflow-wrap") == "anywhere"
+        or element._style.get("word-break") == "break-all"
+        or "break-all" in element.classes
+    )
+
+
 async def test_headers(user: User, db, ana):
+    """AC-DSH-24: 13 in-flow header cells; the thumbnail's is empty with sr-only `Imagen`."""
     printer, filament = _catalogs(db)
     _seed(db, _job(printer, filament))
 
     await _open(user)
-    table = _one(user, "job-list")
-    headers = [c.text for c in table.default_slot.children if isinstance(c, ui.label)]
-    assert headers == [
-        messages.HEADER_IMAGE,
-        "Fecha",
-        "Pieza",
-        "Impresora",
-        "Filamento",
-        "Gramos",
-        "Duración",
-        "Estado",
-        "Costo",
-        "2x",
-        "3x",
-        "4x",
-        "Acciones",
+    header = _header_cells(user)
+    assert len(header) == 13
+    assert all(_in_flow(cell) for cell in header)
+    assert [cell.text for cell in header[1:]] == HEADERS
+    image = header[0]
+    assert not isinstance(image, ui.label)  # no visible text of its own
+    (hidden,) = image.default_slot.children
+    assert hidden.text == messages.HEADER_IMAGE == "Imagen"
+    assert "sr-only" in hidden.classes
+
+
+async def test_rows_line_up_with_headers(user: User, db, ana):
+    """AC-DSH-25: 13 cells per row wrapper, the thumbnail first, one wrapper per job."""
+    printer, filament = _catalogs(db)
+    first, second = _seed(
+        db,
+        _job(printer, filament, printed_at=BASE),
+        _job(printer, filament, printed_at=BASE - timedelta(days=1)),
+    )
+
+    await _open(user)
+    rows = [c for c in _cells(_one(user, "job-list")) if "job-row" in c._markers]
+    assert [set(r._markers) for r in rows] == [
+        {"job-row", f"job-{first.id}"},
+        {"job-row", f"job-{second.id}"},
     ]
-    assert "sr-only" in table.default_slot.children[0].classes
+    for row, job in zip(rows, (first, second), strict=True):
+        cells = _cells(row)
+        assert len(cells) == len(_header_cells(user)) == 13
+        assert cells[0] is _one(user, f"job-{job.id}-thumb")
+        assert all(_in_flow(cell) for cell in cells)
+        assert _one(user, f"job-{job.id}-status") in cells[COLUMN["Estado"]].descendants()
+        assert _one(user, f"job-{job.id}-edit") in cells[COLUMN["Acciones"]].descendants()
+    # The list scrolls inside its own container when the window is too narrow (D11).
+    scroll = _one(user, "job-list-scroll")
+    assert scroll._style.get("overflow-x") == "auto"
+    assert _one(user, "job-list") in scroll.default_slot.children
+
+
+async def test_column_alignment_and_wrapping(user: User, db, ana):
+    """AC-DSH-26: numeric columns right, text columns left; no mid-word wrapping rule."""
+    printer, filament = _catalogs(db)
+    failed, _ok = _seed(
+        db,
+        _job(printer, filament, status="FAILED", failure_reason="Se despegó de la cama " * 4),
+        _job(printer, filament, printed_at=BASE - timedelta(days=1)),
+    )
+
+    await _open(user)
+    header = _header_cells(user)
+    rows = [c for c in _cells(_one(user, "job-list")) if "job-row" in c._markers]
+    for name, index in COLUMN.items():
+        if name == "Acciones":
+            continue
+        for cell in [header[index]] + [_cells(row)[index] for row in rows]:
+            right, left = "text-right" in cell.classes, "text-left" in cell.classes
+            assert (right, left) == ((True, False) if name in NUMERIC else (False, True)), name
+    # `—` of the FAILED row is right-aligned like the prices
+    failed_cells = _cells(rows[0])
+    assert [failed_cells[COLUMN[n]].text for n in ("2x", "3x", "4x")] == ["—"] * 3
+    reason = _one(user, f"job-{failed.id}-reason")
+    text_cells = [reason] + [
+        _cells(row)[COLUMN[n]] for row in rows for n in ("Pieza", "Impresora", "Filamento")
+    ]
+    for cell in text_cells:
+        assert not _wraps_anywhere(cell)
+        assert cell._style.get("overflow-wrap") == "break-word"
+    assert all(not _wraps_anywhere(cell) for cell in header)
 
 
 async def test_printer_snapshot_after_rename(user: User, db, ana):
