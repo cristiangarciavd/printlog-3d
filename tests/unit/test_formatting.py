@@ -102,26 +102,27 @@ def test_format_duration_rejects_negative_and_bool():
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        (datetime(2026, 3, 1, 2, 30, tzinfo=UTC), "28/02/2026 23:30"),
-        (datetime(2026, 1, 5, 12, 7, 59, tzinfo=UTC), "05/01/2026 09:07"),
+        (datetime(2026, 3, 1, 2, 30, tzinfo=UTC), "28/02/2026"),  # AC-DSH-08, D22: no time
+        (datetime(2026, 1, 5, 12, 7, 59, tzinfo=UTC), "05/01/2026"),
+        (datetime(2026, 12, 14, 3, 0, tzinfo=UTC), "14/12/2026"),  # a D22 job: local 00:00
     ],
 )
-def test_format_datetime(settings, value, expected):
+def test_format_date(settings, value, expected):
     assert settings.timezone == "America/Argentina/Mendoza"
-    assert formatting.format_datetime(value) == expected
+    assert formatting.format_date(value) == expected
 
 
-def test_format_datetime_uses_the_configured_timezone(settings, monkeypatch):
+def test_format_date_uses_the_configured_timezone(settings, monkeypatch):
     from printlog import config
 
     monkeypatch.setenv("TIMEZONE", "UTC")
     config.get_settings.cache_clear()
-    assert formatting.format_datetime(datetime(2026, 1, 5, 12, 7, tzinfo=UTC)) == "05/01/2026 12:07"
+    assert formatting.format_date(datetime(2026, 3, 1, 2, 30, tzinfo=UTC)) == "01/03/2026"
 
 
-def test_format_datetime_rejects_naive(settings):
+def test_format_date_rejects_naive(settings):
     with pytest.raises(ValueError):
-        formatting.format_datetime(datetime(2026, 1, 5, 12, 7))
+        formatting.format_date(datetime(2026, 1, 5, 12, 7))
 
 
 @pytest.mark.parametrize(

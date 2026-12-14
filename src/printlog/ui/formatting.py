@@ -22,7 +22,7 @@ __all__ = [
     "FAILURE_REASON_PREVIEW_LENGTH",
     "failure_reason_preview",
     "format_ars",
-    "format_datetime",
+    "format_date",
     "format_duration",
     "format_grams",
     "format_int",
@@ -67,14 +67,14 @@ def format_duration(minutes: int) -> str:
     return f"{hours} h {rest} min"
 
 
-def format_datetime(value: datetime) -> str:
-    """`dd/mm/aaaa HH:mm` (24 h) in `TIMEZONE`; a naive datetime raises `ValueError`."""
+def format_date(value: datetime) -> str:
+    """`dd/mm/aaaa` in `TIMEZONE` (D22: no time); a naive datetime raises `ValueError`."""
     if not isinstance(value, datetime):
-        raise TypeError(f"format_datetime expects datetime, got {type(value).__name__}")
+        raise TypeError(f"format_date expects datetime, got {type(value).__name__}")
     if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError("format_datetime expects a timezone-aware datetime")
+        raise ValueError("format_date expects a timezone-aware datetime")
     local = value.astimezone(ZoneInfo(get_settings().timezone))
-    return local.strftime("%d/%m/%Y %H:%M")
+    return local.strftime("%d/%m/%Y")
 
 
 def failure_reason_preview(reason: str) -> str:

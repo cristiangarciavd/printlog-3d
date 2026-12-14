@@ -1,7 +1,7 @@
 """Pure job modal logic (spec §5 *New / Edit Job Modal*, §4.2; `ui/job_form.py`).
 
 AC-JOB-28, 30, 34 (diff part), 35, 37, 38 (defaults), 40, 43; AC-CAT-08, 09,
-18 (selector part).
+18 (selector part); D22 (date only).
 """
 
 from datetime import UTC, datetime
@@ -14,7 +14,6 @@ from printlog.ui import job_form as job_form_module
 from printlog.ui import messages
 from printlog.ui.job_form import (
     NO_VALUE,
-    TIME_ERROR,
     FilamentOption,
     JobForm,
     LoadedJob,
@@ -45,7 +44,6 @@ def _form(**values) -> JobForm:
         grams="27,19",
         minutes="56",
         date="05/12/2026",
-        time="10:00",
     )
     return base.with_values(**values)
 
@@ -110,7 +108,7 @@ def test_new_form_preselects_a_single_active_item():
     # AC-JOB-38: one printer, two filaments
     form = new_form([BAMBU], [PLA, PETG], NOW, TZ)
     assert (form.printer_id, form.filament_id, form.status) == (BAMBU.id, None, "OK")
-    assert (form.date, form.time) == ("05/12/2026", "10:30")
+    assert form.date == "05/12/2026"
     assert form.part_name == form.grams == form.minutes == form.notes == ""
 
 
@@ -124,7 +122,6 @@ def test_form_from_job_shows_stored_values():
         grams="1.500,0",
         minutes="56",
         date="05/12/2026",
-        time="10:00",
         status="FAILED",
         failure_reason="Se despegó",
         notes="n",
@@ -230,7 +227,7 @@ def test_build_job_input_create():
         "grams_used": Decimal("27.2"),
         "print_time_minutes": 56,
         "status": "OK",
-        "printed_at": datetime(2026, 12, 5, 13, 0, tzinfo=UTC),
+        "printed_at": datetime(2026, 12, 5, 3, 0, tzinfo=UTC),  # D22: 05/12/2026 00:00 Mendoza
     }
 
 
@@ -250,7 +247,7 @@ def test_failure_reason_sent_only_while_failed():
 
 def test_all_errors_at_once_parse_errors_first():
     result = build_job_input(
-        _form(part_name=" ", grams="27.32", minutes="0", date="31/02/2026", time="25:00", printer_id=None),
+        _form(part_name=" ", grams="27.32", minutes="0", date="31/02/2026", printer_id=None),
         TZ,
     )
     assert result.payload is None
@@ -260,7 +257,6 @@ def test_all_errors_at_once_parse_errors_first():
         "grams_used": messages.DECIMAL_COMMA,
         "print_time_minutes": "Tiene que ser al menos 1.",
         "printed_at": messages.INVALID_DATE,
-        TIME_ERROR: messages.INVALID_TIME,
     }
 
 
@@ -273,9 +269,9 @@ def test_out_of_range_values_use_the_schema_messages():
 
 
 def test_date_parse_error_blocks_create():
-    result = build_job_input(_form(time=""), TZ)
+    result = build_job_input(_form(date=""), TZ)
     assert result.payload is None
-    assert result.errors == {TIME_ERROR: messages.INVALID_TIME}
+    assert result.errors == {"printed_at": messages.INVALID_DATE}
 
 
 # --- Edit diff ---
@@ -334,12 +330,17 @@ def test_clearing_notes_sends_empty_text():
     assert payload.notes is None  # the schema stores `None` for ""
 
 
-def test_printed_at_only_when_its_texts_change():
-    loaded = _loaded(printed_at=datetime(2026, 12, 5, 13, 0, 42, tzinfo=UTC))
-    assert _diff(form_from_job(loaded, TZ), loaded).payload is None
-    form = form_from_job(loaded, TZ).with_values(time="09:15")
-    assert _diff(form, loaded).payload.model_dump(exclude_unset=True) == {
-        "printed_at": datetime(2026, 12, 5, 12, 15, tzinfo=UTC)
+def test_printed_at_only_when_the_date_text_changes():
+    # D22: stored 2026-03-01T02:30Z = 28/02/2026 23:30 in Mendoza; the date input shows 28/02/2026.
+    loaded = _loaded(printed_at=datetime(2026, 3, 1, 2, 30, tzinfo=UTC))
+    opened = form_from_job(loaded, TZ)
+    assert opened.date == "28/02/2026"
+    assert _diff(opened, loaded).payload is None
+    other = opened.with_values(notes="otra")
+    assert "printed_at" not in _diff(other, loaded).payload.model_fields_set
+    changed = opened.with_values(date="27/02/2026")
+    assert _diff(changed, loaded).payload.model_dump(exclude_unset=True) == {
+        "printed_at": datetime(2026, 2, 27, 3, 0, tzinfo=UTC)
     }
 
 
