@@ -320,7 +320,7 @@ async def test_row_formats(user: User, db, ana, settings):
 
     await _open(user)
     row = _row(user, job.id)
-    for text in ("28/02/2026 23:30", "1.500,0 g", "2 h 15 min", "$ 1.318", "PETG Rojo Printalot"):
+    for text in ("28/02/2026", "1.500,0 g", "2 h 15 min", "$ 1.318", "PETG Rojo Printalot"):
         assert text in row
     await user.should_not_see("nota privada")
 

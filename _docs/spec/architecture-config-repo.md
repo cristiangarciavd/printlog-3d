@@ -22,7 +22,7 @@ Configured via `pydantic-settings` (`.env` / environment variables):
 **Notes on Cost & Timezone Config:**
 * Printer wear per hour (`wear_cost_per_hour`) belongs exclusively to each `Printer` record (not `.env`).
 * Electricity tariff (`kwh_cost`) comes from `.env` in MVP (moving to a UI-editable `settings` table is planned for *After the MVP*).
-* All timestamps are persisted in **UTC** (`DateTime(timezone=True)`), generated in the application via `clock.now()` (not `server_default`), and converted to `TIMEZONE` (`America/Argentina/Mendoza`) when rendered in UI or PDF. A timestamp **read from the database** without timezone information is interpreted as UTC (§1.3 `UTCDateTime`). Visible dates use `dd/mm/aaaa HH:mm` in `TIMEZONE`. Dates entered in the UI (`printed_at`) are interpreted in `TIMEZONE` and converted to UTC. The schemas require an aware `printed_at` (Pydantic `AwareDatetime`); a naive value is a validation error (type `timezone_aware`). The UI always builds an aware value. `printed_at` is truncated to whole minutes (seconds and microseconds dropped) on input (in the schema), before the future-date check. `tzdata` is a runtime dependency so `zoneinfo` works on Windows.
+* All timestamps are persisted in **UTC** (`DateTime(timezone=True)`), generated in the application via `clock.now()` (not `server_default`), and converted to `TIMEZONE` (`America/Argentina/Mendoza`) when rendered in UI or PDF. A timestamp **read from the database** without timezone information is interpreted as UTC (§1.3 `UTCDateTime`). Visible dates use `dd/mm/aaaa` in `TIMEZONE` (decision D22). Dates entered in the UI (`printed_at`) are interpreted as 00:00 local in `TIMEZONE` and converted to UTC. The schemas require an aware `printed_at` (Pydantic `AwareDatetime`); a naive value is a validation error (type `timezone_aware`). The UI always builds an aware value. `printed_at` is truncated to whole minutes (seconds and microseconds dropped) on input (in the schema), before the future-date check. `tzdata` is a runtime dependency so `zoneinfo` works on Windows.
 
 ### 1.3. SQLite ↔ PostgreSQL Portability Rules
 * Use engine-agnostic SQLAlchemy 2.0 types (`Integer`, `String`, `Numeric(10, 1)`, `Boolean`, `DateTime(timezone=True)`, `Text`). Avoid SQLite-specific SQL functions or types.
@@ -113,7 +113,7 @@ printlog-3d/
 │       │   ├── __init__.py
 │       │   ├── auth_guard.py      # middleware + @require_user
 │       │   ├── messages.py        # every Spanish UI text (§5 UI texts) and error message
-│       │   ├── parsing.py         # es-AR number, date and time parsing
+│       │   ├── parsing.py         # es-AR number and date parsing
 │       │   ├── formatting.py      # money, grams, duration, date display; selector labels
 │       │   ├── inflight.py        # in-flight guard
 │       │   ├── layout.py          # header (Trabajos | Catálogos | Salir)

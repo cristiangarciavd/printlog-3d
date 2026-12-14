@@ -66,7 +66,7 @@ def test_preview_equals_saved(db, items, scenario):
     p_opts, f_opts = _options(db, printers, filaments)
     form = new_form(p_opts, f_opts, now, TZ).with_values(
         part_name="Soporte", printer_id=printers[0].id, filament_id=filaments[0].id,
-        grams="27,19", minutes="56", date="05/12/2026", time="10:00",
+        grams="27,19", minutes="56", date="05/12/2026",
     )
     preview = preview_costs(form, None, p_opts, f_opts, kwh)
     created = job_service.create_job(db, build_job_input(form, TZ).payload)
@@ -100,7 +100,7 @@ def test_refresh_preview_equals_saved(db, items):
     p_opts, f_opts = _options(db, printers, filaments)
     form = new_form(p_opts, f_opts, now, TZ).with_values(
         part_name="Soporte", printer_id=printers[0].id, filament_id=filaments[0].id,
-        grams="27,19", minutes="56", date="05/12/2026", time="10:00",
+        grams="27,19", minutes="56", date="05/12/2026",
     )
     created = job_service.create_job(db, build_job_input(form, TZ).payload)
     filament_service.update_filament(db, filaments[0].id, FilamentUpdate(price_per_kg=30000))

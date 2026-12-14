@@ -1,6 +1,6 @@
 Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 
-## F10. es-AR number, date and time input — §5
+## F10. es-AR number and date input — §5
 
 | ID | Task | Given | When | Then | Ref |
 | --- | --- | --- | --- | --- | --- |
@@ -11,6 +11,6 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-PRS-05 | M3.5a | Grams input | `1.234` / `0.850` | Read as `1234` / `850`; helper adds *"¿Quisiste decir 1,234?"* / *"¿Quisiste decir 0,850?"*; saving allowed | §5 |
 | AC-PRS-06 | M3.5a | Minutes input | `135` | Helper `= 2 h 15 min` | §5 |
 | AC-PRS-07 | M2.2 | Watts input | `-5` | Parsed as `-5`; the schema's range error is shown inline in Spanish | §5 |
-| AC-PRS-08 | M3.5a | Date / time inputs | `31/02/2026` / `25:00` | *"Ingresá una fecha válida (dd/mm/aaaa)."* / *"Ingresá una hora válida (HH:mm)."*; no save | §5 |
+| AC-PRS-08 *(D22)* | M3.5a, #69 | Date input | `31/02/2026` | *"Ingresá una fecha válida (dd/mm/aaaa)."*; no save (no time input since D22) | §5 |
 | AC-PRS-09 | M2.2 | Any numeric input | `27.3x`, `1.5a` | *"Ingresá un número válido."* (wins over the dot hint) | §5 |
 | AC-PRS-10 | M4.2 | Quote quantity input | `1,5` | Invalid (`parse_int()` rejects `,`) | §5 |

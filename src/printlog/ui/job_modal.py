@@ -14,7 +14,7 @@ The modal is guarded by `guard_unsaved_changes()` (D17). In the edit modal
 the create modal keeps it enabled.
 
 Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
-`job-filament_id`, `job-grams`, `job-minutes`, `job-date`, `job-time`,
+`job-filament_id`, `job-grams`, `job-minutes`, `job-date` (date only, D22),
 `job-status`, `job-failure_reason`, `job-notes`), the helpers
 (`job-grams-helper`, `job-grams-hint`, `job-minutes-helper`), the preview
 (`job-preview-cost`, `job-preview-2x` / `3x` / `4x`, `job-preview-hint`),
@@ -61,7 +61,6 @@ from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_form import (
     OK,
     STATUS_OPTIONS,
-    TIME_ERROR,
     FAILED,
     FilamentOption,
     JobForm,
@@ -157,7 +156,6 @@ class JobModal:
         self.opened = JobForm()
         self.printers: list[PrinterOption] = []
         self.filaments: list[FilamentOption] = []
-        self._printed_at_error = False
         self._placeholders: dict[ui.select, str] = {}
         self._build()
 
@@ -208,17 +206,9 @@ class JobModal:
         self.grams.on_value_change(lambda: self._on_change(self.grams))
         self.minutes.on_value_change(lambda: self._on_change(self.minutes))
         with ui.row().classes("w-full no-wrap gap-4"):
-            self.date = self._picker_input(
-                messages.JOB_DATE, "job-date", "event", lambda: ui.date(mask="DD/MM/YYYY")
-            )
-            self.time = self._picker_input(
-                messages.JOB_TIME,
-                "job-time",
-                "schedule",
-                lambda: ui.time(mask="HH:mm").props("format24h"),
-            )
-        self.date.on_value_change(lambda: self._on_date_time_change(self.date))
-        self.time.on_value_change(lambda: self._on_date_time_change(self.time))
+            self.date = self._date_input()
+            ui.element("div").classes("col")  # keeps the date input as wide as grams
+        self.date.on_value_change(lambda: self._on_change(self.date))
         ui.label(messages.HEADER_STATUS).classes("text-caption text-grey-8")
         self.status = ui.toggle(STATUS_OPTIONS, value=OK).mark("job-status")
         self.status.on_value_change(self._on_status_change)
@@ -237,14 +227,13 @@ class JobModal:
         select.on_value_change(lambda: self._on_change(select))
         return select
 
-    def _picker_input(
-        self, label: str, marker: str, icon: str, picker: Callable[[], Any]
-    ) -> ui.input:
-        with ui.input(label).classes("col").mark(marker) as field:
+    def _date_input(self) -> ui.input:
+        """`Fecha de impresión`: `dd/mm/aaaa` text with a date picker (Quasar mask `DD/MM/YYYY`)."""
+        with ui.input(messages.JOB_DATE).classes("col").mark("job-date") as field:
             with ui.menu().props("no-parent-event") as menu:
-                picker().bind_value(field)
+                ui.date(mask="DD/MM/YYYY").bind_value(field)
             with field.add_slot("append"):
-                ui.icon(icon).classes("cursor-pointer").on("click", menu.open)
+                ui.icon("event").classes("cursor-pointer").on("click", menu.open)
         return field
 
     def _build_refresh(self) -> None:
@@ -277,7 +266,6 @@ class JobModal:
             "grams_used": self.grams,
             "print_time_minutes": self.minutes,
             "printed_at": self.date,
-            TIME_ERROR: self.time,
             "failure_reason": self.reason,
             "notes": self.notes,
         }
@@ -291,14 +279,13 @@ class JobModal:
             grams=self.grams.value or "",
             minutes=self.minutes.value or "",
             date=self.date.value or "",
-            time=self.time.value or "",
             status=self.status.value or OK,
             failure_reason=self.reason.value or "",
             notes=self.notes.value or "",
         )
 
     def is_dirty(self) -> bool:
-        """Any text, selector, status or date/time differs from its opening value,
+        """Any text, selector, status or the date differs from its opening value,
         or an image is pending, or **Quitar imagen** is pending, or
         **Recalcular con precios actuales** is checked (D17, D15)."""
         return (
@@ -331,18 +318,14 @@ class JobModal:
         self.grams.value = form.grams
         self.minutes.value = form.minutes
         self.date.value = form.date
-        self.time.value = form.time
         self.status.value = form.status
         self.reason.value = form.failure_reason
         self.notes.value = form.notes
 
     def show_errors(self, errors: dict[str, str]) -> None:
-        """Each message under its input; the time input gets the error state with any date error."""
+        """Each message under its input (any `printed_at` error under the date input)."""
         for key, element in self._error_inputs().items():
             element.error = errors.get(key)
-        if TIME_ERROR not in errors and "printed_at" in errors:
-            self.time.error = ""
-        self._printed_at_error = "printed_at" in errors and TIME_ERROR not in errors
 
     # --- Change handlers (not mutating) ---
 
@@ -355,13 +338,6 @@ class JobModal:
         self.minutes_helper.text = minutes_helper(self.minutes.value or "")
         self.refresh_preview()
         self._sync_save_button()
-
-    def _on_date_time_change(self, element: ui.input) -> None:
-        if self._printed_at_error:  # one `printed_at` error shown on both inputs
-            self.date.error = None
-            self.time.error = None
-            self._printed_at_error = False
-        self._on_change(element)
 
     def _on_status_change(self) -> None:
         self.reason.set_visibility(self.status.value == FAILED)
