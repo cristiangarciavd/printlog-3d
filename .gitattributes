@@ -1,1 +1,3 @@
 * text=auto
+# Bundled DejaVu fonts and license: keep the release bytes unchanged.
+src/printlog/assets/fonts/* -text

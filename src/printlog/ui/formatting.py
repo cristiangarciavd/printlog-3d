@@ -1,8 +1,9 @@
 """es-AR display formats and the selector label builder (spec §5).
 
 Pure functions: no NiceGUI import and no OS locale, so services' tests can
-import them without a UI. Money is `services.pricing.format_ars`, re-exported
-here; `ui/` has no second currency formatter.
+import them without a UI. Money and whole numbers are
+`services.pricing.format_ars` and `format_int`, re-exported here; `ui/` has no
+second formatter for them.
 """
 
 import re
@@ -13,7 +14,7 @@ from decimal import ROUND_CEILING, Decimal, localcontext
 from zoneinfo import ZoneInfo
 
 from printlog.config import get_settings
-from printlog.services.pricing import format_ars
+from printlog.services.pricing import format_ars, format_int
 from printlog.services.sorting import sort_key
 from printlog.ui import messages
 
@@ -33,19 +34,6 @@ _ELLIPSIS = "\u2026"
 _WHITESPACE = re.compile(r"\s+")
 
 
-def _thousands(digits: int) -> str:
-    """A non-negative `int` with `.` as the thousands separator."""
-    return f"{digits:,}".replace(",", ".")
-
-
-def format_int(n: int) -> str:
-    """Whole number with `.` thousands, no decimals: `1500` -> `"1.500"`."""
-    if isinstance(n, bool) or not isinstance(n, int):
-        raise TypeError(f"format_int expects int, got {type(n).__name__}")
-    sign = "-" if n < 0 else ""
-    return sign + _thousands(abs(n))
-
-
 def format_grams(value: Decimal | int) -> str:
     """One decimal, `,` decimal, `.` thousands, `" g"`: `Decimal("1500")` -> `"1.500,0 g"`.
 
@@ -62,7 +50,7 @@ def format_grams(value: Decimal | int) -> str:
         tenths = int(value.quantize(Decimal("0.1"), rounding=ROUND_CEILING) * 10)
     sign = "-" if tenths < 0 else ""
     whole, tenth = divmod(abs(tenths), 10)
-    return f"{sign}{_thousands(whole)},{tenth} g"
+    return f"{sign}{format_int(whole)},{tenth} g"
 
 
 def format_duration(minutes: int) -> str:

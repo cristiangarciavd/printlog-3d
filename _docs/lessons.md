@@ -90,3 +90,15 @@
   the decoded path.
 - **Test it:** an over-long digit id and a percent-encoded path, both checked
   against the real response and `caplog`.
+
+## fpdf2 missing glyphs (M4.1, 2026-12-13)
+
+- **Checked:** fpdf2 2.9.0 (with fonttools 4.69.1). A character the loaded
+  TTF lacks does not raise: it is not drawn, and `fpdf.output` logs a
+  `WARNING` naming the characters. So no characters are removed before
+  writing; `pdf_generator.py` sets the `fpdf` logger to `ERROR` at import.
+- **Count:** the service reads `pdf.fonts["dejavu"].cmap` (and `"dejavuB"`
+  for bold text), the `TTFFont.cmap` dict `{code point: glyph name}`, and
+  counts the distinct code points of the drawn text that are not keys.
+- **Re-check on upgrade:** both behaviours are version-specific; the
+  AC-LOG-04 / -05 tests fail if either changes.
