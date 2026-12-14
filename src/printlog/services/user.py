@@ -1,18 +1,24 @@
 """User management (spec §1.1 *Authentication & Session Model*).
 
 The CLI, first-run seeding and the UI tests all create users through
-`create_user()`. Error messages are English and never contain the
-username or the password.
+`create_user()`; the `/account` page (D25) calls `rename_user()` and
+`change_password()`. Error messages are English and never contain the
+username or the password; logs carry the user id only.
 """
 
+import logging
 import re
 
 from argon2 import PasswordHasher
+from argon2.exceptions import Argon2Error, InvalidHashError
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from printlog.models import User
 from printlog.services import clock
+
+logger = logging.getLogger(__name__)
 
 USERNAME_PATTERN = re.compile(r"[a-z0-9._-]{3,50}")
 MIN_PASSWORD_LENGTH = 10
@@ -44,6 +50,11 @@ class UserExistsError(UserError):
 class UserNotFoundError(UserError):
     def __init__(self) -> None:
         super().__init__("No user with that username exists")
+
+
+class WrongPasswordError(UserError):
+    def __init__(self) -> None:
+        super().__init__("The current password is not correct")
 
 
 def normalize_username(username: str) -> str:
@@ -97,3 +108,55 @@ def set_password(db: Session, username: str, password: str) -> User:
     user.token_version += 1
     db.commit()
     return user
+
+
+def _get_user(db: Session, user_id: int) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise UserNotFoundError()
+    return user
+
+
+def rename_user(db: Session, user_id: int, new_username: str) -> bool:
+    """Store a new username (same rules as the CLI) and commit; `False` if it is unchanged.
+
+    Sessions are keyed by `user_id`, so every session stays valid. A name taken
+    by another user (any case, also under a race on the unique constraint)
+    raises `UserExistsError`.
+    """
+    normalized = normalize_username(new_username)
+    user = _get_user(db, user_id)
+    if user.username == normalized:
+        return False
+    other = get_by_username(db, normalized)
+    if other is not None and other.id != user.id:
+        raise UserExistsError()
+    user.username = normalized
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise UserExistsError() from None
+    logger.info("Renamed user %s", user_id)
+    return True
+
+
+def change_password(db: Session, user_id: int, current: str, new: str) -> int:
+    """Check `current`, store a hash of `new`, increment `token_version`, commit.
+
+    Returns the new `token_version`, so the caller keeps its own session; every
+    other session of the user is revoked. Passwords are never trimmed; `new`
+    may equal `current`. Blocking (argon2): run it off the event loop.
+    """
+    check_password(new)
+    user = _get_user(db, user_id)
+    try:
+        password_hasher.verify(user.hashed_password, current)
+    except (Argon2Error, InvalidHashError):
+        logger.info("Password change refused for user %s: wrong current password", user_id)
+        raise WrongPasswordError() from None
+    user.hashed_password = password_hasher.hash(new)
+    user.token_version += 1
+    db.commit()
+    logger.info("Changed password of user %s", user_id)
+    return user.token_version
