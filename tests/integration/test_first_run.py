@@ -173,7 +173,7 @@ def test_env_example_content():
     text = (config.default_home() / ".env.example").read_text(encoding="utf-8")
     for name in (
         "DATABASE_URL", "HOST", "PORT", "SESSION_EXPIRE_MINUTES", "UPLOAD_DIR",
-        "DEFAULT_KWH_COST", "BUSINESS_NAME", "TIMEZONE",
+        "DEFAULT_KWH_COST", "BUSINESS_NAME", "TIMEZONE", "ALLOW_SIGNUP",
     ):
         assert f"{name}=" in text
     for name in (*SECRETS, "PRINTLOG_ADMIN_USER", "PRINTLOG_PASSWORD"):
@@ -181,6 +181,9 @@ def test_env_example_content():
         assert f"\n{name}=" not in text
     assert "secrets.token_urlsafe(32)" in text
     assert "0.0.0.0" in text
+    # AC-CFG-15: the sign-up warning sits next to the setting (D7)
+    signup = text[: text.index("# ALLOW_SIGNUP=true")].rsplit("# ---", 1)[1]
+    assert "HOST=0.0.0.0" in signup and "ALLOW_SIGNUP=false" in signup
 
 
 # --- Validation: exit 1, one line, `.env` unchanged ---
@@ -217,7 +220,11 @@ def test_short_storage_secret_with_missing_secret_key(fresh_home, monkeypatch, c
 
 
 @pytest.mark.parametrize(
-    ("name", "value"), [("TIMEZONE", "Mars/Base"), ("PORT", "0"), ("SESSION_EXPIRE_MINUTES", "0")]
+    ("name", "value"),
+    [
+        ("TIMEZONE", "Mars/Base"), ("PORT", "0"), ("SESSION_EXPIRE_MINUTES", "0"),
+        ("ALLOW_SIGNUP", "maybe"),  # AC-CFG-15
+    ],
 )
 def test_invalid_setting_exits(fresh_home, monkeypatch, capsys, name, value):
     monkeypatch.setenv(name, value)

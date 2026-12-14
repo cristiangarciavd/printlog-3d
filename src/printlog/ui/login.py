@@ -6,6 +6,7 @@ from nicegui import app as nicegui_app
 from nicegui import run, ui
 from starlette.responses import RedirectResponse
 
+from printlog.config import get_settings
 from printlog.database import db_session
 from printlog.services import auth as auth_service
 from printlog.ui import messages
@@ -14,6 +15,7 @@ from printlog.ui.auth_guard import check_current_session
 logger = logging.getLogger(__name__)
 
 HOME_PATH = "/"
+SIGNUP_PATH = "/signup"
 
 
 def login_session_values(username: str, password: str) -> dict[str, object] | None:
@@ -51,4 +53,6 @@ async def login_page() -> RedirectResponse | None:
         username.on("keydown.enter", submit)
         password.on("keydown.enter", submit)
         ui.button(messages.LOGIN_BUTTON, on_click=submit).classes("w-full")
+        if get_settings().allow_signup:  # D25
+            ui.link(messages.SIGNUP_LINK, SIGNUP_PATH).mark("login-signup-link")
     return None

@@ -29,7 +29,7 @@ from printlog.ui import messages
 logger = logging.getLogger(__name__)
 
 LOGIN_PATH = "/login"
-PUBLIC_PREFIXES = ("/login", "/api/", "/favicon.ico", "/_nicegui")
+PUBLIC_PREFIXES = ("/login", "/signup", "/api/", "/favicon.ico", "/_nicegui")
 SESSION_KEYS = ("user_id", "token_version", "login_at")
 
 P = ParamSpec("P")

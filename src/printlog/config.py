@@ -57,6 +57,8 @@ class Settings(BaseSettings):
         "3D Print Studio"
     )
     timezone: str = "America/Argentina/Mendoza"
+    # D25: **Crear usuario** on `/login` and the public `/signup` page.
+    allow_signup: bool = True
 
     @field_validator("timezone")
     @classmethod
