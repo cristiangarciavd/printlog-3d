@@ -63,3 +63,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Owner decision, job date (decided 2026-12-14)
 
 - **D22 — Job date only, no time:** a job records only a date. The job modal has one date input (`dd/mm/aaaa`, date picker) and no time input; the job list shows `dd/mm/aaaa`. Storage is unchanged and needs no migration: the UI sends the chosen date as 00:00 local in `TIMEZONE` (`zoneinfo`, `fold=0`), so today is never "in the future" and the service's `printed_at > now` check means "a date after today". An edit that does not change the date text does not send `printed_at`, so older jobs keep their stored time (no longer shown). Sort order stays `printed_at DESC, id DESC`. The quote PDF `Fecha` is the generation date and does not change. Tracked in #69 (M4).
+
+## Owner decision, user section and sign-up (decided 2026-12-14)
+
+- **D25 — User section and sign-up (MVP):** after login, a **Mi cuenta** page (`/account`) where the logged-in user changes their own username and password; and creating a user from the login page behind `ALLOW_SIGNUP` (default `true`). Grooming choices: the editable user data is the username only (no display name or email, which would need a migration); a password change requires the current password, increments `token_version` (every other session of that user is logged out) and keeps the current session; a rename keeps every session (sessions are keyed by `user_id`); no rate limit or lockout (D7). Still a single role, and no management of other users. Tracked in #74 (`/account`) and #77 (sign-up).

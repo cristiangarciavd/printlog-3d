@@ -1,6 +1,6 @@
 """The auth middleware through the module-level app (spec §7 *Middleware*).
 
-AC-AUTH-05, 06, 13, 18; with UI test (1), AC-UIT-07.
+AC-AUTH-05, 06, 13, 18; AC-USR-01 (`/account`); with UI test (1), AC-UIT-07.
 """
 
 import pytest
@@ -8,7 +8,7 @@ import pytest
 from printlog.ui import messages
 
 
-@pytest.mark.parametrize("path", ["/", "/catalogs"])
+@pytest.mark.parametrize("path", ["/", "/catalogs", "/account"])
 def test_pages_without_session_redirect_to_login(client, path):
     # AC-AUTH-05
     response = client.get(path, follow_redirects=False)

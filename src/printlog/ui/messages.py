@@ -105,7 +105,26 @@ SESSION_EXPIRED = "Tu sesión expiró. Volvé a ingresar."
 # --- Header (every authenticated page) ---
 NAV_JOBS = "Trabajos"
 NAV_CATALOGS = "Catálogos"
+NAV_ACCOUNT = "Mi cuenta"
 NAV_LOGOUT = "Salir"
+
+# --- /account (D25; the title is `NAV_ACCOUNT`, "Mi cuenta") ---
+ACCOUNT_CURRENT_USER = "Usuario actual: {username}"
+ACCOUNT_USERNAME_SECTION = "Usuario"
+ACCOUNT_USERNAME = "Nombre de usuario"
+SAVE_USERNAME = "Guardar usuario"
+ACCOUNT_PASSWORD_SECTION = "Contraseña"
+CURRENT_PASSWORD = "Contraseña actual"
+NEW_PASSWORD = "Nueva contraseña"
+REPEAT_PASSWORD = "Repetir nueva contraseña"
+CHANGE_PASSWORD = "Cambiar contraseña"
+USERNAME_SAVED = "Usuario actualizado."
+PASSWORD_CHANGED = "Contraseña cambiada."
+INVALID_USERNAME = "Usá de 3 a 50 caracteres: letras, números, punto, guion o guion bajo."
+USERNAME_TAKEN = "Ese nombre de usuario ya existe."
+WRONG_CURRENT_PASSWORD = "La contraseña actual no es correcta."
+PASSWORD_TOO_SHORT = "Mínimo 10 caracteres."
+PASSWORDS_DIFFER = "Las contraseñas no coinciden."
 
 # --- Catalog status (selector suffix, catalog badge) ---
 INACTIVE = "inactivo"

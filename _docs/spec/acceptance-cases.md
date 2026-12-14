@@ -44,3 +44,4 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F15 | Repository, process & tracker (M0.1, M4.2) | [`acceptance/f15-repo-process-tracker.md`](acceptance/f15-repo-process-tracker.md) | `AC-DOC-01` to `AC-DOC-15` (15) |
 | F16 | Logging & privacy | [`acceptance/f16-logging-privacy.md`](acceptance/f16-logging-privacy.md) | `AC-LOG-01` to `AC-LOG-07` (7) |
 | F17 | Data layer, models & migration | [`acceptance/f17-data-layer.md`](acceptance/f17-data-layer.md) | `AC-DB-01` to `AC-DB-09` (9) |
+| F18 | User account in the UI (decision D25) | [`acceptance/f18-users-ui.md`](acceptance/f18-users-ui.md) | `AC-USR-01` to `AC-USR-14` (14) |
