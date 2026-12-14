@@ -1,4 +1,4 @@
-"""Job costs, snapshots, quote math and the ARS formatter (spec §4.1-§4.4).
+"""Job costs, snapshots, quote math and the es-AR number formatters (spec §4.1-§4.4).
 
 This module is the only implementation of the cost and snapshot rules: the
 job service's save path and the UI live preview both call
@@ -163,4 +163,16 @@ def format_ars(amount: int) -> str:
         raise TypeError(f"format_ars expects int, got {type(amount).__name__}")
     if amount < 0:
         raise ValueError("format_ars expects a non-negative amount")
-    return "$ " + f"{amount:,}".replace(",", ".")
+    return "$ " + format_int(amount)
+
+
+def format_int(n: int) -> str:
+    """Whole number with `.` thousands, no decimals: `1500` -> `"1.500"`.
+
+    Pure Python, no OS locale. Used by the quote PDF (`Cantidad`) and, through
+    `ui/formatting.py`, by the UI.
+    """
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise TypeError(f"format_int expects int, got {type(n).__name__}")
+    sign = "-" if n < 0 else ""
+    return sign + f"{abs(n):,}".replace(",", ".")
