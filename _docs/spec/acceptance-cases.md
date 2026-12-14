@@ -27,7 +27,7 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 
 | Feature | Name | File | Cases |
 | --- | --- | --- | --- |
-| F1 | Startup & configuration | [`acceptance/f01-startup-config.md`](acceptance/f01-startup-config.md) | `AC-CFG-01` to `AC-CFG-14` (14) |
+| F1 | Startup & configuration | [`acceptance/f01-startup-config.md`](acceptance/f01-startup-config.md) | `AC-CFG-01` to `AC-CFG-15` (15) |
 | F2 | CLI user management | [`acceptance/f02-cli-users.md`](acceptance/f02-cli-users.md) | `AC-CLI-01` to `AC-CLI-15` (15) |
 | F3 | Login, session & access | [`acceptance/f03-login-session.md`](acceptance/f03-login-session.md) | `AC-AUTH-01` to `AC-AUTH-18` (18) |
 | F4 | Catalogs: printers & filaments | [`acceptance/f04-catalogs.md`](acceptance/f04-catalogs.md) | `AC-CAT-01` to `AC-CAT-29` (29) |
@@ -44,4 +44,4 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F15 | Repository, process & tracker (M0.1, M4.2) | [`acceptance/f15-repo-process-tracker.md`](acceptance/f15-repo-process-tracker.md) | `AC-DOC-01` to `AC-DOC-15` (15) |
 | F16 | Logging & privacy | [`acceptance/f16-logging-privacy.md`](acceptance/f16-logging-privacy.md) | `AC-LOG-01` to `AC-LOG-07` (7) |
 | F17 | Data layer, models & migration | [`acceptance/f17-data-layer.md`](acceptance/f17-data-layer.md) | `AC-DB-01` to `AC-DB-09` (9) |
-| F18 | User account in the UI (decision D25) | [`acceptance/f18-users-ui.md`](acceptance/f18-users-ui.md) | `AC-USR-01` to `AC-USR-14` (14) |
+| F18 | User account in the UI (decision D25) | [`acceptance/f18-users-ui.md`](acceptance/f18-users-ui.md) | `AC-USR-01` to `AC-USR-23` (23) |

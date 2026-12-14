@@ -107,4 +107,4 @@ def test_require_user_keeps_the_handler_name():
 
 
 def test_public_prefixes():
-    assert auth_guard.PUBLIC_PREFIXES == ("/login", "/api/", "/favicon.ico", "/_nicegui")
+    assert auth_guard.PUBLIC_PREFIXES == ("/login", "/signup", "/api/", "/favicon.ico", "/_nicegui")

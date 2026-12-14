@@ -251,3 +251,11 @@ def test_cli_does_not_import_nicegui(cli_env):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False"
+
+
+def test_create_admin_with_signup_off(cli_env, monkeypatch, capsys):
+    # AC-USR-22: the CLI does not depend on ALLOW_SIGNUP
+    monkeypatch.setenv("ALLOW_SIGNUP", "false")
+    code, out, _ = _create(capsys, monkeypatch)
+    assert (code, out) == (0, 'User "ana" created.\n')
+    assert _verifies(cli_env, "ana", PASSWORD)

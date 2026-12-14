@@ -15,6 +15,7 @@ Configured via `pydantic-settings` (`.env` / environment variables):
 * `DEFAULT_KWH_COST` (default `150`; integer ARS, decimals rounded up; `0`–`10000`, validated whenever settings load)
 * `BUSINESS_NAME` (default `"3D Print Studio"`; trimmed, `1`–`100` characters, validated whenever settings load; included at its maximum length in the single-page PDF test, §4.4)
 * `TIMEZONE` (default `"America/Argentina/Mendoza"`; validated whenever settings load)
+* `ALLOW_SIGNUP` (default `true`; pydantic bool: `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, case-insensitive; validated whenever settings load). Shows **Crear usuario** on `/login` and enables `/signup` (decision D25, §1.1 *Self-registration*). `.env.example` warns that with `HOST=0.0.0.0` anyone on the network could create a user, so it must be set to `false` before exposing the app (D7).
 * `PRINTLOG_ADMIN_USER`, `PRINTLOG_PASSWORD` (optional; first-run admin seeding and CLI password input; read **only from the process environment**, never from `.env`, so no plaintext admin password stays on disk; see §1.1)
 
 `.env.example` documents how to generate secrets: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.

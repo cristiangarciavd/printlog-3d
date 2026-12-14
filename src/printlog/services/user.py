@@ -1,7 +1,7 @@
 """User management (spec §1.1 *Authentication & Session Model*).
 
-The CLI, first-run seeding and the UI tests all create users through
-`create_user()`; the `/account` page (D25) calls `rename_user()` and
+The CLI, first-run seeding, the `/signup` page (D25) and the UI tests all
+create users through `create_user()`; the `/account` page (D25) calls `rename_user()` and
 `change_password()`. Error messages are English and never contain the
 username or the password; logs carry the user id only.
 """
@@ -81,7 +81,11 @@ def has_users(db: Session) -> bool:
 
 
 def create_user(db: Session, username: str, password: str) -> User:
-    """Create a user with an argon2 hash and `token_version = 0`, and commit."""
+    """Create a user with an argon2 hash and `token_version = 0`, and commit.
+
+    A name taken by another user (any case, also under a race on the unique
+    constraint) raises `UserExistsError`. Blocking (argon2).
+    """
     normalized = normalize_username(username)
     check_password(password)
     if get_by_username(db, normalized) is not None:
@@ -93,7 +97,11 @@ def create_user(db: Session, username: str, password: str) -> User:
         created_at=clock.now(),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # another session created the same name meanwhile
+        db.rollback()
+        raise UserExistsError() from None
     return user
 
 

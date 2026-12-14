@@ -101,6 +101,14 @@ LOGIN_PASSWORD = "Contraseña"
 LOGIN_BUTTON = "Ingresar"
 LOGIN_FAILED = "Usuario o contraseña incorrectos."
 SESSION_EXPIRED = "Tu sesión expiró. Volvé a ingresar."
+SIGNUP_LINK = "Crear usuario"
+
+# --- /signup (D25; behind ALLOW_SIGNUP; the inputs reuse LOGIN_USERNAME / LOGIN_PASSWORD) ---
+SIGNUP_TITLE = "Crear usuario"
+SIGNUP_REPEAT_PASSWORD = "Repetir contraseña"
+SIGNUP_BUTTON = "Crear usuario"
+SIGNUP_LOGIN_LINK = "Ingresar"
+USER_CREATED = "Usuario creado."
 
 # --- Header (every authenticated page) ---
 NAV_JOBS = "Trabajos"

@@ -212,3 +212,27 @@ def test_cli_then_web_run(fresh_home, monkeypatch, caplog):
     assert (fresh_home / ".env").exists()
     assert [u.username for u in _users(fresh_home)] == [ADMIN]
     assert _seed_warnings(caplog) == []
+
+
+# --- ALLOW_SIGNUP (D25) ---
+
+
+@pytest.mark.parametrize(("value", "mentions_signup"), [(None, True), ("true", True), ("false", False)])
+def test_hint_mentions_signup_only_when_on(fresh_home, monkeypatch, caplog, value, mentions_signup):
+    # AC-USR-23
+    if value is not None:
+        monkeypatch.setenv("ALLOW_SIGNUP", value)
+    entry.bootstrap()
+    [warning] = _seed_warnings(caplog)
+    assert HINT in warning
+    assert ("/signup" in warning) is mentions_signup
+
+
+def test_seeding_with_signup_off(fresh_home, monkeypatch, caplog):
+    # AC-USR-22: the D6 seed does not depend on ALLOW_SIGNUP
+    monkeypatch.setenv("ALLOW_SIGNUP", "false")
+    monkeypatch.setenv("PRINTLOG_ADMIN_USER", ADMIN)
+    monkeypatch.setenv("PRINTLOG_PASSWORD", PASSWORD)
+    entry.bootstrap()
+    assert [u.username for u in _users(fresh_home)] == [ADMIN]
+    assert _seed_warnings(caplog) == []
