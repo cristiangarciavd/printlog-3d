@@ -200,6 +200,9 @@ HEADER_COST = "Costo"
 HEADER_2X = "2x"
 HEADER_3X = "3x"
 HEADER_4X = "4x"
+# Column picker (D24): the gear's tooltip / `aria-label` and the reset button
+COLUMNS = "Columnas"
+RESET_COLUMNS = "Restablecer columnas"
 # States and the list-limit note
 NO_ACTIVE_CATALOG = "Necesitás al menos una impresora y un filamento activos."
 NO_JOBS = "Todavía no registraste impresiones."

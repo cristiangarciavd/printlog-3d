@@ -43,6 +43,11 @@ disabled; the guard holds no button, the row's current one is looked up),
 `@require_user`, and `_recalculate_job()` in `run.io_bound`. A
 success reloads the list keeping the filter; the notify says whether the job
 was written.
+
+The gear **Columnas** (D24) at the right end of the toolbar hides or shows
+columns: a hidden column has no header, cell or grid track. The choice is per
+user in `app.storage.general` (`ui/column_prefs.py`); changing it is not
+mutating and re-renders the last loaded list without reading the database.
 """
 
 import base64
@@ -50,6 +55,7 @@ import logging
 from datetime import datetime
 from pathlib import PurePosixPath
 
+from nicegui import app as nicegui_app
 from nicegui import run, ui
 
 from printlog.database import db_session
@@ -60,8 +66,8 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.errors import NotFoundError
-from printlog.ui import layout, messages
-from printlog.ui.auth_guard import require_user
+from printlog.ui import column_prefs, layout, messages
+from printlog.ui.auth_guard import parse_session, require_user
 from printlog.ui.catalogs import CATALOGS_PATH
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_modal import JobModal
@@ -111,52 +117,9 @@ _TEXT_STYLE = "overflow-wrap: break-word; word-break: normal; max-width: 16rem"
 _LEFT = "whitespace-nowrap text-left"
 _NUMBER = "whitespace-nowrap text-right"
 
-# Thumbnail, Fecha, Pieza, Impresora, Filamento, Gramos, Duración, Estado,
-# Costo, 2x, 3x, 4x, Acciones. Text columns share the free width (`fr`) but
-# never shrink below their longest word (`min-content`); the other columns
-# are as wide as their widest value or header (`auto`), so the table fits at
-# 1280 px (D11); a narrower window scrolls inside the list's container.
-_GRID_TEMPLATE = " ".join(
-    [
-        "48px",
-        "auto",
-        "minmax(min-content, 2fr)",
-        "minmax(min-content, 1.5fr)",
-        "minmax(min-content, 2fr)",
-        "auto",
-        "auto",
-        "minmax(min-content, 1.5fr)",
-        "auto",
-        "auto",
-        "auto",
-        "auto",
-        "auto",
-    ]
-)
-_HEADERS = (
-    messages.HEADER_DATE,
-    messages.HEADER_PART,
-    messages.HEADER_PRINTER,
-    messages.HEADER_FILAMENT,
-    messages.HEADER_GRAMS,
-    messages.HEADER_DURATION,
-    messages.HEADER_STATUS,
-    messages.HEADER_COST,
-    messages.HEADER_2X,
-    messages.HEADER_3X,
-    messages.HEADER_4X,
-    messages.HEADER_ACTIONS,
-)
-_NUMERIC_HEADERS = frozenset(
-    {
-        messages.HEADER_GRAMS,
-        messages.HEADER_DURATION,
-        messages.HEADER_COST,
-        messages.HEADER_2X,
-        messages.HEADER_3X,
-        messages.HEADER_4X,
-    }
-)
+# The columns, their grid tracks and which ones the user may hide (D24) are
+# in `ui/column_prefs.py`; a hidden column has no header, cell or track.
+
 
 def thumbnail_src(job: PrintJob, now: datetime) -> str:
     """Signed URL of the job's image (`v` = stem of `image_path`), else the placeholder."""
@@ -229,6 +192,13 @@ class Dashboard:
         self.row_recalculate_guards: dict[int, InFlightGuard] = {}
         self.row_recalculate_buttons: dict[int, ui.button] = {}
         self._build_recalculate_dialog()
+        session = parse_session(dict(nicegui_app.storage.user))
+        self.user_id = None if session is None else session.user_id
+        self.hidden = (
+            frozenset() if self.user_id is None else column_prefs.load_hidden(self.user_id)
+        )
+        self.column_checks: dict[str, ui.checkbox] = {}
+        self.loaded: tuple[bool, list[PrintJob], int, int] | None = None
         ui.label(messages.NAV_JOBS).classes("text-h5")
         with ui.row().classes("w-full items-center gap-4"):
             ui.toggle(FILTER_OPTIONS, value=ALL, on_change=self._on_filter).mark("status-filter")
@@ -237,6 +207,7 @@ class Dashboard:
             ).props("outline").mark("recalculate-all")
             ui.space()
             self._new_job_button("new-job")
+            self._column_picker()
         self.content = ui.column().classes("w-full gap-4").mark("job-content")
         self.render(*self.load())
 
@@ -374,6 +345,49 @@ class Dashboard:
             message = messages.JOB_PRICES_UPDATED if written else messages.JOB_ALREADY_CURRENT
             ui.notify(message, type="positive")
 
+    def _column_picker(self) -> None:
+        """The gear (D24): one checkbox per hideable column and **Restablecer columnas**.
+
+        Not mutating (§5 *Mutating handlers*): no `@require_user`, no guard, no
+        database access; the list is re-rendered from the last load. The menu
+        stays open across checkbox clicks (only a `ui.menu_item` closes it).
+        """
+        gear = ui.button(icon="settings").props("flat round").tooltip(messages.COLUMNS)
+        gear.props["aria-label"] = messages.COLUMNS
+        gear.mark("job-columns")
+        with gear, ui.menu().mark("job-columns-menu"), ui.column().classes("gap-0 q-pa-sm"):
+            for column in column_prefs.HIDEABLE:
+                self.column_checks[column.key] = ui.checkbox(
+                    column.header,
+                    value=column.key not in self.hidden,
+                    on_change=lambda e, key=column.key: self._on_column(key, e.value),
+                ).mark(f"job-column-{column.key}")
+            ui.button(messages.RESET_COLUMNS, on_click=self.reset_columns).props(
+                "flat dense no-caps"
+            ).mark("job-columns-reset")
+
+    def _on_column(self, key: str, shown: bool) -> None:
+        hidden = self.hidden - {key} if shown else self.hidden | {key}
+        if hidden == self.hidden:  # a checkbox synced by **Restablecer columnas**
+            return
+        self.hidden = hidden
+        if self.user_id is not None:
+            column_prefs.save_hidden(self.user_id, hidden)
+        self._rerender()
+
+    def reset_columns(self) -> None:
+        """**Restablecer columnas**: every column shown again (and, with #76, default widths)."""
+        self.hidden = frozenset()
+        if self.user_id is not None:
+            column_prefs.reset_prefs(self.user_id)
+        for check in self.column_checks.values():
+            check.value = True  # `_on_column` sees no change
+        self._rerender()
+
+    def _rerender(self) -> None:
+        if self.loaded is not None:
+            self.render(*self.loaded)
+
     def _new_job_button(self, marker: str) -> ui.button:
         button = ui.button(messages.NEW_JOB, on_click=self.modal.open_create).mark(marker)
         self.new_job_buttons.append(button)
@@ -410,6 +424,7 @@ class Dashboard:
         self.reload()
 
     def render(self, can_create: bool, jobs: list[PrintJob], matching: int, total: int) -> None:
+        self.loaded = (can_create, jobs, matching, total)
         self.new_job_buttons = self.new_job_buttons[:1]
         self.row_recalculate_buttons = {}
         self.content.clear()
@@ -442,69 +457,99 @@ class Dashboard:
 
     def _render_list(self, jobs: list[PrintJob]) -> None:
         now = clock.now()
+        columns = column_prefs.visible_columns(self.hidden)
         # Wider than the window (below 1280 px, D11): scroll here, not the page.
         with ui.element("div").classes("w-full").style("overflow-x: auto").mark("job-list-scroll"):
             with ui.element("div").classes("w-full items-center gap-x-3 gap-y-2").style(
-                f"display: grid; grid-template-columns: {_GRID_TEMPLATE}"
+                f"display: grid; grid-template-columns: {column_prefs.grid_template(columns)}"
             ).mark("job-list"):
-                # An in-flow cell: an `sr-only` (absolute) grid child takes no
-                # grid cell and shifts every later cell one slot (#68).
-                with ui.element("div").mark("job-list-image-header"):
-                    ui.label(messages.HEADER_IMAGE).classes("sr-only")
-                for header in _HEADERS:
-                    align = _NUMBER if header in _NUMERIC_HEADERS else _LEFT
-                    ui.label(header).classes(f"text-weight-bold {align}")
+                for column in columns:
+                    if column.key == "image":
+                        # An in-flow cell: an `sr-only` (absolute) grid child takes no
+                        # grid cell and shifts every later cell one slot (#68).
+                        with ui.element("div").mark("job-list-image-header"):
+                            ui.label(column.header).classes("sr-only")
+                    else:
+                        align = _NUMBER if column.numeric else _LEFT
+                        ui.label(column.header).classes(f"text-weight-bold {align}")
                 for job in jobs:
-                    self._render_row(job, now)
+                    self._render_row(job, now, columns)
 
-    def _render_row(self, job: PrintJob, now: datetime) -> None:
+    def _render_row(
+        self, job: PrintJob, now: datetime, columns: tuple[column_prefs.Column, ...]
+    ) -> None:
         key = f"job-{job.id}"
-        failed = job.status == "FAILED"
         with ui.element("div").style("display: contents").mark(f"job-row {key}"):
-            img = ui.element("img").classes("rounded-borders").style(
-                "width: 48px; height: 48px; object-fit: cover"
-            ).mark(f"{key}-thumb")
-            img.props["src"] = thumbnail_src(job, now)
-            img.props["alt"] = ""
-            img.props["loading"] = "lazy"
-            img.props["onerror"] = THUMBNAIL_ONERROR
-            ui.label(format_date(job.printed_at)).classes(_LEFT)
-            ui.label(job.part_name).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
-            ui.label(job.printer_name_snapshot).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
-            ui.label(job.filament_label_snapshot).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
-            ui.label(format_grams(job.grams_used)).classes(_NUMBER)
-            ui.label(format_duration(job.print_time_minutes)).classes(_NUMBER)
-            with ui.column().classes("gap-1 items-start text-left"):
-                ui.badge(job.status, color="negative" if failed else "positive").mark(f"{key}-status")
-                if failed and job.failure_reason:
-                    ui.label(failure_reason_preview(job.failure_reason)).classes(
-                        f"text-caption text-grey-8 {_TEXT_CLASSES}"
-                    ).style(_TEXT_STYLE).mark(f"{key}-reason")
-            ui.label(format_ars(job.production_cost)).classes(_NUMBER)
-            for price in (job.price_2x, job.price_3x, job.price_4x):
+            for column in columns:
+                self._render_cell(column.key, job, key, now)
+
+    def _render_cell(self, column: str, job: PrintJob, key: str, now: datetime) -> None:
+        """One in-flow cell of `job` for the column keyed `column`."""
+        failed = job.status == "FAILED"
+        match column:
+            case "image":
+                img = ui.element("img").classes("rounded-borders").style(
+                    "width: 48px; height: 48px; object-fit: cover"
+                ).mark(f"{key}-thumb")
+                img.props["src"] = thumbnail_src(job, now)
+                img.props["alt"] = ""
+                img.props["loading"] = "lazy"
+                img.props["onerror"] = THUMBNAIL_ONERROR
+            case "date":
+                ui.label(format_date(job.printed_at)).classes(_LEFT)
+            case "part" | "printer" | "filament":
+                text = {
+                    "part": job.part_name,
+                    "printer": job.printer_name_snapshot,
+                    "filament": job.filament_label_snapshot,
+                }[column]
+                ui.label(text).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
+            case "grams":
+                ui.label(format_grams(job.grams_used)).classes(_NUMBER)
+            case "duration":
+                ui.label(format_duration(job.print_time_minutes)).classes(_NUMBER)
+            case "status":
+                with ui.column().classes("gap-1 items-start text-left"):
+                    ui.badge(job.status, color="negative" if failed else "positive").mark(
+                        f"{key}-status"
+                    )
+                    if failed and job.failure_reason:
+                        ui.label(failure_reason_preview(job.failure_reason)).classes(
+                            f"text-caption text-grey-8 {_TEXT_CLASSES}"
+                        ).style(_TEXT_STYLE).mark(f"{key}-reason")
+            case "cost":
+                ui.label(format_ars(job.production_cost)).classes(_NUMBER)
+            case "x2" | "x3" | "x4":
+                price = {"x2": job.price_2x, "x3": job.price_3x, "x4": job.price_4x}[column]
                 text = NO_PRICE if failed or price is None else format_ars(price)
                 ui.label(text).classes(_NUMBER)
-            with ui.row().classes("no-wrap gap-1"):
-                _action(
-                    key, "edit", "edit", messages.EDIT, True, lambda j=job.id: self.modal.open_edit(j)
-                )
-                _action(
-                    key,
-                    "delete",
-                    "delete",
-                    messages.DELETE,
-                    True,
-                    lambda j=job.id, name=job.part_name: self.open_delete(j, name),
-                )
-                _action(
-                    key,
-                    "quote",
-                    "picture_as_pdf",
-                    messages.QUOTE_PDF,
-                    quote_enabled(job),
-                    lambda j=job.id: self.quote.open(j),
-                )
-                self._recalculate_action(key, job.id)
+            case "actions":
+                self._render_actions(job, key)
+            case _:
+                raise ValueError(column)
+
+    def _render_actions(self, job: PrintJob, key: str) -> None:
+        with ui.row().classes("no-wrap gap-1"):
+            _action(
+                key, "edit", "edit", messages.EDIT, True, lambda j=job.id: self.modal.open_edit(j)
+            )
+            _action(
+                key,
+                "delete",
+                "delete",
+                messages.DELETE,
+                True,
+                lambda j=job.id, name=job.part_name: self.open_delete(j, name),
+            )
+            _action(
+                key,
+                "quote",
+                "picture_as_pdf",
+                messages.QUOTE_PDF,
+                quote_enabled(job),
+                lambda j=job.id: self.quote.open(j),
+            )
+            self._recalculate_action(key, job.id)
 
     def _recalculate_action(self, key: str, job_id: int) -> None:
         """The row's recalculation icon; its guard outlives the re-rendered button."""
