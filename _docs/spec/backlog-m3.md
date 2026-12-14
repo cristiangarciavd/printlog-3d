@@ -106,6 +106,7 @@
   * *Depends on:* `M3.5b`, `M3.6a`.
   * *Acceptance Criteria:* the checkbox and hint per *UI texts*, unchecked on open, edit only; while checked the preview and the save use current values (`refresh_snapshots=True`); it counts as a change (D17, and it enables **Guardar**, D20); with no other change **Guardar** saves and shows *"Cambios guardados."* only when the job was written; when the values were already current it just closes, with no notify (D20).
   * *Tests:* AC-JOB-45 to AC-JOB-49 as `User` tests (§7 UI test (6)).
+  * *Superseded by D23 (#70):* the checkbox is removed; one job is recalculated from its job list row (§5 *Row Actions*, AC-DSH-27 to AC-DSH-37).
 * **M3.6c — Recalculate Button in the Job List:**
   * *Read first:* §5 *Job list* (*Recalcular con precios actuales*), *Mutating handlers*, *No double submit*; §5 *UI texts*.
   * *Context:* The bulk button, its confirmation and notify (#51).
