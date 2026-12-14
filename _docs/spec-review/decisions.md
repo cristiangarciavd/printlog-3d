@@ -67,3 +67,7 @@ Owner answers to spec-review questions (`questions.md`). Reviewers must not re-r
 ## Owner decision, #70 (decided 2026-12-14)
 
 - **D23 — Per-job recalculation is a row action:** one job is recalculated with current prices from its job list row, not from the edit modal. Each row (`OK` and `FAILED`) gets an icon button **Recalcular con precios actuales** (`autorenew`) after **Presupuesto PDF**: one click, no confirmation, `update_job(..., refresh_snapshots=True)`, then the list reloads keeping the filter and shows *"Precios actualizados."*, or *"Ya tenía los precios actuales."* when nothing was written. The edit modal checkbox is removed. This replaces the per-job part of D15 and the checkbox sentences of D20; the bulk button of D15 and the rest of D20 stay. Tracked in #70 (M4).
+
+## Owner decision, user section and sign-up (decided 2026-12-14)
+
+- **D25 — User section and sign-up (MVP):** after login, a **Mi cuenta** page (`/account`) where the logged-in user changes their own username and password; and creating a user from the login page behind `ALLOW_SIGNUP` (default `true`). Grooming choices: the editable user data is the username only (no display name or email, which would need a migration); a password change requires the current password, increments `token_version` (every other session of that user is logged out) and keeps the current session; a rename keeps every session (sessions are keyed by `user_id`); no rate limit or lockout (D7). Still a single role, and no management of other users. Tracked in #74 (`/account`) and #77 (sign-up).

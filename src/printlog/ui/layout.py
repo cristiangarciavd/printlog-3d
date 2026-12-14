@@ -14,9 +14,10 @@ def logout() -> None:
 
 
 def header() -> None:
-    """**Trabajos** (`/`) | **Catálogos** (`/catalogs`) | **Salir**."""
+    """**Trabajos** (`/`) | **Catálogos** (`/catalogs`) | **Mi cuenta** (`/account`) | **Salir**."""
     with ui.header().classes("items-center gap-4"):
         ui.link(messages.NAV_JOBS, "/").classes("text-white")
         ui.link(messages.NAV_CATALOGS, "/catalogs").classes("text-white")
+        ui.link(messages.NAV_ACCOUNT, "/account").classes("text-white")
         ui.space()
         ui.button(messages.NAV_LOGOUT, on_click=logout).props("flat color=white")
