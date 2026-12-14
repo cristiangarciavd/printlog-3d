@@ -32,7 +32,9 @@ WIDTHS = "widths"
 # Text columns share the free width (`fr`) but never shrink below their
 # longest word (`min-content`); the other columns are as wide as their widest
 # value or header (`auto`), so the table fits at 1280 px (D11, #68). A hidden
-# column drops its track, so the `fr` columns take the free width.
+# column drops its track, so the `fr` columns take the free width; `Pieza`
+# (3fr) gets the largest share, then `Filamento` (2fr), so it is always the
+# widest text column (owner request).
 _TEXT_TRACK = "minmax(min-content, {fr}fr)"
 
 
@@ -48,7 +50,7 @@ class Column:
 COLUMNS: tuple[Column, ...] = (
     Column("image", messages.HEADER_IMAGE, "48px", hideable=False),
     Column("date", messages.HEADER_DATE, "auto"),
-    Column("part", messages.HEADER_PART, _TEXT_TRACK.format(fr=2), hideable=False),
+    Column("part", messages.HEADER_PART, _TEXT_TRACK.format(fr=3), hideable=False),
     Column("printer", messages.HEADER_PRINTER, _TEXT_TRACK.format(fr=1.5)),
     Column("filament", messages.HEADER_FILAMENT, _TEXT_TRACK.format(fr=2)),
     Column("grams", messages.HEADER_GRAMS, "auto", numeric=True),

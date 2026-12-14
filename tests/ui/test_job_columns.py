@@ -141,7 +141,7 @@ async def test_hide_every_column(user: User, db, ana):
     assert cells[1].text == "Soporte"
     assert _one(user, f"job-{job.id}-edit") in cells[2].descendants()
     template = _one(user, "job-list")._style["grid-template-columns"]
-    assert template == "48px minmax(min-content, 2fr) auto"
+    assert template == "48px minmax(min-content, 3fr) auto"
 
 
 async def test_choice_persists(user: User, db, ana):

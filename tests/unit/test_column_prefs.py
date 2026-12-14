@@ -26,9 +26,10 @@ def test_columns():
     assert numeric == {"grams", "duration", "cost", "x2", "x3", "x4"}
 
 
-def test_full_grid_template_is_the_68_layout():
+def test_full_grid_template():
+    """#68 tracks, with `Pieza` at 3fr so it is the widest text column."""
     assert cp.grid_template(cp.visible_columns([])) == (
-        "48px auto minmax(min-content, 2fr) minmax(min-content, 1.5fr) "
+        "48px auto minmax(min-content, 3fr) minmax(min-content, 1.5fr) "
         "minmax(min-content, 2fr) auto auto minmax(min-content, 1.5fr) auto auto auto auto auto"
     )
 
