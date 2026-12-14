@@ -287,7 +287,8 @@ async def test_failed_row_prices(user: User, db, ana):
     ok_row = _row(user, ok.id)
     assert ["$ 500", "$ 1.000", "$ 1.500", "$ 2.000"] == [t for t in ok_row if t.startswith("$")]
     assert not _one(user, f"job-{failed.id}-quote").enabled
-    assert dashboard.quote_enabled(ok) is dashboard._QUOTE_WIRED
+    assert _one(user, f"job-{ok.id}-quote").enabled
+    assert dashboard.quote_enabled(ok) and not dashboard.quote_enabled(failed)
     for job in (failed, ok):
         for name, label in (
             ("edit", messages.EDIT),
@@ -295,8 +296,8 @@ async def test_failed_row_prices(user: User, db, ana):
             ("quote", messages.QUOTE_PDF),
         ):
             button = _one(user, f"job-{job.id}-{name}")
-            # **Editar** (#35) and **Eliminar** (#37) are wired; the PDF (M4.2) not yet.
-            assert button.enabled is (name != "quote")
+            # **Presupuesto PDF** only for `OK` jobs (AC-QTE-10)
+            assert button.enabled is (name != "quote" or job is ok)
             assert button.props["aria-label"] == label
 
 

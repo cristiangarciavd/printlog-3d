@@ -23,7 +23,10 @@ outside the container. It is not `persistent` (nothing to lose, §5 *Unsaved
 changes*): **Cancelar**, Esc or an outside click close it. Its **Eliminar**
 is guarded by an `InFlightGuard` (outer) and `@require_user`; the service
 call runs in `run.io_bound` through `_delete_job()`, which opens its own
-session. **Presupuesto PDF** stays disabled until M4.2.
+session.
+
+Each row's **Presupuesto PDF** (enabled for `OK` jobs only) opens the one
+`QuoteModal` (`ui/quote_modal.py`), also built once outside the container.
 
 **Recalcular con precios actuales** (D15), next to the filter, is enabled
 exactly when the current filter has jobs (re-evaluated on every render). A
@@ -53,6 +56,7 @@ from printlog.ui.auth_guard import require_user
 from printlog.ui.catalogs import CATALOGS_PATH
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_modal import JobModal
+from printlog.ui.quote_modal import QuoteModal
 from printlog.ui.formatting import (
     failure_reason_preview,
     format_ars,
@@ -124,10 +128,6 @@ _HEADERS = (
     messages.HEADER_ACTIONS,
 )
 
-# Not wired yet: M4.2 drops this for **Presupuesto PDF**.
-_QUOTE_WIRED = False
-
-
 def thumbnail_src(job: PrintJob, now: datetime) -> str:
     """Signed URL of the job's image (`v` = stem of `image_path`), else the placeholder."""
     if job.image_path is None:
@@ -164,8 +164,8 @@ def recalculated_message(changed: int) -> str:
 
 
 def quote_enabled(job: PrintJob) -> bool:
-    """**Presupuesto PDF** only for `OK` jobs (AC-QTE-10), once wired (M4.2)."""
-    return job.status == "OK" and _QUOTE_WIRED
+    """**Presupuesto PDF** only for `OK` jobs (AC-QTE-10)."""
+    return job.status == "OK"
 
 
 class Dashboard:
@@ -175,6 +175,7 @@ class Dashboard:
         self.status = ALL
         self.new_job_buttons: list[ui.button] = []
         self.modal = JobModal(self.reload)
+        self.quote = QuoteModal(self.reload)
         self.deleting: int | None = None
         self._build_delete_dialog()
         self.recalculate_status: job_service.JobStatus | None = None
@@ -397,7 +398,14 @@ class Dashboard:
                     True,
                     lambda j=job.id, name=job.part_name: self.open_delete(j, name),
                 )
-                _action(key, "quote", "picture_as_pdf", messages.QUOTE_PDF, quote_enabled(job))
+                _action(
+                    key,
+                    "quote",
+                    "picture_as_pdf",
+                    messages.QUOTE_PDF,
+                    quote_enabled(job),
+                    lambda j=job.id: self.quote.open(j),
+                )
 
 
 def _action(
