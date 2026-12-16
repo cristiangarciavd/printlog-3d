@@ -108,6 +108,9 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-09 | d192ff0 | Windows 11 (10.0.26300) | none | `uv run pytest` on the #58 branch (D20 disabled Guardar): 1136 passed, 1 skipped (POSIX-only test); the browser check is the owner's | none | software-engineer agent |
 | 2026-12-09 | e08ec10 + #50 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #50 branch (per-job recalculation): 1158 passed, 1 skipped (POSIX-only test); the browser check of per-job recalculation is the owner's | none | software-engineer agent |
 | 2026-12-16 | f986f37 + #92 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #92 branch (filament lines, migration 0002): 1567 passed, 1 skipped (POSIX-only test); the manual job-modal check is the owner's | none | software-engineer agent |
+| 2026-12-16 | task-95 branch (after merging #92) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #95 branch (supplies catalog, migration 0003): 1631 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
+| 2026-12-16 | task-93 branch | Windows 11 | none | `uv run pytest` on the #93 branch (job modal filament lines): 1598 passed, 1 skipped (POSIX-only test); the 16-line 1280 x 720 layout (AC-JOB-57) is the owner's check | none | software-engineer agent |
+| 2026-12-16 | task-94 branch | Windows 11 | none | `uv run pytest` on the #94 branch (list filament info dialog): 1646 passed, 1 skipped (POSIX-only test); the 1280 px icon check (AC-DSH-62) is the owner's | none | software-engineer agent |
 
 ## Git rules
 

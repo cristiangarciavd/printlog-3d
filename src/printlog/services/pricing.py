@@ -321,6 +321,16 @@ def compute_job_costs(
     )
 
 
+def filament_line_cost(grams_used: Decimal, price_kg: int) -> int:
+    """One line's display cost `ceil(grams × price_kg / 1000)` (§4.1, decision D26).
+
+    Shown only in the job list's filament info dialog; never stored. The line
+    costs of a job may add up to more than the filament part of
+    `production_cost`, which has a single ceiling (E3: `1` + `1` vs `1`).
+    """
+    return _ceil_div(grams_used * Decimal(price_kg), _THOUSAND)
+
+
 def compute_quote(unit_price: int, quantity: int, discount_percent: int) -> QuoteTotals:
     """Quote totals (§4.1 *Quote*); the ceiling on `total` favors the business."""
     subtotal = unit_price * quantity
