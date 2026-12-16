@@ -30,7 +30,7 @@ from printlog.config import get_settings
 from printlog.schemas.quote import QuoteRequest
 from printlog.services import clock, storage
 from printlog.services.errors import DomainError, ErrorCode
-from printlog.services.pricing import compute_quote, format_ars, format_int
+from printlog.services.pricing import compute_quote, filament_summary, format_ars, format_int
 from printlog.services.print_job import get_job
 
 logger = logging.getLogger(__name__)
@@ -132,7 +132,8 @@ def generate_quote_pdf(db: Session, job_id: int, request: QuoteRequest) -> Quote
 
     rows = [
         ("Pieza", job.part_name),
-        ("Filamento", job.filament_label_snapshot),
+        # Until #99 adds the D28 `Filamentos` row (`material_types()`).
+        ("Filamento", filament_summary(job.filament_lines)),
         ("Cantidad", format_int(request.quantity)),
         ("Precio unitario", format_ars(unit_price)),
         ("Subtotal", format_ars(totals.subtotal)),

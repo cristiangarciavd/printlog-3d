@@ -5,7 +5,6 @@ stores for the same form values, in the three snapshot scenarios, with the
 catalog price changed after the first save.
 """
 
-from dataclasses import asdict
 from datetime import UTC, datetime
 
 import pytest
@@ -84,8 +83,35 @@ def test_preview_equals_saved(db, items, scenario):
         payload = diff_job_form(loaded, edited, opened, TZ).payload
         saved = job_service.update_job(db, created.id, payload)
     assert preview is not None
-    assert {name: getattr(saved, name) for name in asdict(preview)} == asdict(preview)
+    assert saved_values(saved) == (preview.job_values(), preview.line_values())
     if scenario == "edit_same_items":
-        assert saved.filament_price_kg_snapshot == 20000
+        assert saved.filament_lines[0].filament_price_kg_snapshot == 20000
     if scenario == "edit_changed_item":
-        assert saved.filament_price_kg_snapshot == 45000
+        assert saved.filament_lines[0].filament_price_kg_snapshot == 45000
+
+
+def saved_values(saved) -> tuple[dict, list[dict]]:
+    """The saved job's cost columns and its lines, keyed like `JobCosts.job_values()` / `line_values()`."""
+    names = (
+        "printer_name_snapshot",
+        "printer_power_watts_snapshot",
+        "printer_wear_per_hour_snapshot",
+        "kwh_cost_snapshot",
+        "production_cost",
+        "price_2x",
+        "price_3x",
+        "price_4x",
+    )
+    line_names = (
+        "position",
+        "filament_id",
+        "grams_used",
+        "filament_label_snapshot",
+        "filament_material_snapshot",
+        "filament_color_snapshot",
+        "filament_brand_snapshot",
+        "filament_price_kg_snapshot",
+    )
+    job = {name: getattr(saved, name) for name in names}
+    lines = [{name: getattr(item, name) for name in line_names} for item in saved.filament_lines]
+    return job, lines

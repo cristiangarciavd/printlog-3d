@@ -9,6 +9,10 @@ dataclasses while the session is open (`LoadedJob.from_model()`,
 `PrinterOption.from_model()`, `FilamentOption.from_model()`), so the preview
 never touches an expired ORM attribute. `compute_job_costs()` reads them by
 attribute name, like the ORM rows.
+
+The modal edits one filament line (the job's first) until #93 adds the
+line list: a job with more lines keeps its other lines, which are sent
+unchanged after the first one whenever the first line changes.
 """
 
 from collections.abc import Sequence
@@ -20,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from printlog.models import Filament, Printer, PrintJob
+from printlog.models import Filament, Printer, PrintJob, PrintJobFilament
 from printlog.schemas.print_job import (
     GramsUsed,
     PrintJobCreate,
@@ -87,30 +91,61 @@ class FilamentOption:
 
 
 @dataclass(frozen=True)
+class LoadedLine:
+    """One stored filament line (input fields and snapshots)."""
+
+    filament_id: int
+    grams_used: Decimal
+    filament_label_snapshot: str
+    filament_material_snapshot: str
+    filament_color_snapshot: str
+    filament_brand_snapshot: str
+    filament_price_kg_snapshot: int
+
+    @classmethod
+    def from_model(cls, line: PrintJobFilament) -> "LoadedLine":
+        return cls(**{f.name: getattr(line, f.name) for f in fields(cls)})
+
+
+@dataclass(frozen=True)
 class LoadedJob:
-    """The edited job as read when the modal opened (input fields and snapshots)."""
+    """The edited job as read when the modal opened (input fields, snapshots and lines)."""
 
     id: int
     part_name: str
     printer_id: int
-    filament_id: int
-    grams_used: Decimal
     print_time_minutes: int
     status: str
     failure_reason: str | None
     notes: str | None
     printed_at: datetime
     printer_name_snapshot: str
-    filament_label_snapshot: str
-    filament_price_kg_snapshot: int
     printer_power_watts_snapshot: int
     printer_wear_per_hour_snapshot: int
     kwh_cost_snapshot: int
+    filament_lines: tuple[LoadedLine, ...] = ()
     image_path: str | None = None
 
     @classmethod
     def from_model(cls, job: PrintJob) -> "LoadedJob":
-        return cls(**{f.name: getattr(job, f.name) for f in fields(cls)})
+        values = {f.name: getattr(job, f.name) for f in fields(cls) if f.name != "filament_lines"}
+        lines = tuple(LoadedLine.from_model(line) for line in job.filament_lines)
+        return cls(**values, filament_lines=lines)
+
+    @property
+    def filament_id(self) -> int:
+        """The first line's filament (the one the modal edits)."""
+        return self.filament_lines[0].filament_id
+
+    @property
+    def grams_used(self) -> Decimal:
+        """The first line's grams (the one the modal edits)."""
+        return self.filament_lines[0].grams_used
+
+    @property
+    def other_filament_ids(self) -> tuple[int, ...]:
+        """The filaments of the lines after the first (kept as stored)."""
+        return tuple(line.filament_id for line in self.filament_lines[1:])
 
 
 Option = PrinterOption | FilamentOption
@@ -202,22 +237,35 @@ def _valid(adapter: TypeAdapter, value: Any) -> Any:
         return None
 
 
+def _other_lines(existing_job: LoadedJob | None) -> list[tuple[int, Decimal]]:
+    """`(filament_id, grams_used)` of the stored lines after the first (none on create)."""
+    if existing_job is None:
+        return []
+    return [(line.filament_id, line.grams_used) for line in existing_job.filament_lines[1:]]
+
+
 def preview_costs(
     form: JobForm,
     existing_job: LoadedJob | None,
     printers: Sequence[PrinterOption],
     filaments: Sequence[FilamentOption],
     kwh_cost: int,
+    other_filaments: Sequence[FilamentOption] = (),
 ) -> JobCosts | None:
     """The costs `compute_job_costs()` gives for the form, or `None` while an input is missing.
 
     Grams and minutes must parse and be inside the schema range; grams are
-    the value the schema stores, so the preview equals what is saved.
+    the value the schema stores, so the preview equals what is saved. The
+    form is the first filament line; the other stored lines are added as they
+    are, priced from `other_filaments` (their catalog rows) when recaptured.
     """
     printer = next((p for p in printers if p.id == form.printer_id), None)
     filament = next((f for f in filaments if f.id == form.filament_id), None)
     if printer is None or filament is None or form.status not in STATUS_OPTIONS:
         return None
+    others = _other_lines(existing_job)
+    if any(filament_id == filament.id for filament_id, _ in others):
+        return None  # a repeated filament: the save reports `duplicate_filament`
     try:
         grams = _valid(_GRAMS_USED, parse_decimal(form.grams))
         minutes = _valid(_MINUTES, parse_int(form.minutes))
@@ -226,13 +274,16 @@ def preview_costs(
     if grams is None or minutes is None:
         return None
     state = JobState(
-        grams_used=grams,
+        filament_lines=((filament.id, grams), *others),
         print_time_minutes=minutes,
         status=form.status,  # type: ignore[arg-type]  # checked above
         printer_id=printer.id,
-        filament_id=filament.id,
     )
-    return compute_job_costs(state, existing_job, printer, filament, kwh_cost)  # type: ignore[arg-type]
+    catalog = {f.id: f for f in (*other_filaments, filament)}
+    try:
+        return compute_job_costs(state, existing_job, printer, catalog, kwh_cost)  # type: ignore[arg-type]
+    except ValueError:  # another line's filament row is missing: no preview
+        return None
 
 
 def preview_texts(costs: JobCosts | None) -> dict[str, str]:
@@ -278,13 +329,24 @@ def _parse(form: JobForm, timezone: str) -> tuple[dict[str, Any], dict[str, str]
     return values, errors
 
 
+def error_key(loc: Sequence[int | str]) -> str | None:
+    """The modal input a Pydantic `loc` belongs to.
+
+    A filament line error (`("filaments", 0, "grams_used")`) goes to that
+    field of the line; an error on the whole list goes to the filament select.
+    """
+    if loc and loc[0] == "filaments":
+        return str(loc[-1]) if len(loc) >= 3 else "filament_id"
+    return next((p for p in loc if isinstance(p, str)), None)
+
+
 def _validate(schema: type[BaseModel], data: dict[str, Any], errors: dict[str, str]) -> FormResult:
     """Schema errors for the fields without a parse error; any error -> no payload."""
     try:
         payload = schema.model_validate(data)
     except ValidationError as exc:
         for error in exc.errors():
-            name = next((p for p in error["loc"] if isinstance(p, str)), None)
+            name = error_key(error["loc"])
             if name is not None and name not in errors:
                 errors[name] = messages.validation_message(error)
         return FormResult(errors)
@@ -300,11 +362,19 @@ def build_job_input(form: JobForm, timezone: str) -> FormResult:
     the save even though an omitted `printed_at` would mean "now").
     """
     values, errors = _parse(form, timezone)
-    data: dict[str, Any] = {"part_name": form.part_name, "status": form.status, **values}
+    line: dict[str, Any] = {}
+    if form.filament_id is not None:
+        line["filament_id"] = form.filament_id
+    if "grams_used" in values:
+        line["grams_used"] = values.pop("grams_used")
+    data: dict[str, Any] = {
+        "part_name": form.part_name,
+        "status": form.status,
+        **values,
+        "filaments": [line],
+    }
     if form.printer_id is not None:
         data["printer_id"] = form.printer_id
-    if form.filament_id is not None:
-        data["filament_id"] = form.filament_id
     if form.status == FAILED:
         data["failure_reason"] = form.failure_reason
     if form.notes.strip():
@@ -322,7 +392,9 @@ def diff_job_form(
     """Edit: a `PrintJobUpdate` with only the fields whose normalized value changed.
 
     `opened` is the form as it was when the modal opened. Texts compare
-    trimmed; grams after `Grams` rounding; `printed_at` is sent only when the
+    trimmed; grams after `Grams` rounding; `filaments` (the first line from
+    the form, the other stored lines unchanged) only when the first line's
+    filament or rounded grams changed; `printed_at` is sent only when the
     date text differs from its opening text (an untouched date keeps the
     stored time, D22); `failure_reason` only while the form status is
     `FAILED`. No change -> `FormResult({})` (payload `None`).
@@ -331,11 +403,19 @@ def diff_job_form(
     data: dict[str, Any] = {}
     if form.part_name.strip() != loaded.part_name:
         data["part_name"] = form.part_name
-    for name in ("printer_id", "filament_id", "status"):
+    for name in ("printer_id", "status"):
         if getattr(form, name) != getattr(loaded, name):
             data[name] = getattr(form, name)
-    if "grams_used" in values and _rounded_grams(values["grams_used"]) != loaded.grams_used:
-        data["grams_used"] = values["grams_used"]
+    grams = values.get("grams_used")
+    grams_changed = grams is not None and _rounded_grams(grams) != loaded.grams_used
+    if form.filament_id != loaded.filament_id or grams_changed:
+        first: dict[str, Any] = {"grams_used": loaded.grams_used if grams is None else grams}
+        if form.filament_id is not None:
+            first["filament_id"] = form.filament_id
+        data["filaments"] = [first] + [
+            {"filament_id": filament_id, "grams_used": line_grams}
+            for filament_id, line_grams in _other_lines(loaded)
+        ]
     minutes = values.get("print_time_minutes")
     if minutes is not None and minutes != loaded.print_time_minutes:
         data["print_time_minutes"] = minutes

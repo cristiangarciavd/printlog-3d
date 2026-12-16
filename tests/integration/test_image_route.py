@@ -66,8 +66,7 @@ def make_job(db, with_image=True):
     data = PrintJobCreate(
         part_name="Engranaje",
         printer_id=printer.id,
-        filament_id=filament.id,
-        grams_used=27.19,
+        filaments=[{"filament_id": filament.id, "grams_used": 27.19}],
         print_time_minutes=56,
         status="OK",
     )

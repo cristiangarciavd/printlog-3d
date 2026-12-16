@@ -8,9 +8,12 @@ every intermediate value as `Decimal`; monetary results are whole ARS `int`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, fields
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
+
+from printlog.services.sorting import sort_key
 
 if TYPE_CHECKING:
     from printlog.models.filament import Filament
@@ -22,32 +25,59 @@ _SIXTY = Decimal("60")
 _HUNDRED = Decimal("100")
 _COST_DENOMINATOR = Decimal("60000")
 
+MULTIFILAMENT = "Multifilamento"
+"""The `Filamento` summary of a job whose lines have different materials (ui.md §5)."""
+
 
 @dataclass(frozen=True)
 class JobState:
-    """The merged final state of a job (never a partial `PATCH` body)."""
+    """The merged final state of a job (never a partial `PATCH` body).
 
-    grams_used: Decimal
+    `filament_lines` holds `(filament_id, grams_used)` per line, in order.
+    """
+
+    filament_lines: tuple[tuple[int, Decimal], ...]
     print_time_minutes: int
     status: Literal["OK", "FAILED"]
     printer_id: int
+
+
+@dataclass(frozen=True)
+class FilamentLineCosts:
+    """One line's input and snapshots; field names equal the `PrintJobFilament` columns."""
+
     filament_id: int
+    grams_used: Decimal
+    filament_label_snapshot: str
+    filament_material_snapshot: str
+    filament_color_snapshot: str
+    filament_brand_snapshot: str
+    filament_price_kg_snapshot: int
 
 
 @dataclass(frozen=True)
 class JobCosts:
-    """Field names equal the `PrintJob` columns, so they can be copied by name."""
+    """Field names equal the `PrintJob` columns (and `filament_lines` the relationship)."""
 
     printer_name_snapshot: str
-    filament_label_snapshot: str
-    filament_price_kg_snapshot: int
     printer_power_watts_snapshot: int
     printer_wear_per_hour_snapshot: int
     kwh_cost_snapshot: int
+    filament_lines: tuple[FilamentLineCosts, ...]
     production_cost: int
     price_2x: int | None
     price_3x: int | None
     price_4x: int | None
+
+    def job_values(self) -> dict[str, Any]:
+        """The `print_jobs` column values by name (everything but the lines)."""
+        values = {f.name: getattr(self, f.name) for f in fields(self)}
+        del values["filament_lines"]
+        return values
+
+    def line_values(self) -> list[dict[str, Any]]:
+        """The `print_job_filaments` column values of each line, `position` included."""
+        return [asdict(line) | {"position": i} for i, line in enumerate(self.filament_lines)]
 
 
 @dataclass(frozen=True)
@@ -55,6 +85,11 @@ class QuoteTotals:
     subtotal: int
     discount_amount: int
     total: int
+
+
+class _SummaryLine(Protocol):
+    filament_label_snapshot: str
+    filament_material_snapshot: str
 
 
 def _ceil_div(numerator: Decimal, denominator: Decimal) -> int:
@@ -73,56 +108,118 @@ def filament_label(filament: Filament) -> str:
     return f"{filament.material} {filament.color} ({filament.brand})"
 
 
+def filament_summary(lines: Sequence[_SummaryLine]) -> str:
+    """The `Filamento` text of a job (ui.md §5 *`Filamento` summary*, decision D26).
+
+    One line: its label snapshot. Two or more: the first line's material when
+    every material is equal under `sort_key()` (`PLA` + `pla` -> `PLA`), else
+    `Multifilamento`.
+    """
+    if not lines:
+        raise ValueError("a job has at least one filament line")
+    if len(lines) == 1:
+        return lines[0].filament_label_snapshot
+    first = lines[0].filament_material_snapshot
+    if all(sort_key(line.filament_material_snapshot) == sort_key(first) for line in lines):
+        return first
+    return MULTIFILAMENT
+
+
+def _captured_line(filament_id: int, grams: Decimal, filament: Filament) -> FilamentLineCosts:
+    return FilamentLineCosts(
+        filament_id=filament_id,
+        grams_used=grams,
+        filament_label_snapshot=filament_label(filament),
+        filament_material_snapshot=filament.material,
+        filament_color_snapshot=filament.color,
+        filament_brand_snapshot=filament.brand,
+        filament_price_kg_snapshot=filament.price_per_kg,
+    )
+
+
+def _kept_line(filament_id: int, grams: Decimal, stored: Any) -> FilamentLineCosts:
+    return FilamentLineCosts(
+        filament_id=filament_id,
+        grams_used=grams,
+        filament_label_snapshot=stored.filament_label_snapshot,
+        filament_material_snapshot=stored.filament_material_snapshot,
+        filament_color_snapshot=stored.filament_color_snapshot,
+        filament_brand_snapshot=stored.filament_brand_snapshot,
+        filament_price_kg_snapshot=stored.filament_price_kg_snapshot,
+    )
+
+
 def compute_job_costs(
     job_state: JobState,
     existing_job: PrintJob | None,
     printer: Printer,
-    filament: Filament,
+    filaments: Mapping[int, Filament],
     kwh_cost: int,
 ) -> JobCosts:
     """Snapshots, `production_cost` and tier prices for `job_state` (§4.2).
 
-    The six snapshots move together: they are copied from `existing_job` when
-    it keeps the same printer and filament, and recaptured from `printer`,
-    `filament` and `kwh_cost` otherwise (create, or either item changed).
-    `is_active` is ignored here.
+    `filaments` are the catalog rows by id (at least every id of the lines).
+    The production group (printer snapshots, `kwh_cost_snapshot` and every
+    line's snapshots) moves together: it is kept from `existing_job` when the
+    printer and the **set** of filament ids are unchanged (each line copies the
+    stored line with its `filament_id`; grams and order may change), and
+    recaptured from `printer`, `filaments` and `kwh_cost` otherwise (create,
+    `existing_job=None`, or a changed printer or filament set). `is_active` is
+    ignored here.
     """
-    if printer.id != job_state.printer_id or filament.id != job_state.filament_id:
-        raise ValueError(
-            "printer/filament do not match job_state.printer_id/filament_id"
-        )
+    if printer.id != job_state.printer_id:
+        raise ValueError("printer does not match job_state.printer_id")
+    ids = [filament_id for filament_id, _ in job_state.filament_lines]
+    if not ids:
+        raise ValueError("job_state has no filament line")
+    if len(set(ids)) != len(ids):
+        raise ValueError("job_state repeats a filament id")
 
+    stored = (
+        {line.filament_id: line for line in existing_job.filament_lines}
+        if existing_job is not None
+        else {}
+    )
     keep = (
         existing_job is not None
         and existing_job.printer_id == job_state.printer_id
-        and existing_job.filament_id == job_state.filament_id
+        and set(stored) == set(ids)
     )
     if keep:
         assert existing_job is not None
         printer_name = existing_job.printer_name_snapshot
-        label = existing_job.filament_label_snapshot
-        price_kg = existing_job.filament_price_kg_snapshot
         power_watts = existing_job.printer_power_watts_snapshot
         wear_per_hour = existing_job.printer_wear_per_hour_snapshot
         kwh = existing_job.kwh_cost_snapshot
+        lines = tuple(
+            _kept_line(fid, Decimal(grams), stored[fid]) for fid, grams in job_state.filament_lines
+        )
     else:
+        missing = [fid for fid in ids if fid not in filaments or filaments[fid].id != fid]
+        if missing:
+            raise ValueError("filaments do not include every filament id of job_state")
         printer_name = printer.name
-        label = filament_label(filament)
-        price_kg = filament.price_per_kg
         power_watts = printer.power_watts
         wear_per_hour = printer.wear_cost_per_hour
         kwh = kwh_cost
+        lines = tuple(
+            _captured_line(fid, Decimal(grams), filaments[fid])
+            for fid, grams in job_state.filament_lines
+        )
 
     # Multiply first and divide once, so a whole-number cost stays exact (a
     # rounded `minutes / 60` would push it just above the integer and the
-    # ceiling would add 1). Over a common denominator of 60000:
-    #   filament = grams / 1000 * price_kg               = grams * price_kg * 60 / 60000
-    #   energy   = watts / 1000 * minutes / 60 * kwh     = watts * minutes * kwh / 60000
-    #   wear     = minutes / 60 * wear_per_hour          = minutes * wear * 1000 / 60000
-    grams = Decimal(job_state.grams_used)
+    # ceiling would add 1). One numerator over a common denominator of 60000,
+    # and one ceiling over the whole sum, never one per line (§4.1):
+    #   filament = Σ grams_i / 1000 * price_kg_i        = Σ grams_i * price_kg_i * 60 / 60000
+    #   energy   = watts / 1000 * minutes / 60 * kwh    = watts * minutes * kwh / 60000
+    #   wear     = minutes / 60 * wear_per_hour         = minutes * wear * 1000 / 60000
     minutes = Decimal(job_state.print_time_minutes)
     numerator = (
-        grams * Decimal(price_kg) * _SIXTY
+        sum(
+            (line.grams_used * Decimal(line.filament_price_kg_snapshot) * _SIXTY for line in lines),
+            Decimal(0),
+        )
         + Decimal(power_watts) * minutes * Decimal(kwh)
         + minutes * Decimal(wear_per_hour) * _THOUSAND
     )
@@ -135,11 +232,10 @@ def compute_job_costs(
 
     return JobCosts(
         printer_name_snapshot=printer_name,
-        filament_label_snapshot=label,
-        filament_price_kg_snapshot=price_kg,
         printer_power_watts_snapshot=power_watts,
         printer_wear_per_hour_snapshot=wear_per_hour,
         kwh_cost_snapshot=kwh,
+        filament_lines=lines,
         production_cost=production_cost,
         price_2x=price_2x,
         price_3x=price_3x,

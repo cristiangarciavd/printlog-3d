@@ -11,6 +11,7 @@ from printlog.ui import messages
 FIELDS = {
     "inactive_printer": "printer_id",
     "inactive_filament": "filament_id",
+    "duplicate_filament": "filament_id",
     "failure_reason_required": "failure_reason",
     "printed_at_in_future": "printed_at",
     "invalid_image": "image",
@@ -21,7 +22,7 @@ FIELDS = {
 
 def test_error_code_members():
     assert {member.value for member in ErrorCode} == set(FIELDS)
-    assert len(ErrorCode) == 7
+    assert len(ErrorCode) == 8
 
 
 @pytest.mark.parametrize("code", list(ErrorCode))
@@ -48,8 +49,21 @@ def test_domain_error_rejects_a_plain_string():
 
 def test_not_found_error():
     error = NotFoundError("print_job", "job_id")
-    assert (error.resource, error.loc) == ("print_job", "job_id")
+    assert (error.resource, error.loc, error.index) == ("print_job", "job_id", None)
     assert str(error) == "print_job not found (job_id)"
+
+
+def test_line_errors_carry_the_index():  # AC-ERR-04 (D26: the line index is carried too)
+    error = DomainError(ErrorCode.DUPLICATE_FILAMENT, "filament_id", index=1)
+    assert (error.code, error.field, error.index) == (
+        ErrorCode.DUPLICATE_FILAMENT,
+        "filament_id",
+        1,
+    )
+    assert DomainError(ErrorCode.INACTIVE_PRINTER, "printer_id").index is None
+    missing = NotFoundError("filament", "filament_id", index=2)
+    assert (missing.resource, missing.loc, missing.index) == ("filament", "filament_id", 2)
+    assert str(missing) == "filament not found (filament_id, line 2)"
 
 
 def test_every_error_has_a_message():
@@ -73,6 +87,7 @@ def test_texts_verbatim():
     assert m.ERROR_MESSAGES[ErrorCode.ZERO_UNIT_PRICE] == (
         "El precio unitario es $ 0. Elegí otro precio para cotizar."
     )
+    assert m.ERROR_MESSAGES[ErrorCode.DUPLICATE_FILAMENT] == "Ese filamento ya está en otra línea."
     assert m.NOT_FOUND == "Este elemento ya no existe. Se actualizó la lista."
     assert m.UNEXPECTED_ERROR == "Algo salió mal. Probá de nuevo."
     assert m.LOGIN_FAILED == "Usuario o contraseña incorrectos."

@@ -60,8 +60,7 @@ def make_job(db, catalog, part_name="Engranaje", image: bytes | None = None) -> 
     data = PrintJobCreate(
         part_name=part_name,
         printer_id=printer.id,
-        filament_id=filament.id,
-        grams_used=27.19,
+        filaments=[{"filament_id": filament.id, "grams_used": 27.19}],
         print_time_minutes=56,
         status="OK",
     )
@@ -345,7 +344,7 @@ def test_worst_case_is_one_page(db, catalog, monkeypatch):
         ),
     )
     job = make_job(db, (printer, filament), part_name=part, image=png(900, 1950))
-    label = job.filament_label_snapshot
+    label = job.filament_lines[0].filament_label_snapshot
     assert len(label) == 204
     result = generate(db, job, client_name=client)
     assert len(pdf_reader(result).pages) == 1

@@ -50,8 +50,7 @@ def make_job(db, printer, filament, **overrides) -> PrintJob:
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id,
-        "filament_id": filament.id,
-        "grams_used": 27.19,
+        "filaments": [{"filament_id": filament.id, "grams_used": 27.19}],
         "print_time_minutes": 56,
         "status": "OK",
     } | overrides
@@ -135,7 +134,8 @@ def test_zero_cost_job_custom_price_works(db, monkeypatch):
 
 def test_stored_tier_after_catalog_change(db, monkeypatch, official_job):  # AC-QTE-09
     job = official_job
-    filament_service.update_filament(db, job.filament_id, FilamentUpdate(price_per_kg=90000))
+    filament_id = job.filament_lines[0].filament_id
+    filament_service.update_filament(db, filament_id, FilamentUpdate(price_per_kg=90000))
     printer_service.update_printer(db, job.printer_id, PrinterUpdate(wear_cost_per_hour=5000))
     set_kwh(monkeypatch, 900)
     result = generate_quote_pdf(db, job.id, quote(discount_percent=10))
