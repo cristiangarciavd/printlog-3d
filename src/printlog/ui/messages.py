@@ -223,6 +223,11 @@ HEADER_COST = "Costo"
 HEADER_2X = "2x"
 HEADER_3X = "3x"
 HEADER_4X = "4x"
+# Filament info dialog (D26): the icon's tooltip / `aria-label` and the close
+# button; the title is `FILAMENTS_TITLE`, the headers are `HEADER_MATERIAL`,
+# `HEADER_COLOR`, `HEADER_BRAND`, `HEADER_GRAMS` and `HEADER_COST`
+VIEW_FILAMENTS = "Ver filamentos"
+CLOSE = "Cerrar"
 # Column picker (D24): the gear's tooltip / `aria-label` and the reset button
 COLUMNS = "Columnas"
 RESET_COLUMNS = "Restablecer columnas"

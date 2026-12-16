@@ -55,6 +55,14 @@ sets the column's CSS variables on the grid, so header and rows change width
 together, and on release sends one `{column, width}` event; `_on_resize`
 validates it, stores the width per user and keeps it for the next render.
 Not mutating either: no `@require_user`, no guard, no database access.
+
+A job with two or more filament lines ends its `Filamento` cell with an info
+icon (D26, marker `job-filaments-info-{id}`). A click opens the one filament
+dialog, built once outside the container and not `persistent` (outside click,
+Esc or **Cerrar** close it; not guarded by D17). It shows the rows captured when the list was
+rendered (`filament_dialog_rows()`), so it is not mutating and never reads
+the database; a job edited in another tab shows its old lines until the list
+reloads, like the other cells.
 """
 
 import base64
@@ -74,7 +82,7 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.errors import NotFoundError
-from printlog.services.pricing import filament_summary
+from printlog.services.pricing import filament_line_cost, filament_summary
 from printlog.ui import column_prefs, layout, messages
 from printlog.ui.auth_guard import parse_session, require_user
 from printlog.ui.catalogs import CATALOGS_PATH
@@ -254,6 +262,33 @@ def recalculated_message(changed: int) -> str:
     return messages.JOBS_RECALCULATED.format(n=format_int(changed))
 
 
+FilamentDialogRow = tuple[str, str, str, str, str]
+"""Material, color, brand, grams and line cost of one line, as shown."""
+
+_FILAMENT_DIALOG_HEADERS = (
+    (messages.HEADER_MATERIAL, False),
+    (messages.HEADER_COLOR, False),
+    (messages.HEADER_BRAND, False),
+    (messages.HEADER_GRAMS, True),
+    (messages.HEADER_COST, True),
+)
+"""The filament dialog's headers and whether the column is numeric."""
+
+
+def filament_dialog_rows(lines: list[PrintJobFilament]) -> list[FilamentDialogRow]:
+    """The filament dialog's rows, in `position` order, from the line snapshots (D26)."""
+    return [
+        (
+            line.filament_material_snapshot,
+            line.filament_color_snapshot,
+            line.filament_brand_snapshot,
+            format_grams(line.grams_used),
+            format_ars(filament_line_cost(line.grams_used, line.filament_price_kg_snapshot)),
+        )
+        for line in sorted(lines, key=lambda line: line.position)
+    ]
+
+
 def quote_enabled(job: PrintJob) -> bool:
     """**Presupuesto PDF** only for `OK` jobs (AC-QTE-10)."""
     return job.status == "OK"
@@ -273,6 +308,7 @@ class Dashboard:
         self.row_recalculate_guards: dict[int, InFlightGuard] = {}
         self.row_recalculate_buttons: dict[int, ui.button] = {}
         self._build_recalculate_dialog()
+        self._build_filaments_dialog()
         session = parse_session(dict(nicegui_app.storage.user))
         self.user_id = None if session is None else session.user_id
         self.hidden = (
@@ -354,6 +390,36 @@ class Dashboard:
                     messages.RECALCULATE, on_click=self._on_recalculate
                 ).mark("recalculate-confirm")
         self.recalculate_guard = InFlightGuard(self.recalculate_button)
+
+    def _build_filaments_dialog(self) -> None:
+        with ui.dialog().mark("filaments-dialog") as self.filaments_dialog, ui.card().classes(
+            "max-w-2xl"
+        ):
+            ui.label(messages.FILAMENTS_TITLE).classes("text-h6")
+            self.filaments_part = ui.label().style(_DIALOG_TEXT).mark("filaments-part")
+            self.filaments_table = ui.element("div").classes("w-full gap-x-4 gap-y-1").style(
+                "display: grid; grid-template-columns: repeat(3, minmax(0, auto)) auto auto"
+            ).mark("filaments-table")
+            with ui.row().classes("w-full justify-end"):
+                ui.button(messages.CLOSE, on_click=self.filaments_dialog.close).props("flat").mark(
+                    "filaments-close"
+                )
+
+    def open_filaments(self, part_name: str, rows: list[FilamentDialogRow]) -> None:
+        """The row's info icon: show the lines the list rendered (no database access)."""
+        self.filaments_part.set_text(part_name)
+        self.filaments_table.clear()
+        with self.filaments_table:
+            for header, numeric in _FILAMENT_DIALOG_HEADERS:
+                ui.label(header).classes(f"text-weight-bold {_NUMBER if numeric else _LEFT}")
+            for row in rows:
+                with ui.element("div").style("display: contents").mark("filaments-row"):
+                    for text, (_header, numeric) in zip(row, _FILAMENT_DIALOG_HEADERS, strict=True):
+                        if numeric:
+                            ui.label(text).classes(_NUMBER)
+                        else:
+                            ui.label(text).classes("text-left").style(_DIALOG_TEXT)
+        self.filaments_dialog.open()
 
     def open_recalculate(self) -> None:
         """**Recalcular con precios actuales**: ask for confirmation (not mutating)."""
@@ -619,6 +685,8 @@ class Dashboard:
                 img.props["onerror"] = THUMBNAIL_ONERROR
             case "date":
                 ui.label(format_date(job.printed_at)).classes(_LEFT)
+            case "filament" if len(job.filament_lines) > 1:
+                self._render_multi_filament(job, key)
             case "part" | "printer" | "filament":
                 text = {
                     "part": job.part_name,
@@ -654,6 +722,28 @@ class Dashboard:
                 self._render_actions(job, key)
             case _:
                 raise ValueError(column)
+
+    def _render_multi_filament(self, job: PrintJob, key: str) -> None:
+        """The `Filamento` summary of a multi-line job, then its info icon (D26).
+
+        The icon sits inside the cell (a no-wrap flex row), so the cell's
+        min-content includes it and the `minmax(min-content, …)` track never
+        lets it overlap the next column; the text keeps the #68 / #76 rules.
+        """
+        rows = filament_dialog_rows(job.filament_lines)
+        with ui.element("div").classes(f"row no-wrap items-start gap-1 {_TEXT_CLASSES}").mark(
+            f"{key}-filament"
+        ):
+            ui.label(filament_summary(job.filament_lines)).classes(_TEXT_CLASSES).style(
+                f"{_text_style(column_prefs.RESIZABLE['filament'])}; min-width: 0"
+            )
+            button = ui.button(
+                icon="info",
+                on_click=lambda name=job.part_name, r=rows: self.open_filaments(name, r),
+            ).props("flat dense round size=sm").classes("shrink-0").tooltip(
+                messages.VIEW_FILAMENTS
+            ).mark(f"job-filaments-info-{job.id}")
+            button.props["aria-label"] = messages.VIEW_FILAMENTS
 
     def _render_actions(self, job: PrintJob, key: str) -> None:
         with ui.row().classes("no-wrap gap-1"):

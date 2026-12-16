@@ -634,3 +634,35 @@ def test_format_int_lives_in_pricing_and_is_reexported():
     assert formatting.format_int is pricing.format_int
     assert pricing.format_int(1000) == "1.000"
     assert pricing.format_int(4) == "4"
+
+
+@pytest.mark.parametrize(
+    ("grams", "price_kg", "cost"),
+    [
+        ("27.2", 20000, 544),  # E2 line 1: exact
+        ("10.5", 35000, 368),  # E2 line 2: 367,5 rounds up
+        ("0.5", 1000, 1),  # E3: 0,5 rounds up on each line
+        ("0", 20000, 0),
+        ("0.1", 1, 1),
+    ],
+)
+def test_filament_line_cost(grams, price_kg, cost):
+    """§4.1 *Per-line filament cost* (D26): `ceil(grams × price_kg / 1000)`, display only."""
+    assert pricing.filament_line_cost(Decimal(grams), price_kg) == cost
+
+
+def test_line_costs_may_add_up_to_more_than_production_cost():
+    """§4.3 E3: two `0,5` g lines at `$ 1.000/kg` show `1` each; the job costs `1`."""
+    filaments = by_id(make_filament(id=1, price=1000), make_filament(id=2, price=1000))
+    costs = compute_job_costs(
+        JobState(((1, Decimal("0.5")), (2, Decimal("0.5"))), 1, "OK", 1),
+        None,
+        make_printer(power_watts=1, wear=0),
+        filaments,
+        0,
+    )
+    assert costs.production_cost == 1
+    assert [
+        pricing.filament_line_cost(line.grams_used, line.filament_price_kg_snapshot)
+        for line in costs.filament_lines
+    ] == [1, 1]
