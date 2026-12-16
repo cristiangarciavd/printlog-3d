@@ -26,13 +26,17 @@ job input on **Guardar**; an edit with no field change but a `replace` or
 `remove` intent is a real update (an empty `PrintJobUpdate`). Closing the
 modal drops the pending image bytes.
 
-The edit preview uses the loaded job's snapshots while printer and filament
-are unchanged; recalculating one job with current prices is the job list's
-row action (D23, `ui/dashboard.py`).
+The edit preview uses the loaded job's snapshots while the printer and the
+set of filaments are unchanged; recalculating one job with current prices is
+the job list's row action (D23, `ui/dashboard.py`).
+
+Until #93 the modal edits the job's first filament line only (one
+`Filamento` select and one `Gramos usados` input); a job with more lines
+keeps the others, which `diff_job_form()` sends unchanged with the first.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from nicegui import run, ui
@@ -59,6 +63,7 @@ from printlog.ui.job_form import (
     FilamentOption,
     JobForm,
     LoadedJob,
+    error_key,
     PrinterOption,
     build_job_input,
     diff_job_form,
@@ -97,9 +102,15 @@ def _save_job(
 
 
 def _read_options(
-    current_printer_id: int | None = None, current_filament_id: int | None = None
-) -> tuple[list[PrinterOption], list[FilamentOption]]:
-    """Active items in catalog order, plus the edited job's current ones when inactive."""
+    current_printer_id: int | None = None,
+    current_filament_id: int | None = None,
+    other_filament_ids: Sequence[int] = (),
+) -> tuple[list[PrinterOption], list[FilamentOption], list[FilamentOption]]:
+    """Active items in catalog order, plus the edited job's current ones when inactive.
+
+    The third list holds the catalog rows of the job's other filament lines
+    (the modal edits the first line only, until #93), for the preview.
+    """
     with db_session() as db:
         printers = [
             PrinterOption.from_model(p) for p in printer_service.list_printers(db, active_only=True)
@@ -123,9 +134,18 @@ def _read_options(
                 )
             except NotFoundError:
                 pass
+        others: list[FilamentOption] = []
+        for filament_id in other_filament_ids:
+            try:
+                others.append(
+                    FilamentOption.from_model(filament_service.get_filament(db, filament_id))
+                )
+            except NotFoundError:
+                pass
     return (
         selector_options(printers, current_printer),  # type: ignore[arg-type]
         selector_options(filaments, current_filament),  # type: ignore[arg-type]
+        others,
     )
 
 
@@ -138,6 +158,7 @@ class JobModal:
         self.opened = JobForm()
         self.printers: list[PrinterOption] = []
         self.filaments: list[FilamentOption] = []
+        self.other_filaments: list[FilamentOption] = []
         self._placeholders: dict[ui.select, str] = {}
         self._build()
 
@@ -329,6 +350,7 @@ class JobModal:
             self.printers,
             self.filaments,
             get_settings().default_kwh_cost,
+            self.other_filaments,
         )
         for label, text in preview_texts(costs).items():
             self.preview_values[label].text = text
@@ -357,7 +379,7 @@ class JobModal:
     def open_create(self) -> None:
         """**Nueva impresión**: defaults per §5 (single active item preselected, `OK`, now)."""
         try:
-            self.printers, self.filaments = _read_options()
+            self.printers, self.filaments, self.other_filaments = _read_options()
         except Exception:
             logger.exception("Reading the job modal options failed")
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
@@ -371,7 +393,9 @@ class JobModal:
             try:
                 with db_session() as db:
                     loaded = LoadedJob.from_model(job_service.get_job(db, job_id))
-                self.printers, self.filaments = _read_options(loaded.printer_id, loaded.filament_id)
+                self.printers, self.filaments, self.other_filaments = _read_options(
+                    loaded.printer_id, loaded.filament_id, loaded.other_filament_ids
+                )
             except NotFoundError:
                 self._job_not_found()
                 return
@@ -449,9 +473,10 @@ class JobModal:
             return
         loaded = self.loaded
         try:
-            self.printers, self.filaments = _read_options(
+            self.printers, self.filaments, self.other_filaments = _read_options(
                 None if loaded is None else loaded.printer_id,
                 None if loaded is None else loaded.filament_id,
+                () if loaded is None else loaded.other_filament_ids,
             )
         except Exception:
             logger.exception("Reading the job modal options failed")
@@ -463,7 +488,7 @@ class JobModal:
 def _validation_errors(exc: ValidationError) -> dict[str, str]:
     errors: dict[str, str] = {}
     for error in exc.errors():
-        name = next((p for p in error["loc"] if isinstance(p, str)), None)
+        name = error_key(error["loc"])
         if name is not None and name not in errors:
             errors[name] = messages.validation_message(error)
     return errors

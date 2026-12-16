@@ -57,12 +57,15 @@ MAX_VALUES: dict[str, str] = {
 def validation_message(error: Mapping[str, Any]) -> str:
     """The Spanish text for one Pydantic error (`ValidationError.errors()` item).
 
-    The field is the first string in `loc`. A type with no entry, or an entry
-    whose context is missing, gives `UNEXPECTED_ERROR`; it never raises.
+    The field is the last string in `loc` (a filament line error,
+    `("filaments", 0, "grams_used")`, names `grams_used`). A type with no
+    entry, or an entry whose context is missing, gives `UNEXPECTED_ERROR`; it
+    never raises.
     """
     error_type = error.get("type")
     ctx = error.get("ctx") or {}
-    field = next((part for part in error.get("loc", ()) if isinstance(part, str)), None)
+    names = [part for part in error.get("loc", ()) if isinstance(part, str)]
+    field = names[-1] if names else None
     try:
         if error_type in ("missing", "string_too_short"):
             return REQUIRED_CHOICE if field in CHOICE_FIELDS else REQUIRED
@@ -82,6 +85,7 @@ def validation_message(error: Mapping[str, Any]) -> str:
 ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.INACTIVE_PRINTER: "Esa impresora está inactiva. Elegí una activa.",
     ErrorCode.INACTIVE_FILAMENT: "Ese filamento está inactivo. Elegí uno activo.",
+    ErrorCode.DUPLICATE_FILAMENT: "Ese filamento ya está en otra línea.",
     ErrorCode.FAILURE_REASON_REQUIRED: "Contá qué falló para guardar una impresión fallida.",
     ErrorCode.FAILED_JOB_QUOTE: "No se puede cotizar una impresión fallida.",
     ErrorCode.ZERO_UNIT_PRICE: "El precio unitario es $ 0. Elegí otro precio para cotizar.",

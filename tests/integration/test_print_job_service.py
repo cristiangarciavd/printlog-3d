@@ -17,7 +17,7 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from printlog import config
-from printlog.models import Filament, PrintJob, Printer
+from printlog.models import Filament, PrintJob, PrintJobFilament, Printer
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.schemas.printer import PrinterCreate, PrinterUpdate
@@ -39,8 +39,10 @@ SNAPSHOT_FIELDS = (
     "printer_wear_per_hour_snapshot",
     "kwh_cost_snapshot",
 )
+LINE_SNAPSHOT_FIELDS = ("filament_label_snapshot", "filament_price_kg_snapshot")
 COST_FIELDS = ("production_cost", "price_2x", "price_3x", "price_4x")
 ROW_FIELDS = tuple(c.key for c in inspect(PrintJob).columns)
+LINE_FIELDS = tuple(c.key for c in inspect(PrintJobFilament).columns)
 
 
 @pytest.fixture(autouse=True)
@@ -77,12 +79,18 @@ def filament(db) -> Filament:
     return make_filament(db)
 
 
-def job_input(printer, filament, **overrides) -> PrintJobCreate:
+def line(filament, grams=27.2) -> dict:
+    """One `filaments` input line."""
+    filament_id = filament.id if isinstance(filament, Filament) else filament
+    return {"filament_id": filament_id, "grams_used": grams}
+
+
+def job_input(printer, filament, grams_used=27.19, **overrides) -> PrintJobCreate:
+    """A one-line job input (`filaments` in `overrides` replaces the line)."""
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id if isinstance(printer, Printer) else printer,
-        "filament_id": filament.id if isinstance(filament, Filament) else filament,
-        "grams_used": 27.19,
+        "filaments": [line(filament, grams_used)],
         "print_time_minutes": 56,
         "status": "OK",
     }
@@ -94,14 +102,32 @@ def make_job(db, printer, filament, **overrides) -> PrintJob:
 
 
 def stored_row(engine, job_id) -> dict | None:
-    """The job as stored, read in a new session."""
+    """The job as stored, read in a new session.
+
+    The job columns, `lines` (every filament line's columns), and the first
+    line's columns but `id` copied flat, for one-line assertions.
+    """
     with Session(engine) as session:
         job = session.get(PrintJob, job_id)
-        return None if job is None else {f: getattr(job, f) for f in ROW_FIELDS}
+        if job is None:
+            return None
+        lines = [{f: getattr(item, f) for f in LINE_FIELDS} for item in job.filament_lines]
+        first = {k: v for k, v in lines[0].items() if k not in ("id", "print_job_id")}
+        return {**{f: getattr(job, f) for f in ROW_FIELDS}, **first, "lines": lines}
+
+
+def as_job(row: dict) -> SimpleNamespace:
+    """A stored row as a job-like object (for `compute_job_costs(existing_job=...)`)."""
+    return SimpleNamespace(**row, filament_lines=[SimpleNamespace(**item) for item in row["lines"]])
 
 
 def costs_of(job) -> tuple:
-    return tuple(getattr(job, f) for f in SNAPSHOT_FIELDS + COST_FIELDS)
+    """The snapshots (line ones from the first line) and costs of a job, row or `JobCosts`."""
+    first = job.filament_lines[0] if hasattr(job, "filament_lines") else job
+    return tuple(
+        getattr(first if f in LINE_SNAPSHOT_FIELDS else job, f)
+        for f in SNAPSHOT_FIELDS + COST_FIELDS
+    )
 
 
 def png_bytes(color=(200, 10, 10)) -> bytes:
@@ -129,7 +155,9 @@ def test_official_example_saved(db, monkeypatch, printer, filament):  # AC-PRC-0
     job = make_job(db, printer, filament)
     db.expire_all()
     job = job_service.get_job(db, job.id)
-    assert job.grams_used == Decimal("27.2")
+    (stored_line,) = job.filament_lines
+    assert stored_line.grams_used == Decimal("27.2")
+    assert (stored_line.position, stored_line.filament_id) == (0, filament.id)
     assert costs_of(job) == (
         "Bambu Lab A1",
         "PLA Negro (Grilon3)",
@@ -142,7 +170,7 @@ def test_official_example_saved(db, monkeypatch, printer, filament):  # AC-PRC-0
         1977,
         2636,
     )
-    assert all(type(getattr(job, f)) is int for f in COST_FIELDS + SNAPSHOT_FIELDS[2:])
+    assert all(type(v) is int for v in costs_of(job)[2:])
 
 
 def test_printed_at_defaults_to_now(db, printer, filament):  # AC-JOB-01
@@ -216,7 +244,7 @@ def test_missing_printer_on_create(db, filament):  # AC-JOB-15
 def test_missing_filament_on_create(db, printer):
     with pytest.raises(NotFoundError) as exc:
         make_job(db, printer, 999)
-    assert (exc.value.resource, exc.value.loc) == ("filament", "filament_id")
+    assert (exc.value.resource, exc.value.loc, exc.value.index) == ("filament", "filament_id", 0)
 
 
 def test_inactive_printer_on_create(db, printer, filament):  # AC-JOB-16
@@ -231,7 +259,11 @@ def test_inactive_filament_on_create(db, printer, filament):  # AC-JOB-16
     filament_service.deactivate_filament(db, filament.id)
     with pytest.raises(DomainError) as exc:
         make_job(db, printer, filament)
-    assert (exc.value.code, exc.value.field) == (ErrorCode.INACTIVE_FILAMENT, "filament_id")
+    assert (exc.value.code, exc.value.field, exc.value.index) == (
+        ErrorCode.INACTIVE_FILAMENT,
+        "filament_id",
+        0,
+    )
 
 
 def test_check_order_missing_printer_first(db, filament):  # AC-JOB-33
@@ -266,7 +298,7 @@ def test_unchanged_inactive_printer_allowed_on_update(db, engine, printer, filam
     job = make_job(db, printer, filament)
     printer_service.deactivate_printer(db, printer.id)
     filament_service.deactivate_filament(db, filament.id)
-    job_service.update_job(db, job.id, PrintJobUpdate(grams_used=30))
+    job_service.update_job(db, job.id, PrintJobUpdate(filaments=[line(filament, 30)]))
     assert stored_row(engine, job.id)["grams_used"] == Decimal("30.0")
 
 
@@ -287,7 +319,7 @@ def test_change_to_inactive_filament_rejected(db, engine, printer, filament):
     filament_service.deactivate_filament(db, other.id)
     before = stored_row(engine, job.id)
     with pytest.raises(DomainError) as exc:
-        job_service.update_job(db, job.id, PrintJobUpdate(filament_id=other.id))
+        job_service.update_job(db, job.id, PrintJobUpdate(filaments=[line(other)]))
     assert (exc.value.code, exc.value.field) == (ErrorCode.INACTIVE_FILAMENT, "filament_id")
     assert_unchanged(db, engine, job.id, before)
 
@@ -296,8 +328,12 @@ def test_change_to_inactive_filament_rejected(db, engine, printer, filament):
 def test_change_to_missing_item_on_update(db, engine, printer, filament, field):
     job = make_job(db, printer, filament)
     before = stored_row(engine, job.id)
+    if field == "printer_id":
+        data = PrintJobUpdate(printer_id=999)
+    else:
+        data = PrintJobUpdate(filaments=[line(999)])
     with pytest.raises(NotFoundError) as exc:
-        job_service.update_job(db, job.id, PrintJobUpdate(**{field: 999}))
+        job_service.update_job(db, job.id, data)
     assert exc.value.loc == field
     assert_unchanged(db, engine, job.id, before)
 
@@ -365,7 +401,9 @@ def test_patch_status_failed_with_reason(db, engine, monkeypatch, printer, filam
     filament_service.update_filament(db, filament.id, FilamentUpdate(price_per_kg=99999))
     set_kwh(monkeypatch, 999)
     job_service.update_job(
-        db, job.id, PrintJobUpdate(status="FAILED", failure_reason=" capa ", grams_used=54.4)
+        db,
+        job.id,
+        PrintJobUpdate(status="FAILED", failure_reason=" capa ", filaments=[line(filament, 54.4)]),
     )
     row = stored_row(engine, job.id)
     assert (row["status"], row["failure_reason"]) == ("FAILED", "capa")
@@ -384,10 +422,10 @@ def test_patch_status_ok_drops_reason(db, engine, printer, filament):  # AC-JOB-
     row = stored_row(engine, job.id)
     assert row["failure_reason"] is None
     expected = compute_job_costs(
-        JobState(Decimal("27.2"), 112, "OK", printer.id, filament.id),
+        JobState(((filament.id, Decimal("27.2")),), 112, "OK", printer.id),
         None,
         printer,
-        filament,
+        {filament.id: filament},
         150,
     )
     assert row["production_cost"] == expected.production_cost
@@ -449,17 +487,17 @@ def test_old_snapshots_kept_on_edit(db, engine, monkeypatch, printer, filament):
 
     job_service.update_job(db, job.id, PrintJobUpdate(notes="n", part_name="Tapa"))
     row = stored_row(engine, job.id)
-    assert costs_of(SimpleNamespace(**row)) == costs_of(SimpleNamespace(**before))
+    assert costs_of(as_job(row)) == costs_of(as_job(before))
 
     job_service.update_job(db, job.id, PrintJobUpdate(print_time_minutes=112))
     row = stored_row(engine, job.id)
     assert tuple(row[f] for f in SNAPSHOT_FIELDS) == tuple(before[f] for f in SNAPSHOT_FIELDS)
     # Old rates: 544 filament + 42 energy + 186.67 wear, ceil -> 773.
     expected = compute_job_costs(
-        JobState(Decimal("27.2"), 112, "OK", printer.id, filament.id),
-        SimpleNamespace(**before),
+        JobState(((filament.id, Decimal("27.2")),), 112, "OK", printer.id),
+        as_job(before),
         printer,
-        filament,
+        {filament.id: filament},
         300,
     )
     assert row["production_cost"] == expected.production_cost == 773
@@ -480,7 +518,7 @@ def test_changing_one_item_recaptures_all_six(db, engine, monkeypatch, swap):  #
     if not swap:
         printer_service.deactivate_printer(db, printer.id)
         other = make_filament(db, color="Blanco", price=25000)
-        job_service.update_job(db, job.id, PrintJobUpdate(filament_id=other.id))
+        job_service.update_job(db, job.id, PrintJobUpdate(filaments=[line(other)]))
         expected = ("A1 mod", "PLA Blanco (Grilon3)", 25000, 300, 200, 200)
     else:
         filament_service.deactivate_filament(db, filament.id)
@@ -508,15 +546,14 @@ def test_change_to_active_printer_recalculates(db, engine, printer, filament):  
     assert (row["production_cost"], row["price_4x"]) == (773, 773 * 4)
 
 
-def _expected_costs(row_or_input, existing, printer, filament, kwh):
+def _expected_costs(row, existing, printer, filaments, kwh):
     state = JobState(
-        Decimal(row_or_input["grams_used"]),
-        row_or_input["print_time_minutes"],
-        row_or_input["status"],
-        row_or_input["printer_id"],
-        row_or_input["filament_id"],
+        tuple((item["filament_id"], item["grams_used"]) for item in row["lines"]),
+        row["print_time_minutes"],
+        row["status"],
+        row["printer_id"],
     )
-    return compute_job_costs(state, existing, printer, filament, kwh)
+    return compute_job_costs(state, existing, printer, filaments, kwh)
 
 
 @pytest.mark.parametrize(
@@ -528,16 +565,16 @@ def test_preview_equals_saved(db, engine, monkeypatch, case):  # AC-JOB-27
     job = make_job(db, printer, filament, status="OK", grams_used=13.37, print_time_minutes=91)
     existing = None
     if case != "create":
-        before = SimpleNamespace(**stored_row(engine, job.id))
+        before = as_job(stored_row(engine, job.id))
         printer_service.update_printer(db, printer.id, PrinterUpdate(power_watts=999))
         set_kwh(monkeypatch, 777)
         if case == "edit_same_items":
-            data = PrintJobUpdate(grams_used=101.01, print_time_minutes=1234)
+            data = PrintJobUpdate(filaments=[line(filament, 101.01)], print_time_minutes=1234)
         elif case == "edit_refresh":
-            data = PrintJobUpdate(grams_used=101.01)
+            data = PrintJobUpdate(filaments=[line(filament, 101.01)])
         else:
             other = make_filament(db, color="Rojo", price=33333)
-            data = PrintJobUpdate(filament_id=other.id, grams_used=101.01)
+            data = PrintJobUpdate(filaments=[line(other, 101.01)])
         refresh = case == "edit_refresh"
         existing = None if refresh else before
         job_service.update_job(db, job.id, data, refresh_snapshots=refresh)
@@ -545,13 +582,14 @@ def test_preview_equals_saved(db, engine, monkeypatch, case):  # AC-JOB-27
     preview_printer = db.get(Printer, row["printer_id"])
     preview_filament = db.get(Filament, row["filament_id"])
     kwh = config.get_settings().default_kwh_cost
-    expected = _expected_costs(row, existing, preview_printer, preview_filament, kwh)
-    assert costs_of(SimpleNamespace(**row)) == costs_of(expected)
+    filaments = {preview_filament.id: preview_filament}
+    expected = _expected_costs(row, existing, preview_printer, filaments, kwh)
+    assert costs_of(as_job(row)) == costs_of(expected)
 
 
 def test_catalog_edits_keep_job_snapshots(db, engine, printer, filament):  # AC-CAT-14, #28
     job = make_job(db, printer, filament)
-    before = costs_of(SimpleNamespace(**stored_row(engine, job.id)))
+    before = costs_of(as_job(stored_row(engine, job.id)))
     assert before[1:3] == ("PLA Negro (Grilon3)", 20000)
 
     filament_service.update_filament(
@@ -564,7 +602,7 @@ def test_catalog_edits_keep_job_snapshots(db, engine, printer, filament):  # AC-
     filament_service.deactivate_filament(db, filament.id)
 
     row = stored_row(engine, job.id)
-    assert costs_of(SimpleNamespace(**row)) == before
+    assert costs_of(as_job(row)) == before
     assert row["filament_label_snapshot"] == "PLA Negro (Grilon3)"
     assert row["filament_price_kg_snapshot"] == 20000
     assert row["printer_name_snapshot"] == "Bambu Lab A1"
@@ -608,7 +646,7 @@ def test_replace_keep_remove_image(db, engine, monkeypatch, settings, printer, f
     assert second not in (None, first)
     assert upload_files(settings) == [second]
     # Image-only update: snapshots and costs kept, `updated_at` set.
-    assert costs_of(SimpleNamespace(**row)) == costs_of(SimpleNamespace(**before))
+    assert costs_of(as_job(row)) == costs_of(as_job(before))
     assert row["updated_at"] == later
 
     job_service.update_job(db, job.id, PrintJobUpdate(notes="n"), "keep")
@@ -742,27 +780,34 @@ def test_deleted_ids_not_reused(db, printer, filament):  # AC-JOB-42
 def _seed(db, printer, filament, specs) -> None:
     """Insert rows directly (one commit); `specs` is a list of (status, printed_at)."""
     for status, printed_at in specs:
-        db.add(
-            PrintJob(
-                part_name="P",
-                printer_id=printer.id,
+        job = PrintJob(
+            part_name="P",
+            printer_id=printer.id,
+            print_time_minutes=1,
+            status=status,
+            failure_reason="r" if status == "FAILED" else None,
+            printed_at=printed_at,
+            printer_name_snapshot="x",
+            printer_power_watts_snapshot=1,
+            printer_wear_per_hour_snapshot=1,
+            kwh_cost_snapshot=1,
+            production_cost=1,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+        job.filament_lines = [
+            PrintJobFilament(
+                position=0,
                 filament_id=filament.id,
                 grams_used=Decimal("1.0"),
-                print_time_minutes=1,
-                status=status,
-                failure_reason="r" if status == "FAILED" else None,
-                printed_at=printed_at,
-                printer_name_snapshot="x",
                 filament_label_snapshot="y",
+                filament_material_snapshot="m",
+                filament_color_snapshot="c",
+                filament_brand_snapshot="b",
                 filament_price_kg_snapshot=1,
-                printer_power_watts_snapshot=1,
-                printer_wear_per_hour_snapshot=1,
-                kwh_cost_snapshot=1,
-                production_cost=1,
-                created_at=NOW,
-                updated_at=NOW,
             )
-        )
+        ]
+        db.add(job)
     db.commit()
 
 

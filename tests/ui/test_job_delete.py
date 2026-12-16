@@ -51,8 +51,7 @@ def _create(db, printer, filament, image: bytes | None = None, **overrides) -> P
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id,
-        "filament_id": filament.id,
-        "grams_used": 27.19,
+        "filaments": [{"filament_id": filament.id, "grams_used": 27.19}],
         "print_time_minutes": 56,
         "status": "OK",
     } | overrides

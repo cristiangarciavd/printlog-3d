@@ -9,11 +9,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import inspect, insert
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from printlog import config
-from printlog.models import Filament, PrintJob, Printer
+from printlog.models import Filament, PrintJob, PrintJobFilament, Printer
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.schemas.printer import PrinterCreate, PrinterUpdate
@@ -35,7 +35,9 @@ SNAPSHOT_FIELDS = (
     "kwh_cost_snapshot",
 )
 COST_FIELDS = ("production_cost", "price_2x", "price_3x", "price_4x")
+LINE_SNAPSHOT_FIELDS = ("filament_label_snapshot", "filament_price_kg_snapshot")
 ROW_FIELDS = tuple(c.key for c in inspect(PrintJob).columns)
+LINE_FIELDS = tuple(c.key for c in inspect(PrintJobFilament).columns)
 KEPT_FIELDS = tuple(f for f in ROW_FIELDS if f not in SNAPSHOT_FIELDS + COST_FIELDS)
 
 
@@ -63,12 +65,11 @@ def make_filament(db, color="Negro", price=20000) -> Filament:
     return filament_service.create_filament(db, data)
 
 
-def make_job(db, printer, filament, **overrides) -> PrintJob:
+def make_job(db, printer, filament, grams_used=27.19, **overrides) -> PrintJob:
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id,
-        "filament_id": filament.id,
-        "grams_used": 27.19,
+        "filaments": [{"filament_id": filament.id, "grams_used": grams_used}],
         "print_time_minutes": 56,
         "status": "OK",
         **overrides,
@@ -77,11 +78,17 @@ def make_job(db, printer, filament, **overrides) -> PrintJob:
 
 
 def stored_row(engine, job_id) -> dict:
-    """The job as stored, read in a new session."""
+    """The job as stored, read in a new session.
+
+    The job columns, `lines` (every filament line's columns), and the first
+    line's columns but `id` copied flat, for one-line assertions.
+    """
     with Session(engine) as session:
         job = session.get(PrintJob, job_id)
         assert job is not None
-        return {f: getattr(job, f) for f in ROW_FIELDS}
+        lines = [{f: getattr(item, f) for f in LINE_FIELDS} for item in job.filament_lines]
+        first = {k: v for k, v in lines[0].items() if k not in ("id", "print_job_id")}
+        return {**{f: getattr(job, f) for f in ROW_FIELDS}, **first, "lines": lines}
 
 
 def pick(row: dict, fields) -> tuple:
@@ -92,17 +99,22 @@ def current_costs(engine, row: dict):
     """What the refresh must give `row`: the pure function with `existing_job=None`."""
     with Session(engine) as session:
         printer = session.get(Printer, row["printer_id"])
-        filament = session.get(Filament, row["filament_id"])
+        filaments = {
+            item["filament_id"]: session.get(Filament, item["filament_id"]) for item in row["lines"]
+        }
         state = JobState(
-            Decimal(row["grams_used"]),
+            tuple((item["filament_id"], Decimal(item["grams_used"])) for item in row["lines"]),
             row["print_time_minutes"],
             row["status"],
             row["printer_id"],
-            row["filament_id"],
         )
         kwh = config.get_settings().default_kwh_cost
-        costs = compute_job_costs(state, None, printer, filament, kwh)
-    return tuple(getattr(costs, f) for f in SNAPSHOT_FIELDS + COST_FIELDS)
+        costs = compute_job_costs(state, None, printer, filaments, kwh)
+    first = costs.filament_lines[0]
+    return tuple(
+        getattr(first if f in LINE_SNAPSHOT_FIELDS else costs, f)
+        for f in SNAPSHOT_FIELDS + COST_FIELDS
+    )
 
 
 def change_prices(db, monkeypatch, printer, filament) -> None:
@@ -162,6 +174,7 @@ def test_refresh_recaptures_current_values(db, engine, monkeypatch, printer, fil
     assert row["updated_at"].replace(tzinfo=UTC) == LATER
     unchanged = tuple(f for f in KEPT_FIELDS if f != "updated_at")
     assert pick(row, unchanged) == pick(before, unchanged)
+    assert pick(row, ("filament_id", "grams_used")) == pick(before, ("filament_id", "grams_used"))
 
 
 def test_refresh_with_a_field_change(db, engine, monkeypatch, printer, filament):  # AC-PRC-07
@@ -277,8 +290,14 @@ def test_recalculate_by_status(db, engine, three_jobs):  # AC-PRC-12
 def test_recalculate_has_no_list_limit(db, engine, monkeypatch, printer, filament):
     # AC-PRC-13
     template = stored_row(engine, make_job(db, printer, filament).id)
-    del template["id"]
-    db.execute(insert(PrintJob), [dict(template) for _ in range(200)])
+    job_values = {f: template[f] for f in ROW_FIELDS if f != "id"}
+    line_values = {
+        f: v for f, v in template["lines"][0].items() if f not in ("id", "print_job_id")
+    }
+    for _ in range(200):
+        copy = PrintJob(**job_values)
+        copy.filament_lines = [PrintJobFilament(**line_values)]
+        db.add(copy)
     db.commit()
     assert job_service.count_jobs(db) == 201
     change_prices(db, monkeypatch, printer, filament)
@@ -289,7 +308,7 @@ def test_recalculate_has_no_list_limit(db, engine, monkeypatch, printer, filamen
 def test_recalculate_jobs_on_inactive_items(db, engine, monkeypatch, three_jobs):  # AC-PRC-11
     job = db.get(PrintJob, three_jobs[0])
     printer_service.deactivate_printer(db, job.printer_id)
-    filament_service.deactivate_filament(db, job.filament_id)
+    filament_service.deactivate_filament(db, job.filament_lines[0].filament_id)
     assert job_service.recalculate_jobs(db) == 3
 
 
