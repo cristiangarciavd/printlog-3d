@@ -196,3 +196,21 @@ def test_settings_read_at_call_time(db, monkeypatch, official_job):
     assert pdf_lines(first.content)[0] == "3D Print Studio"
     assert pdf_lines(second.content)[0] == "Otro Taller"
     assert second.filename.endswith("-20260302.pdf")
+
+
+def test_multi_line_job_shows_the_filament_summary(db, monkeypatch):
+    # Until #99 adds the `Filamentos` row: `filament_summary()` in the `Filamento` row.
+    set_kwh(monkeypatch, 150)
+    printer, filament = make_catalog(db)
+    glow = filament_service.create_filament(
+        db, FilamentCreate(brand="Grilon3", material="pla", color="Glow", price_per_kg=35000)
+    )
+    filaments = [
+        {"filament_id": filament.id, "grams_used": 27.19},
+        {"filament_id": glow.id, "grams_used": 10.5},
+    ]
+    job = make_job(db, printer, filament, filaments=filaments)
+    assert job.price_3x == 3078
+    lines = pdf_lines(generate_quote_pdf(db, job.id, quote(discount_percent=0)).content)
+    assert "Filamento PLA" in lines
+    assert "Precio unitario $ 3.078" in lines

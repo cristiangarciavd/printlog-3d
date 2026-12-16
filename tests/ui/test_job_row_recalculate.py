@@ -49,8 +49,7 @@ def _create(db, printer, filament, **overrides) -> PrintJob:
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id,
-        "filament_id": filament.id,
-        "grams_used": 27.19,
+        "filaments": [{"filament_id": filament.id, "grams_used": 27.19}],
         "print_time_minutes": 56,
         "status": "OK",
     } | overrides
@@ -314,3 +313,27 @@ async def test_disabled_while_in_flight_and_runs_once(user: User, db, ana, monke
     assert calls == [job.id]
     assert user.notify.messages.count(UPDATED) == 1
     assert _el(user, f"job-{job.id}-recalculate").enabled
+
+
+async def test_multi_line_job_line_change_is_detected(user: User, db, ana):
+    # AC-DSH-69 (filament part): a change on line 2 only (a new label, same cost) is a write.
+    printer, filament = _catalogs(db)
+    glow = filament_service.create_filament(
+        db, FilamentCreate(brand="Grilon3", material="PLA", color="Glow", price_per_kg=35000)
+    )
+    filaments = [
+        {"filament_id": filament.id, "grams_used": 27.19},
+        {"filament_id": glow.id, "grams_used": 10.5},
+    ]
+    job = _create(db, printer, filament, filaments=filaments)
+    assert _costs(db, job.id) == (1026, 2052, 3078, 4104)
+    filament_service.update_filament(db, glow.id, FilamentUpdate(color="Brillo"))
+    await _open(user)
+    _click(user, job.id)
+    await _notified(user, UPDATED)
+    labels = [line.filament_label_snapshot for line in _job(db, job.id).filament_lines]
+    assert labels == ["PLA Negro (Grilon3)", "PLA Brillo (Grilon3)"]
+    assert _costs(db, job.id) == (1026, 2052, 3078, 4104)
+    user.notify.messages.clear()
+    _click(user, job.id)
+    await _notified(user, CURRENT)

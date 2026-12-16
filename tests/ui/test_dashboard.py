@@ -15,7 +15,7 @@ import pytest
 from nicegui import ui
 from nicegui.testing import User
 
-from printlog.models import Filament, Printer, PrintJob
+from printlog.models import Filament, Printer, PrintJob, PrintJobFilament
 from printlog.services import clock
 from printlog.services import printer as printer_service
 from printlog.schemas.printer import PrinterUpdate
@@ -50,15 +50,44 @@ def _catalogs(db, printer_active=True, filament_active=True) -> tuple[Printer, F
     return printer, filament
 
 
-def _job(printer: Printer, filament: Filament, **values) -> PrintJob:
-    """A job row with the snapshot columns filled; `values` override the defaults."""
+_LINE_KEYS = (
+    "filament_id",
+    "grams_used",
+    "filament_label_snapshot",
+    "filament_material_snapshot",
+    "filament_color_snapshot",
+    "filament_brand_snapshot",
+    "filament_price_kg_snapshot",
+)
+
+
+def _line(filament: Filament, position: int = 0, **values) -> PrintJobFilament:
+    """A filament line with its snapshots; `values` override the defaults."""
+    defaults = {
+        "position": position,
+        "filament_id": filament.id,
+        "grams_used": Decimal("10.0"),
+        "filament_label_snapshot": "PLA Negro Grilon3",
+        "filament_material_snapshot": "PLA",
+        "filament_color_snapshot": "Negro",
+        "filament_brand_snapshot": "Grilon3",
+        "filament_price_kg_snapshot": 20000,
+    }
+    return PrintJobFilament(**(defaults | values))
+
+
+def _job(printer: Printer, filament: Filament, lines=None, **values) -> PrintJob:
+    """A job row with the snapshot columns filled; `values` override the defaults.
+
+    Line columns in `values` (e.g. `grams_used`) go to the one line; `lines`
+    replaces it with the given `PrintJobFilament` rows.
+    """
     status = values.get("status", "OK")
     failed = status == "FAILED"
+    line_values = {k: values.pop(k) for k in _LINE_KEYS if k in values}
     defaults = {
         "part_name": "Soporte",
         "printer_id": printer.id,
-        "filament_id": filament.id,
-        "grams_used": Decimal("10.0"),
         "print_time_minutes": 60,
         "status": status,
         "failure_reason": "Se despegó" if failed else None,
@@ -66,8 +95,6 @@ def _job(printer: Printer, filament: Filament, **values) -> PrintJob:
         "notes": None,
         "printed_at": BASE,
         "printer_name_snapshot": printer.name,
-        "filament_label_snapshot": "PLA Negro Grilon3",
-        "filament_price_kg_snapshot": 20000,
         "printer_power_watts_snapshot": 150,
         "printer_wear_per_hour_snapshot": 100,
         "kwh_cost_snapshot": 150,
@@ -78,7 +105,9 @@ def _job(printer: Printer, filament: Filament, **values) -> PrintJob:
         "created_at": clock.now(),
         "updated_at": clock.now(),
     }
-    return PrintJob(**(defaults | values))
+    job = PrintJob(**(defaults | values))
+    job.filament_lines = lines if lines is not None else [_line(filament, **line_values)]
+    return job
 
 
 def _seed(db, *jobs: PrintJob) -> list[PrintJob]:
@@ -323,6 +352,60 @@ async def test_row_formats(user: User, db, ana, settings):
     for text in ("28/02/2026", "1.500,0 g", "2 h 15 min", "$ 1.318", "PETG Rojo Printalot"):
         assert text in row
     await user.should_not_see("nota privada")
+
+
+def _second_filament(db, material: str) -> Filament:
+    filament = Filament(
+        material=material, color="Glow", brand="Grilon3", price_per_kg=35000,
+        is_active=True, created_at=clock.now(),
+    )
+    db.add(filament)
+    db.commit()
+    return filament
+
+
+async def test_multi_line_rows(user: User, db, ana):
+    """AC-DSH-57, AC-DSH-60 (filament part, #92): the `Filamento` summary and the grams sum."""
+    printer, filament = _catalogs(db)
+    glow = _second_filament(db, "PLA")
+    petg = _second_filament(db, "PETG")
+    e2 = _job(
+        printer,
+        filament,
+        part_name="E2",
+        production_cost=1026,
+        lines=[
+            _line(filament, 0, grams_used=Decimal("27.2"), filament_label_snapshot="PLA Negro (Grilon3)"),
+            _line(glow, 1, grams_used=Decimal("10.5"), filament_label_snapshot="PLA Glow (Grilon3)"),
+        ],
+    )
+    mixed = _job(
+        printer,
+        filament,
+        part_name="Mixto",
+        lines=[
+            _line(filament, 0),
+            _line(petg, 1, filament_material_snapshot="PETG", filament_label_snapshot="PETG Glow"),
+        ],
+    )
+    cased = _job(
+        printer,
+        filament,
+        part_name="Mayusculas",
+        lines=[_line(filament, 0), _line(glow, 1, filament_material_snapshot="pla")],
+    )
+    single = _job(printer, filament, part_name="Una", filament_label_snapshot="PLA Negro (Grilon3)")
+    _seed(db, e2, mixed, cased, single)
+
+    await _open(user)
+    row = _row(user, e2.id)
+    for text in ("PLA", "37,7 g", "$ 1.026"):
+        assert text in row
+    assert "PLA Negro (Grilon3)" not in row
+    assert "Multifilamento" in _row(user, mixed.id)
+    cased_row = _row(user, cased.id)
+    assert "PLA" in cased_row and "pla" not in cased_row
+    assert "PLA Negro (Grilon3)" in _row(user, single.id)
 
 
 HEADERS = [

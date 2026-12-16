@@ -26,9 +26,13 @@ job input on **Guardar**; an edit with no field change but a `replace` or
 `remove` intent is a real update (an empty `PrintJobUpdate`). Closing the
 modal drops the pending image bytes.
 
-The edit preview uses the loaded job's snapshots while printer and filament
-are unchanged; recalculating one job with current prices is the job list's
-row action (D23, `ui/dashboard.py`).
+The edit preview uses the loaded job's snapshots while the printer and the
+set of filaments are unchanged; recalculating one job with current prices is
+the job list's row action (D23, `ui/dashboard.py`).
+
+Until #93 the modal edits the job's first filament line only (one
+`Filamento` select and one `Gramos usados` input); a job with more lines
+keeps the others, which `diff_job_form()` sends unchanged with the first.
 """
 
 import logging
