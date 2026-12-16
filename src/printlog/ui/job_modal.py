@@ -14,9 +14,12 @@ The modal is guarded by `guard_unsaved_changes()` (D17). In the edit modal
 the create modal keeps it enabled.
 
 Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
-`job-filament_id`, `job-grams`, `job-minutes`, `job-date` (date only, D22),
-`job-status`, `job-failure_reason`, `job-notes`), the helpers
-(`job-grams-helper`, `job-grams-hint`, `job-minutes-helper`), the preview
+`job-minutes`, `job-date` (date only, D22), `job-status`,
+`job-failure_reason`, `job-notes`), `job-minutes-helper`, the filament lines
+(per line `i`, 0-based: `job-filament_id-{i}`, `job-grams-{i}`,
+`job-grams-helper-{i}`, `job-grams-hint-{i}`, `job-filament-remove-{i}`;
+`job-filament-add`, and `job-filaments-error` for a list error under the
+`Filamentos` title), the preview
 (`job-preview-cost`, `job-preview-2x` / `3x` / `4x`, `job-preview-hint`),
 `job-cancel`, `job-save`, the discard confirmation `job-discard`, the
 `job-image-slot` with the image input (`ui/image_input.py`, its own markers).
@@ -30,13 +33,16 @@ The edit preview uses the loaded job's snapshots while the printer and the
 set of filaments are unchanged; recalculating one job with current prices is
 the job list's row action (D23, `ui/dashboard.py`).
 
-Until #93 the modal edits the job's first filament line only (one
-`Filamento` select and one `Gramos usados` input); a job with more lines
-keeps the others, which `diff_job_form()` sends unchanged with the first.
+**Filamentos** (D26): one `_LineRow` per filament line. Adding or removing a
+line is not mutating; a removed row is deleted and the rows after it are
+marked again with their new index. Each line offers the active filaments plus
+the filament it had when the modal opened (`_LineRow.own`); a line added
+later offers only the active ones.
 """
 
 import logging
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from nicegui import run, ui
@@ -48,7 +54,7 @@ from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
-from printlog.schemas.print_job import PrintJobUpdate
+from printlog.schemas.print_job import FILAMENT_LINES_MAX, PrintJobUpdate
 from printlog.services.errors import DomainError, NotFoundError
 from printlog.services.storage import ImageIntent
 from printlog.ui import messages
@@ -57,14 +63,17 @@ from printlog.ui.dialogs import guard_unsaved_changes
 from printlog.ui.image_input import KEEP, ImageInput
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_form import (
+    FAILED,
+    FILAMENTS,
     OK,
     STATUS_OPTIONS,
-    FAILED,
     FilamentOption,
     JobForm,
+    LineForm,
     LoadedJob,
-    error_key,
     PrinterOption,
+    error_key,
+    line_key,
     build_job_input,
     diff_job_form,
     form_from_job,
@@ -85,6 +94,7 @@ _PREVIEW_MARKERS = {
     messages.HEADER_4X: "job-preview-4x",
 }
 _HELPER = "text-caption text-grey-7"
+_LINE_FIELDS = ("filament_id", "grams_used")
 
 
 def _save_job(
@@ -103,14 +113,11 @@ def _save_job(
 
 def _read_options(
     current_printer_id: int | None = None,
-    current_filament_id: int | None = None,
-    other_filament_ids: Sequence[int] = (),
-) -> tuple[list[PrinterOption], list[FilamentOption], list[FilamentOption]]:
-    """Active items in catalog order, plus the edited job's current ones when inactive.
-
-    The third list holds the catalog rows of the job's other filament lines
-    (the modal edits the first line only, until #93), for the preview.
-    """
+    line_filament_ids: Sequence[int] = (),
+) -> tuple[list[PrinterOption], list[FilamentOption], dict[int, FilamentOption]]:
+    """Active printers (plus the edited job's printer when inactive), active
+    filaments in catalog order, and the rows of the job's line filaments by id
+    (active or not; a missing one is left out)."""
     with db_session() as db:
         printers = [
             PrinterOption.from_model(p) for p in printer_service.list_printers(db, active_only=True)
@@ -119,7 +126,7 @@ def _read_options(
             FilamentOption.from_model(f)
             for f in filament_service.list_filaments(db, active_only=True)
         ]
-        current_printer = current_filament = None
+        current_printer = None
         if current_printer_id is not None:
             try:
                 current_printer = PrinterOption.from_model(
@@ -127,26 +134,38 @@ def _read_options(
                 )
             except NotFoundError:
                 pass
-        if current_filament_id is not None:
+        owns: dict[int, FilamentOption] = {}
+        for filament_id in line_filament_ids:
             try:
-                current_filament = FilamentOption.from_model(
-                    filament_service.get_filament(db, current_filament_id)
+                owns[filament_id] = FilamentOption.from_model(
+                    filament_service.get_filament(db, filament_id)
                 )
             except NotFoundError:
                 pass
-        others: list[FilamentOption] = []
-        for filament_id in other_filament_ids:
-            try:
-                others.append(
-                    FilamentOption.from_model(filament_service.get_filament(db, filament_id))
-                )
-            except NotFoundError:
-                pass
-    return (
-        selector_options(printers, current_printer),  # type: ignore[arg-type]
-        selector_options(filaments, current_filament),  # type: ignore[arg-type]
-        others,
-    )
+    return selector_options(printers, current_printer), filaments, owns  # type: ignore[return-value]
+
+
+@dataclass(eq=False)
+class _LineRow:
+    """One filament line's elements; `own` is the filament the line had when the modal opened."""
+
+    own: FilamentOption | None
+    container: ui.row
+    select: ui.select
+    grams: ui.input
+    helper: ui.label
+    hint: ui.label
+    remove: ui.button
+
+    def mark(self, index: int) -> None:
+        self.select.mark(f"job-filament_id-{index}")
+        self.grams.mark(f"job-grams-{index}")
+        self.helper.mark(f"job-grams-helper-{index}")
+        self.hint.mark(f"job-grams-hint-{index}")
+        self.remove.mark(f"job-filament-remove-{index}")
+
+    def value(self) -> LineForm:
+        return LineForm(self.select.value, self.grams.value or "")
 
 
 class JobModal:
@@ -157,8 +176,9 @@ class JobModal:
         self.loaded: LoadedJob | None = None
         self.opened = JobForm()
         self.printers: list[PrinterOption] = []
-        self.filaments: list[FilamentOption] = []
-        self.other_filaments: list[FilamentOption] = []
+        self.filaments: list[FilamentOption] = []  # the active ones, in catalog order
+        self.owns: dict[int, FilamentOption] = {}  # the edited job's line filaments
+        self.rows: list[_LineRow] = []
         self._placeholders: dict[ui.select, str] = {}
         self._build()
 
@@ -192,24 +212,13 @@ class JobModal:
         self.part = ui.input(messages.HEADER_PART).classes("w-full").mark("job-part_name")
         self.part.on_value_change(lambda: self._on_change(self.part))
         self.printer = self._select(messages.HEADER_PRINTER, messages.CHOOSE_PRINTER, "job-printer_id")
-        self.filament = self._select(
-            messages.HEADER_FILAMENT, messages.CHOOSE_FILAMENT, "job-filament_id"
-        )
+        self._build_filaments()
         with ui.row().classes("w-full no-wrap gap-4"):
-            with ui.column().classes("col gap-0"):
-                self.grams = ui.input(messages.JOB_GRAMS).classes("w-full").mark("job-grams")
-                self.grams_helper = ui.label().classes(_HELPER).mark("job-grams-helper")
-                self.grams_hint = ui.label().classes("text-caption text-warning").mark(
-                    "job-grams-hint"
-                )
             with ui.column().classes("col gap-0"):
                 self.minutes = ui.input(messages.JOB_MINUTES).classes("w-full").mark("job-minutes")
                 self.minutes_helper = ui.label().classes(_HELPER).mark("job-minutes-helper")
-        self.grams.on_value_change(lambda: self._on_change(self.grams))
-        self.minutes.on_value_change(lambda: self._on_change(self.minutes))
-        with ui.row().classes("w-full no-wrap gap-4"):
             self.date = self._date_input()
-            ui.element("div").classes("col")  # keeps the date input as wide as grams
+        self.minutes.on_value_change(lambda: self._on_change(self.minutes))
         self.date.on_value_change(lambda: self._on_change(self.date))
         ui.label(messages.HEADER_STATUS).classes("text-caption text-grey-8")
         self.status = ui.toggle(STATUS_OPTIONS, value=OK).mark("job-status")
@@ -223,11 +232,89 @@ class JobModal:
         )
         self.notes.on_value_change(lambda: self._on_change(self.notes))
 
-    def _select(self, label: str, placeholder: str, marker: str) -> ui.select:
-        select = ui.select({}, label=label).classes("w-full").props("stack-label").mark(marker)
+    def _select(
+        self, label: str, placeholder: str, marker: str, options: dict[int, str] | None = None,
+        value: int | None = None,
+    ) -> ui.select:
+        select = ui.select(options or {}, label=label, value=value).classes("w-full").props(
+            "stack-label"
+        ).mark(marker)
         self._placeholders[select] = placeholder
+        self._update_placeholder(select)
         select.on_value_change(lambda: self._on_change(select))
         return select
+
+    def _build_filaments(self) -> None:
+        """**Filamentos**: the title, a list error under it, the lines and **Agregar filamento**."""
+        with ui.column().classes("w-full gap-1").mark("job-filaments"):
+            ui.label(messages.JOB_FILAMENTS).classes("text-subtitle2")
+            self.filaments_error = ui.label().classes("text-caption text-negative").mark(
+                "job-filaments-error"
+            )
+            self.lines_box = ui.column().classes("w-full gap-1")
+            self.add_button = ui.button(
+                messages.ADD_FILAMENT, icon="add", on_click=self._on_add_line
+            ).props("flat dense no-caps").mark("job-filament-add")
+
+    def _add_row(self, own: FilamentOption | None, line: LineForm) -> _LineRow:
+        """A line's elements at the end of the list (marked by the caller)."""
+        labels = option_labels(selector_options(self.filaments, own))  # type: ignore[arg-type]
+        value = line.filament_id if line.filament_id in labels else None
+        with self.lines_box, ui.row().classes("w-full no-wrap items-start gap-4") as container:
+            with ui.column().classes("col gap-0"):
+                select = self._select(
+                    messages.HEADER_FILAMENT, messages.CHOOSE_FILAMENT, "", labels, value
+                )
+            with ui.column().classes("col gap-0"):
+                grams = ui.input(messages.JOB_GRAMS, value=line.grams).classes("w-full")
+                helper = ui.label().classes(_HELPER)
+                hint = ui.label().classes("text-caption text-warning")
+            remove = ui.button(icon="close").props(
+                f'flat round dense aria-label="{messages.REMOVE_FILAMENT}"'
+            ).classes("q-mt-sm")
+            remove.tooltip(messages.REMOVE_FILAMENT)
+        row = _LineRow(own, container, select, grams, helper, hint, remove)
+        grams.on_value_change(lambda: self._on_change(grams))
+        remove.on_click(lambda: self._on_remove_line(row))
+        self.rows.append(row)
+        return row
+
+    def _set_lines(self, lines: Sequence[LineForm], owns: Sequence[FilamentOption | None]) -> None:
+        """Replace every line row (on open)."""
+        for row in self.rows:
+            self._placeholders.pop(row.select, None)
+        self.rows = []
+        self.lines_box.clear()
+        for line, own in zip(lines, owns):
+            self._add_row(own, line)
+        self._after_lines_change()
+
+    def _after_lines_change(self) -> None:
+        """Markers by index, remove buttons while 2+ lines, **Agregar filamento** below 16."""
+        for index, row in enumerate(self.rows):
+            row.mark(index)
+            row.remove.set_visibility(len(self.rows) >= 2)
+        self.add_button.set_enabled(len(self.rows) < FILAMENT_LINES_MAX)
+        self.filaments_error.text = ""
+        self.filaments_error.set_visibility(False)
+
+    def _on_add_line(self) -> None:
+        """**Agregar filamento** (not mutating): an empty line with the active filaments only."""
+        if len(self.rows) >= FILAMENT_LINES_MAX:
+            return
+        self._add_row(None, LineForm())
+        self._after_lines_change()
+        self._on_change(None)
+
+    def _on_remove_line(self, row: _LineRow) -> None:
+        """The line's remove icon (not mutating); the last line cannot be removed."""
+        if row not in self.rows or len(self.rows) < 2:
+            return
+        self.rows.remove(row)
+        self._placeholders.pop(row.select, None)
+        row.container.delete()
+        self._after_lines_change()
+        self._on_change(None)
 
     def _date_input(self) -> ui.input:
         """`Fecha de impresión`: `dd/mm/aaaa` text with a date picker (Quasar mask `DD/MM/YYYY`)."""
@@ -258,8 +345,6 @@ class JobModal:
         return {
             "part_name": self.part,
             "printer_id": self.printer,
-            "filament_id": self.filament,
-            "grams_used": self.grams,
             "print_time_minutes": self.minutes,
             "printed_at": self.date,
             "failure_reason": self.reason,
@@ -271,8 +356,7 @@ class JobModal:
         return JobForm(
             part_name=self.part.value or "",
             printer_id=self.printer.value,
-            filament_id=self.filament.value,
-            grams=self.grams.value or "",
+            lines=tuple(row.value() for row in self.rows),
             minutes=self.minutes.value or "",
             date=self.date.value or "",
             status=self.status.value or OK,
@@ -281,16 +365,24 @@ class JobModal:
         )
 
     def is_dirty(self) -> bool:
-        """Any text, selector, status or the date differs from its opening value,
-        or an image is pending, or **Quitar imagen** is pending (D17)."""
+        """Any text, selector, status, the date or the filament lines (as a list of
+        filament and grams text) differ from their opening value, or an image is
+        pending, or **Quitar imagen** is pending (D17)."""
         return self.form() != self.opened or self.image.state.is_changed()
 
     def _set_options(self) -> None:
-        for select, options in ((self.printer, self.printers), (self.filament, self.filaments)):
+        """Printer options, and each line's: the active filaments plus its own."""
+        pairs: list[tuple[ui.select, Sequence[Any]]] = [(self.printer, self.printers)]
+        pairs += [(row.select, selector_options(self.filaments, row.own)) for row in self.rows]  # type: ignore[arg-type]
+        for select, options in pairs:
             labels = option_labels(options)
             value = select.value if select.value in labels else None
             select.set_options(labels, value=value)
             self._update_placeholder(select)
+
+    def _catalog(self) -> list[FilamentOption]:
+        """Every filament row a line may name: the job's own ones and the active ones."""
+        return [*self.owns.values(), *self.filaments]
 
     def _update_placeholder(self, select: ui.select) -> None:
         """Show the placeholder (`display-value`) only while nothing is selected.
@@ -305,8 +397,6 @@ class JobModal:
     def _fill(self, form: JobForm) -> None:
         self.part.value = form.part_name
         self.printer.value = form.printer_id
-        self.filament.value = form.filament_id
-        self.grams.value = form.grams
         self.minutes.value = form.minutes
         self.date.value = form.date
         self.status.value = form.status
@@ -314,18 +404,27 @@ class JobModal:
         self.notes.value = form.notes
 
     def show_errors(self, errors: dict[str, str]) -> None:
-        """Each message under its input (any `printed_at` error under the date input)."""
+        """Each message under its input (any `printed_at` error under the date input),
+        a line error under that line's field, a list error under `Filamentos`."""
         for key, element in self._error_inputs().items():
             element.error = errors.get(key)
+        for index, row in enumerate(self.rows):
+            row.select.error = errors.get(line_key(index, "filament_id"))
+            row.grams.error = errors.get(line_key(index, "grams_used"))
+        self.filaments_error.text = errors.get(FILAMENTS, "")
+        self.filaments_error.set_visibility(bool(self.filaments_error.text))
 
     # --- Change handlers (not mutating) ---
 
     def _on_change(self, element: Any) -> None:
-        element.error = None
-        if element in (self.printer, self.filament):
+        """An input changed (`None`: a line was added or removed)."""
+        if element is not None:
+            element.error = None
+        if isinstance(element, ui.select):
             self._update_placeholder(element)
-        self.grams_helper.text = grams_helper(self.grams.value or "")
-        self.grams_hint.text = grams_hint(self.grams.value or "")
+        for row in self.rows:
+            row.helper.text = grams_helper(row.grams.value or "")
+            row.hint.text = grams_hint(row.grams.value or "")
         self.minutes_helper.text = minutes_helper(self.minutes.value or "")
         self.refresh_preview()
         self._sync_save_button()
@@ -348,9 +447,8 @@ class JobModal:
             self.form(),
             self.loaded,
             self.printers,
-            self.filaments,
+            self._catalog(),
             get_settings().default_kwh_cost,
-            self.other_filaments,
         )
         for label, text in preview_texts(costs).items():
             self.preview_values[label].text = text
@@ -362,8 +460,11 @@ class JobModal:
         self.loaded = loaded
         self.title.text = messages.NEW_JOB if loaded is None else messages.EDIT_JOB
         self.printer.set_value(None)
-        self.filament.set_value(None)
         self._set_options()
+        owns = [None] * len(form.lines) if loaded is None else [
+            self.owns.get(filament_id) for filament_id in loaded.filament_ids
+        ]
+        self._set_lines(form.lines, owns)
         self._fill(form)
         self.show_errors({})
         self._on_status_change()
@@ -379,7 +480,7 @@ class JobModal:
     def open_create(self) -> None:
         """**Nueva impresión**: defaults per §5 (single active item preselected, `OK`, now)."""
         try:
-            self.printers, self.filaments, self.other_filaments = _read_options()
+            self.printers, self.filaments, self.owns = _read_options()
         except Exception:
             logger.exception("Reading the job modal options failed")
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
@@ -393,8 +494,8 @@ class JobModal:
             try:
                 with db_session() as db:
                     loaded = LoadedJob.from_model(job_service.get_job(db, job_id))
-                self.printers, self.filaments, self.other_filaments = _read_options(
-                    loaded.printer_id, loaded.filament_id, loaded.other_filament_ids
+                self.printers, self.filaments, self.owns = _read_options(
+                    loaded.printer_id, loaded.filament_ids
                 )
             except NotFoundError:
                 self._job_not_found()
@@ -458,31 +559,40 @@ class JobModal:
         if self.reload_list():
             ui.notify(messages.JOB_CREATED if loaded is None else messages.JOB_SAVED, type="positive")
 
+    def _field_key(self, field: str | None, index: int | None) -> str | None:
+        """The error key of a service error's field (a line field needs its line index)."""
+        if field in _LINE_FIELDS:
+            return line_key(index, field) if index is not None and index < len(self.rows) else None
+        return field if field in self._error_inputs() else None
+
     def _domain_error(self, exc: DomainError) -> None:
         message = messages.ERROR_MESSAGES.get(exc.code, messages.UNEXPECTED_ERROR)
+        key = self._field_key(exc.field, exc.index)
         if exc.field == "image":  # the pending image stays, so it can be removed
             self.image.show_error(message)
-        elif exc.field in self._error_inputs():
-            self.show_errors({exc.field: message})
+        elif key is not None:
+            self.show_errors({key: message})
         else:
             ui.notify(message, type="negative")
 
     def _not_found(self, exc: NotFoundError) -> None:
-        if exc.loc not in ("printer_id", "filament_id"):
+        """A referenced printer or filament is gone: the message under it, the options re-read;
+        else the job itself is gone."""
+        key = self._field_key(exc.loc, exc.index)
+        if exc.loc not in ("printer_id", "filament_id") or key is None:
             self._job_not_found()
             return
         loaded = self.loaded
         try:
-            self.printers, self.filaments, self.other_filaments = _read_options(
+            self.printers, self.filaments, self.owns = _read_options(
                 None if loaded is None else loaded.printer_id,
-                None if loaded is None else loaded.filament_id,
-                () if loaded is None else loaded.other_filament_ids,
+                () if loaded is None else loaded.filament_ids,
             )
         except Exception:
             logger.exception("Reading the job modal options failed")
         self._set_options()
         self.refresh_preview()
-        self.show_errors({exc.loc: messages.NOT_FOUND})
+        self.show_errors({key: messages.NOT_FOUND})
 
 
 def _validation_errors(exc: ValidationError) -> dict[str, str]:
