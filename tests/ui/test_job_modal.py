@@ -1,7 +1,7 @@
 """The job create / edit modal under the `User` fixture (spec §5, §7 *UI tests* 3 and 4).
 
 AC-UIT-04 (extended), AC-UIT-05; AC-JOB-15 (UI part), 26 (edit part), 29,
-30, 34, 36, 38, 40, 41, 43, 44, 50; AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
+30, 34, 36, 38, 40, 41, 43, 44, 50, 55 to 61, 70 (modal part); AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
 (edit part); AC-DSH-13; AC-CAT-08 / 18 (selector part); D22 (date only).
 
 Inputs are marked `job-{field}` (see `ui/job_modal.py`); selectors and the
@@ -117,7 +117,7 @@ async def _new(user: User) -> None:
 
 def _fill(user: User, part="Soporte", grams="27,19", minutes="56") -> None:
     _type(user, "part_name", part)
-    _type(user, "grams", grams)
+    _type(user, "grams-0", grams)
     _type(user, "minutes", minutes)
 
 
@@ -192,8 +192,8 @@ async def test_create_defaults(user: User, db, ana):
     before = clock.now().astimezone(ZoneInfo(get_settings().timezone))
     await _new(user)
     assert _el(user, "job-printer_id").value == printer.id
-    assert _el(user, "job-filament_id").value is None
-    assert _el(user, "job-filament_id").props["display-value"] == messages.CHOOSE_FILAMENT
+    assert _el(user, "job-filament_id-0").value is None
+    assert _el(user, "job-filament_id-0").props["display-value"] == messages.CHOOSE_FILAMENT
     assert _el(user, "job-status").value == "OK"
     assert not _el(user, "job-failure_reason").visible
     assert _el(user, "job-date").value == before.strftime("%d/%m/%Y")
@@ -213,7 +213,7 @@ async def test_empty_filament_is_required(user: User, db, ana):
     _fill(user)
     _save(user)
     await user.should_see(messages.REQUIRED_CHOICE)
-    assert _el(user, "job-filament_id").error == messages.REQUIRED_CHOICE
+    assert _el(user, "job-filament_id-0").error == messages.REQUIRED_CHOICE
     assert _dialog_open(user)
     assert _jobs(db) == []
 
@@ -228,10 +228,10 @@ async def test_dot_decimal_grams_and_hint(user: User, db, ana):
     assert _preview(user) == ["—"] * 4
     _save(user)
     await user.should_see(messages.DECIMAL_COMMA)
-    assert _el(user, "job-grams").error == messages.DECIMAL_COMMA
+    assert _el(user, "job-grams-0").error == messages.DECIMAL_COMMA
     assert _jobs(db) == []
-    _type(user, "grams", "1.234")  # a change clears the error
-    assert _el(user, "job-grams").error is None
+    _type(user, "grams-0", "1.234")  # a change clears the error
+    assert _el(user, "job-grams-0").error is None
     await user.should_see("¿Quisiste decir 1,234?")
     await user.should_see("= 1.234,0 g")
 
@@ -246,7 +246,7 @@ async def test_inline_errors_all_at_once(user: User, db, ana):
     _save(user)
     await user.should_see(messages.INVALID_DATE)
     assert _el(user, "job-part_name").error == messages.REQUIRED
-    assert _el(user, "job-grams").error == messages.INVALID_NUMBER
+    assert _el(user, "job-grams-0").error == messages.INVALID_NUMBER
     assert _el(user, "job-minutes").error == "Tiene que ser al menos 1."
     assert _el(user, "job-date").error == messages.INVALID_DATE
     assert _jobs(db) == []
@@ -464,13 +464,13 @@ async def test_no_change_save_is_a_no_op(user: User, db, ana, monkeypatch):
     monkeypatch.setattr(job_modal, "_save_job", lambda *args: calls.append(args))
     user.notify.messages.clear()
     await _edit(user, job.id)
-    assert _el(user, "job-grams").value == "27,2"
+    assert _el(user, "job-grams-0").value == "27,2"
     assert _el(user, "job-minutes").value == "56"
     assert not _save_enabled(user)  # D20: nothing changed, nothing to save
     _save(user)  # ignored: the button is disabled
     await asyncio.sleep(0.1)
     assert _dialog_open(user)
-    _type(user, "grams", "27,20")  # another text, the same value
+    _type(user, "grams-0", "27,20")  # another text, the same value
     assert _save_enabled(user)
     _save(user)
     await _closed(user)
@@ -515,7 +515,7 @@ async def test_edit_saves_a_change(user: User, db, ana):
     await _create_via_modal(user)
     (job,) = _jobs(db)
     await _edit(user, job.id)
-    _type(user, "grams", "30")
+    _type(user, "grams-0", "30")
     _save(user)
     await _notified(user, messages.JOB_SAVED)
     (line,) = _jobs(db)[0].filament_lines
@@ -641,7 +641,7 @@ async def test_errors_keep_changes_counted(user: User, db, ana):
     _filament(db)
     await _open_page(user)
     await _new(user)
-    _type(user, "grams", "27.32")
+    _type(user, "grams-0", "27.32")
     _save(user)
     await user.should_see(messages.DECIMAL_COMMA)
     user.find(marker="job-cancel").click()
@@ -671,14 +671,14 @@ async def test_edit_save_follows_every_input(user: User, db, ana):
     assert not _save_enabled(user)
     opened = {
         f: _el(user, f"job-{f}").value
-        for f in ("part_name", "printer_id", "filament_id", "grams", "minutes", "date",
+        for f in ("part_name", "printer_id", "filament_id-0", "grams-0", "minutes", "date",
                   "status", "failure_reason", "notes")
     }
     changes = {
         "part_name": "Otra pieza",
         "printer_id": other_printer.id,
-        "filament_id": other_filament.id,
-        "grams": "30",
+        "filament_id-0": other_filament.id,
+        "grams-0": "30",
         "minutes": "60",
         "date": "01/01/2025",
         "status": "FAILED",
@@ -730,7 +730,7 @@ async def test_edit_save_enabled_again_after_errors(user: User, db, ana, monkeyp
     await _create_via_modal(user)
     (job,) = _jobs(db)
     await _edit(user, job.id)
-    _type(user, "grams", "27.32")
+    _type(user, "grams-0", "27.32")
     _save(user)
     await user.should_see(messages.DECIMAL_COMMA)
     assert _dialog_open(user) and _save_enabled(user)
@@ -739,7 +739,7 @@ async def test_edit_save_enabled_again_after_errors(user: User, db, ana, monkeyp
         raise DomainError(ErrorCode.INACTIVE_PRINTER, "printer_id")
 
     monkeypatch.setattr(job_modal, "_save_job", inactive)
-    _type(user, "grams", "30")
+    _type(user, "grams-0", "30")
     _save(user)
     message = messages.ERROR_MESSAGES[ErrorCode.INACTIVE_PRINTER]
     for _ in range(RETRIES):
@@ -776,7 +776,7 @@ async def test_edit_save_stays_disabled_while_in_flight(user: User, db, ana, mon
 
     monkeypatch.setattr(job_modal, "_save_job", slow)
     await _edit(user, job.id)
-    _type(user, "grams", "30")
+    _type(user, "grams-0", "30")
     _save(user)
     for _ in range(RETRIES):
         if started.is_set():
@@ -865,50 +865,333 @@ async def test_edit_modal_has_no_refresh_checkbox(user: User, db, ana):
     assert not _save_enabled(user)  # AC-JOB-50
 
 
-# --- Filament lines (D26, #92: one line in the modal until #93) ---
+# --- Filament lines (D26) ---
 
 
-async def test_edit_changes_the_filament(user: User, db, ana):
-    _printer(db)
-    _filament(db)
-    await _open_page(user)
-    await _create_via_modal(user)
-    other = _filament(db, color="Blanco", price=30000)
-    (job,) = _jobs(db)
-    await _edit(user, job.id)
-    _set(user, "filament_id", other.id)
-    _save(user)
-    await _notified(user, messages.JOB_SAVED)
-    db.expire_all()
-    (line,) = _jobs(db)[0].filament_lines
-    assert (line.filament_id, line.grams_used) == (other.id, Decimal("27.2"))
-    assert line.filament_label_snapshot == "PLA Blanco (Grilon3)"
+def _line_count(user: User) -> int:
+    markers = {m for e in user.current_layout.descendants() for m in e._markers}
+    return len({m for m in markers if m.startswith("job-filament_id-")})
 
 
-async def test_edit_of_a_multi_line_job_keeps_the_other_lines(user: User, db, ana):
-    printer = _printer(db)
-    first = _filament(db)
-    second = _filament(db, material="PETG", color="Rojo", price=30000)
+def _remove_visible(user: User, index: int) -> bool:
+    return _el(user, f"job-filament-remove-{index}").visible
+
+
+def _add_line(user: User) -> None:
+    user.find(marker="job-filament-add").click()
+
+
+def _remove_line(user: User, index: int) -> None:
+    user.find(marker=f"job-filament-remove-{index}").click()
+
+
+def _two_line_job(db, printer, first, second, grams=(27.19, 10)) -> PrintJob:
     data = PrintJobCreate(
         part_name="Soporte doble",
         printer_id=printer.id,
         filaments=[
-            {"filament_id": first.id, "grams_used": 27.19},
-            {"filament_id": second.id, "grams_used": 10},
+            {"filament_id": first.id, "grams_used": grams[0]},
+            {"filament_id": second.id, "grams_used": grams[1]},
         ],
         print_time_minutes=56,
         status="OK",
     )
-    job = job_service.create_job(db, data)
+    return job_service.create_job(db, data)
+
+
+async def test_add_and_remove_lines(user: User, db, ana):
+    # AC-JOB-55
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    await user.should_see(messages.JOB_FILAMENTS)
+    assert _line_count(user) == 1
+    assert not _remove_visible(user, 0)
+    _add_line(user)
+    assert _line_count(user) == 2
+    assert _remove_visible(user, 0) and _remove_visible(user, 1)
+    assert _el(user, "job-filament_id-1").value is None  # a line added later starts empty
+    remove = _el(user, "job-filament-remove-1")
+    assert remove.props["aria-label"] == messages.REMOVE_FILAMENT
+    _remove_line(user, 1)
+    assert _line_count(user) == 1
+    assert not _remove_visible(user, 0)
+
+
+async def test_removing_a_middle_line_renumbers_the_others(user: User, db, ana):
+    _printer(db)
+    filaments = [_filament(db, color=color) for color in ("Negro", "Blanco", "Rojo")]
+    await _open_page(user)
+    await _new(user)
+    _add_line(user)
+    _add_line(user)
+    for index, (filament, grams) in enumerate(zip(filaments, ("1", "2", "3"))):
+        _set(user, f"filament_id-{index}", filament.id)
+        _type(user, f"grams-{index}", grams)
+    _remove_line(user, 1)
+    assert _line_count(user) == 2
+    assert [_el(user, f"job-filament_id-{i}").value for i in (0, 1)] == [
+        filaments[0].id, filaments[2].id
+    ]
+    assert [_el(user, f"job-grams-{i}").value for i in (0, 1)] == ["1", "3"]
+    assert _el(user, "job-grams-helper-1").text == "= 3,0 g"
+
+
+async def test_e2_preview_equals_saved(user: User, db, ana):
+    # AC-JOB-56
+    _printer(db)
+    negro = _filament(db)
+    glow = _filament(db, color="Glow", price=35000)
+    await _open_page(user)
+    await _new(user)
+    _type(user, "part_name", "Soporte")
+    _set(user, "filament_id-0", negro.id)
+    _type(user, "grams-0", "27,19")
+    _add_line(user)
+    _set(user, "filament_id-1", glow.id)
+    _type(user, "grams-1", "10,5")
+    _type(user, "minutes", "56")
+    assert _preview(user) == ["$ 1.026", "$ 2.052", "$ 3.078", "$ 4.104"]
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (job,) = _jobs(db)
+    assert (job.production_cost, job.price_2x, job.price_3x, job.price_4x) == (
+        1026, 2052, 3078, 4104
+    )
+    assert [(line.filament_id, line.grams_used) for line in job.filament_lines] == [
+        (negro.id, Decimal("27.2")), (glow.id, Decimal("10.5"))
+    ]
+
+
+async def test_sixteen_lines_disable_add(user: User, db, ana):
+    # AC-JOB-57 (the 1280 x 720 layout is the owner's manual check)
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    for _ in range(15):
+        _add_line(user)
+    assert _line_count(user) == 16
+    assert not _el(user, "job-filament-add").enabled
+    _add_line(user)  # ignored: the button is disabled
+    assert _line_count(user) == 16
+    _remove_line(user, 15)
+    assert _el(user, "job-filament-add").enabled
+    # The lines sit in the scrolling body; Cancelar / Guardar stay outside it
+    body = _el(user, "job-body")
+    assert "overflow-y: auto" in str(body.style) or body.style.get("overflow-y") == "auto"
+    inside = {m for e in body.descendants() for m in e._markers}
+    assert "job-filament_id-14" in inside
+    assert not inside & {"job-cancel", "job-save"}
+
+
+async def test_empty_grams_on_line_two(user: User, db, ana):
+    # AC-JOB-58
+    _printer(db)
+    negro = _filament(db)
+    glow = _filament(db, color="Glow", price=35000)
+    await _open_page(user)
+    await _new(user)
+    _set(user, "filament_id-0", negro.id)
+    _fill(user)
+    assert _preview(user)[0] == "$ 659"
+    _add_line(user)
+    _set(user, "filament_id-1", glow.id)
+    assert _preview(user) == ["—"] * 4
+    assert _el(user, "job-preview-hint").visible
+    _save(user)
+    await user.should_see(messages.INVALID_NUMBER)
+    assert _el(user, "job-grams-1").error == messages.INVALID_NUMBER
+    assert _el(user, "job-grams-0").error is None
+    assert _el(user, "job-filament_id-0").error is None
+    assert _el(user, "job-filament_id-1").error is None
+    assert _jobs(db) == []
+
+
+async def test_same_filament_on_two_lines(user: User, db, ana):
+    # AC-JOB-59
+    _printer(db)
+    negro = _filament(db)
+    _filament(db, color="Glow")
+    await _open_page(user)
+    await _new(user)
+    _set(user, "filament_id-0", negro.id)
+    _fill(user)
+    _add_line(user)
+    _set(user, "filament_id-1", negro.id)
+    _type(user, "grams-1", "10")
+    assert _preview(user) == ["—"] * 4
+    _save(user)
+    message = "Ese filamento ya está en otra línea."
+    assert messages.ERROR_MESSAGES[ErrorCode.DUPLICATE_FILAMENT] == message
+    await user.should_see(message, retries=RETRIES)
+    assert _el(user, "job-filament_id-1").error == message
+    assert _el(user, "job-filament_id-0").error is None
+    assert _dialog_open(user)
+    assert _jobs(db) == []
+
+
+async def test_edit_a_two_line_job(user: User, db, ana, monkeypatch):
+    # AC-JOB-60 (first job): lines in order, Guardar disabled, line 2's grams only
+    printer = _printer(db)
+    first = _filament(db)
+    second = _filament(db, material="PETG", color="Rojo", price=30000)
+    job = _two_line_job(db, printer, first, second)
+    filament_service.update_filament(db, first.id, FilamentUpdate(price_per_kg=45000))
     await _open_page(user)
     await _edit(user, job.id)
-    assert _el(user, "job-filament_id").value == first.id
-    assert _el(user, "job-grams").value == "27,2"
+    assert _line_count(user) == 2
+    assert [_el(user, f"job-filament_id-{i}").value for i in (0, 1)] == [first.id, second.id]
+    assert [_el(user, f"job-grams-{i}").value for i in (0, 1)] == ["27,2", "10,0"]
     # 32.640.000 + 10 x 30000 x 60 + 1.260.000 + 5.600.000 = 57.500.000 -> 958,33 -> 959
     assert _preview(user)[0] == "$ 959"
-    _type(user, "grams", "30")
+    assert not _save_enabled(user)
+    sent = []
+    real_save = job_modal._save_job
+    monkeypatch.setattr(
+        job_modal, "_save_job", lambda *args: (sent.append(args[1]), real_save(*args))
+    )
+    _type(user, "grams-1", "12")
+    assert _save_enabled(user)
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    (payload,) = sent
+    assert payload.model_fields_set == {"filaments"}
+    assert [(line.filament_id, line.grams_used) for line in payload.filaments] == [
+        (first.id, Decimal("27.2")), (second.id, Decimal("12.0"))
+    ]
+    db.expire_all()
+    lines = _jobs(db)[0].filament_lines
+    assert [(line.filament_id, line.grams_used) for line in lines] == [
+        (first.id, Decimal("27.2")), (second.id, Decimal("12.0"))
+    ]
+    # Every snapshot kept: the old PLA price, not the new 45.000
+    assert [line.filament_price_kg_snapshot for line in lines] == [20000, 30000]
+
+
+async def test_edit_with_an_inactive_line_filament(user: User, db, ana):
+    # AC-JOB-60 (second job): `(inactivo)`, saves with a grams edit; a new line offers active only
+    printer = _printer(db)
+    old = _filament(db, color="Viejo")
+    other = _filament(db, material="PETG", color="Rojo", price=30000)
+    spare = _filament(db, color="Blanco")
+    job = _two_line_job(db, printer, old, other)
+    filament_service.deactivate_filament(db, old.id)
+    await _open_page(user)
+    await _edit(user, job.id)
+    line0 = _el(user, "job-filament_id-0")
+    assert line0.value == old.id
+    assert line0.options[old.id] == "PLA Viejo (Grilon3) (inactivo)"
+    assert old.id not in _el(user, "job-filament_id-1").options
+    assert not _save_enabled(user)
+    _add_line(user)
+    assert set(_el(user, "job-filament_id-2").options) == {other.id, spare.id}
+    _remove_line(user, 2)
+    _type(user, "grams-0", "30")
     _save(user)
     await _notified(user, messages.JOB_SAVED)
     db.expire_all()
-    stored = [(line.filament_id, line.grams_used) for line in _jobs(db)[0].filament_lines]
-    assert stored == [(first.id, Decimal("30.0")), (second.id, Decimal("10.0"))]
+    lines = _jobs(db)[0].filament_lines
+    assert [(line.filament_id, line.grams_used) for line in lines] == [
+        (old.id, Decimal("30.0")), (other.id, Decimal("10.0"))
+    ]
+
+
+@pytest.mark.parametrize("close", ["shake", "cancel"])
+async def test_lines_and_the_discard_guard(user: User, db, ana, close):
+    # AC-JOB-61
+    printer = _printer(db)
+    first = _filament(db)
+    second = _filament(db, color="Glow")
+
+    def attempt() -> None:
+        if close == "shake":
+            user.find(marker="job-dialog").trigger("shake")
+        else:
+            user.find(marker="job-cancel").click()
+
+    await _open_page(user)
+    await _new(user)
+    _add_line(user)
+    attempt()
+    await user.should_see(messages.DISCARD_TITLE)
+    assert _dialog_open(user)
+    user.find(marker="job-discard-discard").click()
+    await _closed(user)
+
+    await _new(user)
+    assert _line_count(user) == 1  # reopening starts again with one line
+    _add_line(user)
+    _remove_line(user, 1)  # an empty line added and removed: no change
+    attempt()
+    await _closed(user)
+    assert not _el(user, "job-discard").value
+
+    # Removing a stored line is a change
+    job = _two_line_job(db, printer, first, second)
+    await user.open("/")
+    await user.should_see(marker=f"job-{job.id}-edit")
+    await _edit(user, job.id)
+    assert not _save_enabled(user)
+    _remove_line(user, 1)
+    assert _save_enabled(user)
+    attempt()
+    await user.should_see(messages.DISCARD_TITLE)
+    assert _dialog_open(user)
+
+
+async def test_list_errors_show_under_the_section_title(user: User, db, ana, monkeypatch):
+    # AC-JOB-70 (modal part): a 17-line `too_long` through the error mapping
+    _printer(db)
+    _filament(db)
+
+    def too_long(*args):
+        PrintJobCreate.model_validate({
+            "part_name": "x", "printer_id": 1, "print_time_minutes": 1, "status": "OK",
+            "filaments": [{"filament_id": i, "grams_used": 1} for i in range(1, 18)],
+        })
+
+    monkeypatch.setattr(job_modal, "_save_job", too_long)
+    await _open_page(user)
+    await _new(user)
+    assert not _el(user, "job-filaments-error").visible
+    _fill(user)
+    _save(user)
+    await user.should_see("Máximo 16 filamentos.", retries=RETRIES)
+    error = _el(user, "job-filaments-error")
+    assert error.visible and error.text == "Máximo 16 filamentos."
+    assert _el(user, "job-filament_id-0").error is None
+    assert _el(user, "job-grams-0").error is None
+    assert _dialog_open(user)
+    _add_line(user)  # a line change clears the list error
+    assert not _el(user, "job-filaments-error").visible
+
+
+async def test_line_service_errors_under_their_line(user: User, db, ana, monkeypatch):
+    # §1.1 *Line-indexed errors*: `inactive_filament` and `not_found` on line 2
+    _printer(db)
+    negro = _filament(db)
+    glow = _filament(db, color="Glow")
+    await _open_page(user)
+    await _new(user)
+    _set(user, "filament_id-0", negro.id)
+    _fill(user)
+    _add_line(user)
+    _set(user, "filament_id-1", glow.id)
+    _type(user, "grams-1", "10")
+    filament_service.deactivate_filament(db, glow.id)
+    _save(user)
+    message = messages.ERROR_MESSAGES[ErrorCode.INACTIVE_FILAMENT]
+    await user.should_see(message, retries=RETRIES)
+    assert _el(user, "job-filament_id-1").error == message
+    assert _el(user, "job-filament_id-0").error is None
+
+    def gone(*args):
+        raise job_service.NotFoundError("filament", "filament_id", index=1)
+
+    monkeypatch.setattr(job_modal, "_save_job", gone)
+    _save(user)
+    await user.should_see(messages.NOT_FOUND, retries=RETRIES)
+    assert _el(user, "job-filament_id-1").error == messages.NOT_FOUND
+    assert _dialog_open(user)
