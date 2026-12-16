@@ -1,6 +1,6 @@
 Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 
-## F4. Catalogs: printers & filaments — §3.1, §3.2, §5
+## F4. Catalogs: printers, filaments & supplies — §3.1, §3.2, §5
 
 | ID | Task | Given | When | Then | Ref |
 | --- | --- | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-CAT-11 | M2.2 | Inactive printer | **Reactivar** | Back in the active group (in sort order) and in new-job selectors | §3.2 |
 | AC-CAT-12 | M2.1 | Printers `"zeta"`, `"Bambu"`, `"ábaco"` (all active) | List `/catalogs` | Order `ábaco`, `Bambu`, `zeta`; equal names ordered by `id` | §5 *Catalog ordering* |
 | AC-CAT-13 | M2.1 | Filaments | List | Ordered by `material, color, brand, id`, case- and accent-insensitive, active first | §5 |
-| AC-CAT-14 | M2.1 | Job saved with filament `PLA Negro (Grilon3)` at `20000`/kg | Edit that filament's color and price | The job keeps its `filament_label_snapshot`, price snapshot and costs | §3.2, §4.2 |
+| AC-CAT-14 | M2.1 | Job saved with filament `PLA Negro (Grilon3)` at `20000`/kg | Edit that filament's color and price | The job's filament line keeps its `filament_label_snapshot`, material/color/brand and price snapshots, and the job its costs | §3.2, §4.2 |
 | AC-CAT-15 | M2.2 | `/catalogs` | Look for a delete action | None exists (deactivate only) | §3.2 |
 | AC-CAT-16 | M2.1 | Inactive printer / active printer | Deactivate it / reactivate it | No error, no change (idempotent) | §3.2 |
 | AC-CAT-17 | M2.2 | Inactive printer | Edit its wear cost (without reactivating) | Saved; the printer stays inactive; the edit button is available on the greyed row | §3.2 |
@@ -33,3 +33,10 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-CAT-27 *(ui)* | #43 | **Editar** a printer | Change `Potencia (W)` and back to the exact loaded text, **Cancelar**; then change it to another value, **Cancelar** | First: closes without a question. Second: the question appears | §5 *Unsaved changes* (D17) |
 | AC-CAT-28 *(ui)* | #43 | Catalog modal with changes | Successful **Guardar**; **Guardar** after a change that parses to the stored value (e.g. `"  Prusa "` for `"Prusa"`); **Guardar** that hits `not_found`; **Guardar** with inline errors | The first three close the modal with no question; the last keeps it open and the changes still count as unsaved | §5 *Unsaved changes* (D17) |
 | AC-CAT-29 *(ui)* | M2.2, #58 | `/catalogs`, a printer and a filament | **Editar**: change an input, then set it back to the exact opening text; save with inline errors or a failed save; open **Nueva impresora** / **Nuevo filamento** | Edit: **Guardar** disabled on open, enabled by any text change (an added space too), disabled again when every text is back to its opening text; disabled while a save is in flight, enabled again after inline errors or a failed save; every new opening of **Editar** starts disabled. Create: **Guardar** always enabled | §5 `/catalogs` (D20) |
+| AC-CAT-30 *(D27)* | #95 | `/catalogs` | Create supply `Imán 10 mm` with `150` | Listed in the `Insumos` section as `Imán 10 mm`, `$ 150`, `activo`; notify *"Insumo guardado."* | §3.1 `supplies`, §5 |
+| AC-CAT-31 *(D27)* | #95 | Supply schema | `unit_cost` `1.500,4` (UI) / `1500.4` / `-1` / `1000001` / `0`; `name` `"   "` / 101 chars | `1501` / `1501` / `greater_than_equal` / `less_than_equal` / valid; `string_too_short` (*"Completá este campo."*) / `string_too_long` | §3.1 |
+| AC-CAT-32 *(D27)* | #95 | Active supply | **Desactivar**; deactivate again; edit it while inactive; **Reactivar** | Moves to the bottom, greyed, `inactivo`, **Reactivar**, notify *"Insumo desactivado."*; second deactivate is a no-op with no error; the edit saves and it stays inactive; reactivated: notify *"Insumo reactivado."* | §3.2, §5 |
+| AC-CAT-33 *(D27)* | #95 | Supplies `"Iman"` (#1), `"imán"` (#2), `"Caja"` | List `/catalogs`; open a job modal supply select | Order `Caja`, `Iman`, `imán` (case- and accent-insensitive, ties by `id`); the select shows `"Caja"`, `"Iman (#1)"`, `"imán (#2)"` (catalog order), then `Otro` | §5 *Catalog ordering*, *Duplicate names* |
+| AC-CAT-34 *(D27)* | #95 | No supplies | Open `/catalogs` | *"Todavía no cargaste insumos."* in the table area; **Nuevo insumo** above it still works | §5 |
+| AC-CAT-35 *(D27)* | #95 | Supply modals | Esc on a dirty **Nuevo insumo**; **Editar** a supply without changes; expired session on **Guardar** | *"¿Descartar los cambios?"* (D17); **Guardar** disabled until a change (D20); redirect to `/login` | §5 *Unsaved changes*, D20 |
+| AC-CAT-36 *(D27)* | #95 | No supplies, active printer and filament | Open `/` | The *No active catalog* state is not shown (supplies are optional) | §5 *States* |
