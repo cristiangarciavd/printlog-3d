@@ -118,7 +118,9 @@ def stored_row(engine, job_id) -> dict | None:
 
 def as_job(row: dict) -> SimpleNamespace:
     """A stored row as a job-like object (for `compute_job_costs(existing_job=...)`)."""
-    return SimpleNamespace(**row, filament_lines=[SimpleNamespace(**item) for item in row["lines"]])
+    return SimpleNamespace(
+        **row, filament_lines=[SimpleNamespace(**item) for item in row["lines"]], supply_lines=[]
+    )
 
 
 def costs_of(job) -> tuple:

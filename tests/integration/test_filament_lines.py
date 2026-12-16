@@ -152,7 +152,7 @@ def test_e1_line_snapshots(db, engine, monkeypatch):  # AC-PRC-01, AC-PRC-16
 def test_e2_two_lines(engine, e2):  # AC-PRC-17
     job_id, _, negro, glow = e2
     values, rows = stored(engine, job_id)
-    assert [values[f] for f in JOB_FIELDS[4:]] == [1026, 2052, 3078, 4104]
+    assert [values[f] for f in JOB_FIELDS[4:]] == [1026, 2052, 3078, 4104, 0, 1026]
     assert [(r["position"], r["filament_id"], r["grams_used"]) for r in rows] == [
         (0, negro.id, Decimal("27.2")),
         (1, glow.id, Decimal("10.5")),

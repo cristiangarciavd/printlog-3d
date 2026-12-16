@@ -38,7 +38,10 @@ COST_FIELDS = ("production_cost", "price_2x", "price_3x", "price_4x")
 LINE_SNAPSHOT_FIELDS = ("filament_label_snapshot", "filament_price_kg_snapshot")
 ROW_FIELDS = tuple(c.key for c in inspect(PrintJob).columns)
 LINE_FIELDS = tuple(c.key for c in inspect(PrintJobFilament).columns)
-KEPT_FIELDS = tuple(f for f in ROW_FIELDS if f not in SNAPSHOT_FIELDS + COST_FIELDS)
+# `supplies_cost` and `total_cost` (D27) are costs too.
+KEPT_FIELDS = tuple(
+    f for f in ROW_FIELDS if f not in SNAPSHOT_FIELDS + COST_FIELDS + ("supplies_cost", "total_cost")
+)
 
 
 @pytest.fixture(autouse=True)
