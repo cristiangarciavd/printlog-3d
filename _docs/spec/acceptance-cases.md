@@ -31,13 +31,13 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F2 | CLI user management | [`acceptance/f02-cli-users.md`](acceptance/f02-cli-users.md) | `AC-CLI-01` to `AC-CLI-15` (15) |
 | F3 | Login, session & access | [`acceptance/f03-login-session.md`](acceptance/f03-login-session.md) | `AC-AUTH-01` to `AC-AUTH-18` (18) |
 | F4 | Catalogs: printers, filaments & supplies | [`acceptance/f04-catalogs.md`](acceptance/f04-catalogs.md) | `AC-CAT-01` to `AC-CAT-36` (36) |
-| F5 | Pricing & snapshots | [`acceptance/f05-pricing-snapshots.md`](acceptance/f05-pricing-snapshots.md) | `AC-PRC-01` to `AC-PRC-29` (29) |
-| F6 | Print jobs: create, edit, delete | [`acceptance/f06-print-jobs.md`](acceptance/f06-print-jobs.md) | `AC-JOB-01` to `AC-JOB-69` (69; 45 to 49 superseded by D23) |
+| F5 | Pricing & snapshots | [`acceptance/f05-pricing-snapshots.md`](acceptance/f05-pricing-snapshots.md) | `AC-PRC-01` to `AC-PRC-30` (30) |
+| F6 | Print jobs: create, edit, delete | [`acceptance/f06-print-jobs.md`](acceptance/f06-print-jobs.md) | `AC-JOB-01` to `AC-JOB-71` (71; 45 to 49 superseded by D23) |
 | F7 | Dashboard list | [`acceptance/f07-dashboard-list.md`](acceptance/f07-dashboard-list.md) | `AC-DSH-01` to `AC-DSH-69` (69) |
 | F8 | Images | [`acceptance/f08-images.md`](acceptance/f08-images.md) | `AC-IMG-01` to `AC-IMG-18` (18) |
 | F9 | Signed image route | [`acceptance/f09-image-route.md`](acceptance/f09-image-route.md) | `AC-RTE-01` to `AC-RTE-14` (14) |
 | F10 | es-AR number and date input | [`acceptance/f10-number-date-input.md`](acceptance/f10-number-date-input.md) | `AC-PRS-01` to `AC-PRS-10` (10) |
-| F11 | Quotes & PDF | [`acceptance/f11-quotes-pdf.md`](acceptance/f11-quotes-pdf.md) | `AC-QTE-01` to `AC-QTE-38` (38) |
+| F11 | Quotes & PDF | [`acceptance/f11-quotes-pdf.md`](acceptance/f11-quotes-pdf.md) | `AC-QTE-01` to `AC-QTE-41` (41) |
 | F12 | Error display | [`acceptance/f12-error-display.md`](acceptance/f12-error-display.md) | `AC-ERR-01` to `AC-ERR-07` (7) |
 | F13 | First run with one command (decision D6) | [`acceptance/f13-first-run.md`](acceptance/f13-first-run.md) | `AC-RUN-01` to `AC-RUN-18` (18) |
 | F14 | Automated UI tests (decision D3) | [`acceptance/f14-ui-tests.md`](acceptance/f14-ui-tests.md) | `AC-UIT-01` to `AC-UIT-13` (13) |
