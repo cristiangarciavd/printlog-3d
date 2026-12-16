@@ -47,6 +47,7 @@ MAX_VALUES: dict[str, str] = {
     "power_watts": "10.000 W",
     "wear_cost_per_hour": "$ 100.000",
     "price_per_kg": "$ 2.000.000",
+    "unit_cost": "$ 1.000.000",
     "unit_price": "$ 300.000.000",
     "quantity": "1.000",
     "discount_percent": "100",
@@ -142,9 +143,11 @@ ACTIVE = "activo"
 CATALOGS_TITLE = "Catálogos"
 PRINTERS_TITLE = "Impresoras"
 FILAMENTS_TITLE = "Filamentos"
+SUPPLIES_TITLE = "Insumos"
 CATALOGS_HINT = "Editar o desactivar un ítem no cambia los trabajos ya registrados."
 NEW_PRINTER = "Nueva impresora"
 NEW_FILAMENT = "Nuevo filamento"
+NEW_SUPPLY = "Nuevo insumo"
 EDIT = "Editar"
 DEACTIVATE = "Desactivar"
 REACTIVATE = "Reactivar"
@@ -152,6 +155,7 @@ SAVE = "Guardar"
 CANCEL = "Cancelar"
 EDIT_PRINTER = "Editar impresora"
 EDIT_FILAMENT = "Editar filamento"
+EDIT_SUPPLY = "Editar insumo"
 # Discard confirmation (unsaved changes in a create/edit modal, D17)
 DISCARD_TITLE = "¿Descartar los cambios?"
 DISCARD_TEXT = "Lo que cambiaste no se va a guardar."
@@ -165,6 +169,8 @@ FILAMENT_MATERIAL = "Material"
 FILAMENT_COLOR = "Color"
 FILAMENT_BRAND = "Marca"
 FILAMENT_PRICE = "Precio ($/kg)"
+SUPPLY_NAME = "Nombre"
+SUPPLY_UNIT_COST = "Costo unitario ($)"
 # Table headers
 HEADER_NAME = "Nombre"
 HEADER_POWER = "Potencia"
@@ -173,17 +179,22 @@ HEADER_MATERIAL = "Material"
 HEADER_COLOR = "Color"
 HEADER_BRAND = "Marca"
 HEADER_PRICE = "Precio"
+HEADER_UNIT_COST = "Costo unitario"
 HEADER_STATUS = "Estado"
 HEADER_ACTIONS = "Acciones"
 NO_PRINTERS = "Todavía no cargaste impresoras."
 NO_FILAMENTS = "Todavía no cargaste filamentos."
+NO_SUPPLIES = "Todavía no cargaste insumos."
 # Success notifications
 PRINTER_SAVED = "Impresora guardada."
 FILAMENT_SAVED = "Filamento guardado."
+SUPPLY_SAVED = "Insumo guardado."
 PRINTER_DEACTIVATED = "Impresora desactivada."
 FILAMENT_DEACTIVATED = "Filamento desactivado."
+SUPPLY_DEACTIVATED = "Insumo desactivado."
 PRINTER_REACTIVATED = "Impresora reactivada."
 FILAMENT_REACTIVATED = "Filamento reactivado."
+SUPPLY_REACTIVATED = "Insumo reactivado."
 
 # --- / (job list) ---
 # The section title is `NAV_JOBS` ("Trabajos").

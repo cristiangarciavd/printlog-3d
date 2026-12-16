@@ -11,18 +11,18 @@ from sqlalchemy import Integer, Numeric, inspect, select
 from sqlalchemy.exc import SAWarning
 from sqlalchemy.orm import Session
 
-from printlog.models import Base, Filament, PrintJob, Printer, User
+from printlog.models import Base, Filament, PrintJob, Printer, Supply, User
 from printlog.models.types import UTCDateTime
 from printlog.schemas.filament import PRICE_PER_KG_MAX
 from printlog.schemas.printer import POWER_WATTS_MAX, WEAR_COST_PER_HOUR_MAX
 
-MODELS = [User, Printer, Filament, PrintJob]
+MODELS = [User, Printer, Filament, PrintJob, Supply]
 NULLABLE = {"price_2x", "price_3x", "price_4x", "failure_reason", "image_path", "notes"}
 INTEGER_MONEY = {
     "price_per_kg", "wear_cost_per_hour", "production_cost",
     "price_2x", "price_3x", "price_4x",
     "filament_price_kg_snapshot", "printer_power_watts_snapshot",
-    "printer_wear_per_hour_snapshot", "kwh_cost_snapshot",
+    "printer_wear_per_hour_snapshot", "kwh_cost_snapshot", "unit_cost",
 }
 NOW = datetime(2026, 12, 2, 13, 0, tzinfo=UTC)
 
@@ -31,8 +31,8 @@ def _columns():
     return [(model, column) for model in MODELS for column in model.__table__.columns]
 
 
-def test_one_base_four_tables():
-    assert set(Base.metadata.tables) == {"users", "printers", "filaments", "print_jobs"}
+def test_one_base_five_tables():
+    assert set(Base.metadata.tables) == {"users", "printers", "filaments", "print_jobs", "supplies"}
 
 
 def test_column_types():
@@ -72,6 +72,7 @@ def test_lengths():
         ("filaments", "brand"): 100,
         ("filaments", "material"): 50,
         ("filaments", "color"): 50,
+        ("supplies", "name"): 100,
         ("print_jobs", "part_name"): 150,
         ("print_jobs", "status"): 20,
         ("print_jobs", "image_path"): 255,
@@ -85,6 +86,7 @@ def test_users_constraints_and_defaults(engine):
     assert User.__table__.c.token_version.default.arg == 0
     assert Printer.__table__.c.is_active.default.arg is True
     assert Filament.__table__.c.is_active.default.arg is True
+    assert Supply.__table__.c.is_active.default.arg is True
     Base.metadata.create_all(engine)
     with Session(engine) as db:
         db.add(User(username="admin", hashed_password="x", created_at=NOW))
