@@ -11,6 +11,8 @@ import pytest
 from nicegui import app as nicegui_app
 from nicegui import storage
 from nicegui.testing import User
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from printlog.models import User as UserRow
 from printlog.services import auth, clock, user as user_service
@@ -323,3 +325,24 @@ async def test_logs_carry_no_username_or_password(user: User, db, ana, caplog):
     assert f"Changed password of user {ana.id}" in texts
     assert_no_markers(caplog, ["zoe.renamed", ANA_PASSWORD, NEW_PASSWORD, "wrong-password"])
 
+
+
+async def test_rename_database_error_logs_no_username(user: User, db, ana, monkeypatch, caplog):
+    # #84: a real failing statement with the new username bound; the traceback
+    # is logged, but the engine hides the bound value (`hide_parameters=True`).
+    marker = "marker.username.84"
+
+    def failing_rename(user_id: int, new_username: str) -> bool:
+        with account.db_session() as session:
+            session.execute(text("INSERT INTO missing_table (username) VALUES (:u)"), {"u": new_username})
+        return True
+
+    monkeypatch.setattr(account, "_rename", failing_rename)
+    caplog.set_level(logging.DEBUG)
+    await _open(user)
+    _rename(user, marker)
+    await _notified(user, messages.UNEXPECTED_ERROR)
+    (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert isinstance(record.exc_info[1], OperationalError)
+    assert_no_markers(caplog, [marker])
+    caplog.clear()  # the `user` fixture fails on unexpected ERROR logs

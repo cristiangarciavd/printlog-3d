@@ -25,7 +25,12 @@ def _enable_sqlite_foreign_keys(dbapi_connection, connection_record) -> None:
 
 
 def build_engine(url: str, **kwargs) -> Engine:
-    """Create an engine; SQLite gets the thread/timeout args and the FK listener."""
+    """Create an engine; SQLite gets the thread/timeout args and the FK listener.
+
+    Every engine hides bound parameters in exception text and engine logging,
+    so a logged database error never carries customer text (spec §1.1).
+    """
+    kwargs["hide_parameters"] = True
     is_sqlite = url.startswith("sqlite")
     if is_sqlite:
         connect_args = {"check_same_thread": False, "timeout": 30}
