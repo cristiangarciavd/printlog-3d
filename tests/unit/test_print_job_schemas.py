@@ -1,4 +1,4 @@
-"""Print job schemas (spec §3.1 `print_jobs`, `print_job_filaments`; AC-JOB-02 to 04, 12, 13, 22, 31, 32, 39, 51)."""
+"""Print job schemas (spec §3.1 `print_jobs`, `print_job_filaments`; AC-JOB-02 to 04, 12, 13, 22, 31, 32, 39, 51, 62)."""
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -11,10 +11,13 @@ from printlog.schemas.print_job import (
     GRAMS_USED_MAX,
     PART_NAME_MAX_LENGTH,
     PRINT_TIME_MINUTES_MAX,
+    SUPPLY_LINES_MAX,
+    SUPPLY_QUANTITY_MAX,
     TEXT_MAX_LENGTH,
     FilamentLine,
     PrintJobCreate,
     PrintJobUpdate,
+    SupplyLine,
 )
 
 ART = timezone(timedelta(hours=-3))
@@ -63,6 +66,7 @@ def test_bound_constants():
 def test_valid_create_defaults():
     job = PrintJobCreate(**VALID)
     assert job.filaments == [FilamentLine(filament_id=2, grams_used=Decimal("27.2"))]
+    assert job.supplies == []
     assert (job.failure_reason, job.notes, job.printed_at) == (None, None, None)
     assert job.model_dump(exclude_unset=True).keys() == VALID.keys()
 
@@ -251,3 +255,80 @@ def test_update_values_validated_like_create():
         "status": "FAILED",
     }
     assert single_error(PrintJobUpdate, print_time_minutes=0)["loc"] == ("print_time_minutes",)
+
+
+# --- Supply lines (D27; AC-JOB-62) ---------------------------------------------
+
+CATALOG = {"supply_id": 1, "quantity": 2}
+OTRO = {"supply_id": None, "quantity": 1, "name": "Caja", "unit_cost": 500}
+
+
+def supply_error(line: dict) -> dict:
+    error = single_error(PrintJobCreate, **{**VALID, "supplies": [line]})
+    assert error["loc"][:2] == ("supplies", 0)
+    return error
+
+
+def test_supply_bound_constants():
+    assert (SUPPLY_LINES_MAX, SUPPLY_QUANTITY_MAX) == (10, 100)
+
+
+def test_supply_lines_valid():
+    job = PrintJobCreate(**VALID, supplies=[CATALOG, {**OTRO, "name": "  Caja ", "unit_cost": 499.2}])
+    assert job.supplies == [
+        SupplyLine(supply_id=1, quantity=2),
+        SupplyLine(supply_id=None, quantity=1, name="Caja", unit_cost=500),
+    ]
+    # A catalog line may send `null` for the Otro fields.
+    assert PrintJobCreate(**VALID, supplies=[{**CATALOG, "name": None, "unit_cost": None}])
+    # Two Otro lines with the same name are fine (the schema has no duplicate rule).
+    assert len(PrintJobCreate(**VALID, supplies=[OTRO, OTRO]).supplies) == 2
+
+
+@pytest.mark.parametrize("schema", [PrintJobCreate, PrintJobUpdate])
+def test_supply_line_count(schema):  # AC-JOB-62
+    data = {**VALID} if schema is PrintJobCreate else {}
+    assert len(schema(**data, supplies=[OTRO] * 10).supplies) == 10
+    assert schema(**data, supplies=[]).supplies == []
+    error = single_error(schema, **data, supplies=[OTRO] * 11)
+    assert (error["type"], error["loc"]) == ("too_long", ("supplies",))
+
+
+@pytest.mark.parametrize(
+    ("quantity", "error_type"),
+    [(0, "greater_than_equal"), (101, "less_than_equal"), (1.5, "int_type"), ("2", "int_type")],
+)
+def test_supply_quantity_rejected(quantity, error_type):  # AC-JOB-62
+    error = supply_error({**CATALOG, "quantity": quantity})
+    assert (error["type"], error["loc"]) == (error_type, ("supplies", 0, "quantity"))
+
+
+@pytest.mark.parametrize("field", ["name", "unit_cost"])
+def test_otro_requires_name_and_unit_cost(field):  # AC-JOB-62
+    line = {k: v for k, v in OTRO.items() if k != field}
+    error = supply_error(line)
+    assert (error["type"], error["loc"]) == ("missing", ("supplies", 0, field))
+    error = supply_error({**OTRO, field: None})
+    assert (error["type"], error["loc"]) == ("missing", ("supplies", 0, field))
+
+
+@pytest.mark.parametrize(("field", "value"), [("name", "Caja"), ("unit_cost", 500)])
+def test_catalog_line_rejects_otro_fields(field, value):  # AC-JOB-62
+    error = supply_error({**CATALOG, field: value})
+    assert (error["type"], error["loc"]) == ("otro_field_not_allowed", ("supplies", 0, field))
+
+
+def test_supply_line_fields():
+    assert supply_error({"quantity": 1})["type"] == "missing"  # `supply_id` is required
+    assert supply_error({**CATALOG, "supply_id": "1"})["type"] == "int_type"
+    assert supply_error({**CATALOG, "extra": 1})["type"] == "extra_forbidden"
+    assert supply_error({**OTRO, "name": "x" * 101})["type"] == "string_too_long"
+    assert supply_error({**OTRO, "name": "   "})["type"] == "string_too_short"
+    assert supply_error({**OTRO, "unit_cost": 1_000_001})["type"] == "less_than_equal"
+    assert supply_error({**OTRO, "unit_cost": -1})["type"] == "greater_than_equal"
+
+
+def test_update_supplies_optional_and_null_rejected():  # AC-JOB-62
+    assert "supplies" not in PrintJobUpdate().model_dump(exclude_unset=True)
+    error = single_error(PrintJobUpdate, supplies=None)
+    assert (error["type"], error["loc"]) == ("missing", ("supplies",))

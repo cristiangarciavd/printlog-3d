@@ -14,6 +14,10 @@ The filament lines (D26) are a tuple of `LineForm` (filament id and grams
 text) in the form; errors on a line use the key `line_key(i, field)`
 (`"filaments.1.grams_used"`) and errors on the whole list the key
 `FILAMENTS` (spec §1.1 *Line-indexed errors*).
+
+The modal has no supply inputs yet (#97): on edit the preview uses the job's
+stored supply lines (`LoadedJob.supply_lines`), which a save without
+`supplies` keeps, so preview = saved (D27).
 """
 
 from collections.abc import Sequence
@@ -25,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from printlog.models import Filament, Printer, PrintJob, PrintJobFilament
+from printlog.models import Filament, Printer, PrintJob, PrintJobFilament, PrintJobSupply
 from printlog.schemas.print_job import (
     GramsUsed,
     PrintJobCreate,
@@ -109,6 +113,20 @@ class LoadedLine:
 
 
 @dataclass(frozen=True)
+class LoadedSupplyLine:
+    """One stored supply line (input fields and snapshots; `supply_id` `None`: **Otro**)."""
+
+    supply_id: int | None
+    quantity: int
+    name_snapshot: str
+    unit_cost_snapshot: int
+
+    @classmethod
+    def from_model(cls, line: PrintJobSupply) -> "LoadedSupplyLine":
+        return cls(**{f.name: getattr(line, f.name) for f in fields(cls)})
+
+
+@dataclass(frozen=True)
 class LoadedJob:
     """The edited job as read when the modal opened (input fields, snapshots and lines)."""
 
@@ -126,12 +144,25 @@ class LoadedJob:
     kwh_cost_snapshot: int
     filament_lines: tuple[LoadedLine, ...] = ()
     image_path: str | None = None
+    supply_lines: tuple[LoadedSupplyLine, ...] = ()
 
     @classmethod
     def from_model(cls, job: PrintJob) -> "LoadedJob":
-        values = {f.name: getattr(job, f.name) for f in fields(cls) if f.name != "filament_lines"}
+        line_fields = ("filament_lines", "supply_lines")
+        values = {f.name: getattr(job, f.name) for f in fields(cls) if f.name not in line_fields}
         lines = tuple(LoadedLine.from_model(line) for line in job.filament_lines)
-        return cls(**values, filament_lines=lines)
+        supplies = tuple(LoadedSupplyLine.from_model(line) for line in job.supply_lines)
+        return cls(**values, filament_lines=lines, supply_lines=supplies)
+
+    @property
+    def supply_inputs(self) -> tuple[tuple[int | None, int, str | None, int | None], ...]:
+        """The stored supply lines as `JobState.supply_lines` (Otro: name and unit cost)."""
+        return tuple(
+            (line.supply_id, line.quantity, None, None)
+            if line.supply_id is not None
+            else (None, line.quantity, line.name_snapshot, line.unit_cost_snapshot)
+            for line in self.supply_lines
+        )
 
     @property
     def filament_ids(self) -> tuple[int, ...]:
@@ -264,7 +295,9 @@ def preview_costs(
     needs a known filament and grams that parse inside the schema range, and
     minutes likewise; grams are the value the schema stores, so the preview
     equals what is saved. A filament repeated on two lines gives `None` (the
-    save reports `duplicate_filament`).
+    save reports `duplicate_filament`). On edit the job's stored supply lines
+    are part of the state (their catalog lines keep their snapshots), as a
+    save without `supplies` keeps them.
     """
     printer = next((p for p in printers if p.id == form.printer_id), None)
     if printer is None or form.status not in STATUS_OPTIONS or not form.lines:
@@ -287,8 +320,9 @@ def preview_costs(
         print_time_minutes=minutes,
         status=form.status,  # type: ignore[arg-type]  # checked above
         printer_id=printer.id,
+        supply_lines=existing_job.supply_inputs if existing_job is not None else (),
     )
-    return compute_job_costs(state, existing_job, printer, catalog, kwh_cost)  # type: ignore[arg-type]
+    return compute_job_costs(state, existing_job, printer, catalog, {}, kwh_cost)  # type: ignore[arg-type]
 
 
 def preview_texts(costs: JobCosts | None) -> dict[str, str]:

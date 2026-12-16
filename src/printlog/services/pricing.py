@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from printlog.models.filament import Filament
     from printlog.models.print_job import PrintJob
     from printlog.models.printer import Printer
+    from printlog.models.supply import Supply
 
 _THOUSAND = Decimal("1000")
 _SIXTY = Decimal("60")
@@ -29,17 +30,24 @@ MULTIFILAMENT = "Multifilamento"
 """The `Filamento` summary of a job whose lines have different materials (ui.md §5)."""
 
 
+SupplyInput = tuple[int | None, int, str | None, int | None]
+"""`(supply_id, quantity, name, unit_cost)`: `supply_id` `None` is an **Otro** line."""
+
+
 @dataclass(frozen=True)
 class JobState:
     """The merged final state of a job (never a partial `PATCH` body).
 
-    `filament_lines` holds `(filament_id, grams_used)` per line, in order.
+    `filament_lines` holds `(filament_id, grams_used)` per line, in order;
+    `supply_lines` holds `(supply_id, quantity, name, unit_cost)` per line, in
+    order (`name` and `unit_cost` are used only by an **Otro** line, D27).
     """
 
     filament_lines: tuple[tuple[int, Decimal], ...]
     print_time_minutes: int
     status: Literal["OK", "FAILED"]
     printer_id: int
+    supply_lines: tuple[SupplyInput, ...]
 
 
 @dataclass(frozen=True)
@@ -56,8 +64,18 @@ class FilamentLineCosts:
 
 
 @dataclass(frozen=True)
+class SupplyLineCosts:
+    """One supply line's input and snapshots; field names equal the `PrintJobSupply` columns."""
+
+    supply_id: int | None
+    quantity: int
+    name_snapshot: str
+    unit_cost_snapshot: int
+
+
+@dataclass(frozen=True)
 class JobCosts:
-    """Field names equal the `PrintJob` columns (and `filament_lines` the relationship)."""
+    """Field names equal the `PrintJob` columns (and the `*_lines` the relationships)."""
 
     printer_name_snapshot: str
     printer_power_watts_snapshot: int
@@ -68,16 +86,24 @@ class JobCosts:
     price_2x: int | None
     price_3x: int | None
     price_4x: int | None
+    supply_lines: tuple[SupplyLineCosts, ...]
+    supplies_cost: int
+    total_cost: int
 
     def job_values(self) -> dict[str, Any]:
         """The `print_jobs` column values by name (everything but the lines)."""
         values = {f.name: getattr(self, f.name) for f in fields(self)}
         del values["filament_lines"]
+        del values["supply_lines"]
         return values
 
     def line_values(self) -> list[dict[str, Any]]:
         """The `print_job_filaments` column values of each line, `position` included."""
         return [asdict(line) | {"position": i} for i, line in enumerate(self.filament_lines)]
+
+    def supply_values(self) -> list[dict[str, Any]]:
+        """The `print_job_supplies` column values of each line, `position` included."""
+        return [asdict(line) | {"position": i} for i, line in enumerate(self.supply_lines)]
 
 
 @dataclass(frozen=True)
@@ -149,23 +175,67 @@ def _kept_line(filament_id: int, grams: Decimal, stored: Any) -> FilamentLineCos
     )
 
 
+def _supply_lines(
+    job_state: JobState, existing_job: PrintJob | None, supplies: Mapping[int, Supply]
+) -> tuple[SupplyLineCosts, ...]:
+    """Each supply line's snapshots (§4.2 *Snapshot groups*), independent of the production group.
+
+    A catalog line keeps the stored snapshots of the stored line with its
+    `supply_id`, else takes the current catalog name and unit cost; an **Otro**
+    line takes its typed name and unit cost.
+    """
+    stored = (
+        {line.supply_id: line for line in existing_job.supply_lines if line.supply_id is not None}
+        if existing_job is not None
+        else {}
+    )
+    catalog_ids = [line[0] for line in job_state.supply_lines if line[0] is not None]
+    if len(set(catalog_ids)) != len(catalog_ids):
+        raise ValueError("job_state repeats a supply id")
+    lines = []
+    for supply_id, quantity, name, unit_cost in job_state.supply_lines:
+        if supply_id is None:
+            if name is None or unit_cost is None:
+                raise ValueError("an Otro supply line needs a name and a unit cost")
+            lines.append(SupplyLineCosts(None, quantity, name, unit_cost))
+        elif supply_id in stored:
+            kept = stored[supply_id]
+            lines.append(
+                SupplyLineCosts(supply_id, quantity, kept.name_snapshot, kept.unit_cost_snapshot)
+            )
+        else:
+            supply = supplies.get(supply_id)
+            if supply is None or supply.id != supply_id:
+                raise ValueError("supplies do not include every new supply id of job_state")
+            lines.append(SupplyLineCosts(supply_id, quantity, supply.name, supply.unit_cost))
+    return tuple(lines)
+
+
 def compute_job_costs(
     job_state: JobState,
     existing_job: PrintJob | None,
     printer: Printer,
     filaments: Mapping[int, Filament],
+    supplies: Mapping[int, Supply],
     kwh_cost: int,
 ) -> JobCosts:
-    """Snapshots, `production_cost` and tier prices for `job_state` (§4.2).
+    """Snapshots, `production_cost`, `supplies_cost`, `total_cost` and tiers for `job_state` (§4.1, §4.2).
 
-    `filaments` are the catalog rows by id (at least every id of the lines).
+    `filaments` and `supplies` are the catalog rows by id (`filaments`: at
+    least every id of the lines when the production group is recaptured;
+    `supplies`: at least every catalog supply id not on `existing_job`).
     The production group (printer snapshots, `kwh_cost_snapshot` and every
     line's snapshots) moves together: it is kept from `existing_job` when the
     printer and the **set** of filament ids are unchanged (each line copies the
     stored line with its `filament_id`; grams and order may change), and
     recaptured from `printer`, `filaments` and `kwh_cost` otherwise (create,
-    `existing_job=None`, or a changed printer or filament set). `is_active` is
-    ignored here.
+    `existing_job=None`, or a changed printer or filament set). The supply
+    lines follow their own rule (`_supply_lines()`); `existing_job=None`
+    recaptures every catalog supply line too. `is_active` is ignored here.
+
+    `supplies_cost = Σ quantity × unit_cost_snapshot`, `total_cost =
+    production_cost + supplies_cost`, and each tier is `production_cost × k +
+    supplies_cost` (`None` for a `FAILED` job, D27).
     """
     if printer.id != job_state.printer_id:
         raise ValueError("printer does not match job_state.printer_id")
@@ -225,8 +295,13 @@ def compute_job_costs(
     )
     production_cost = _ceil_div(numerator, _COST_DENOMINATOR)
 
+    supply_lines = _supply_lines(job_state, existing_job, supplies)
+    supplies_cost = sum(line.quantity * line.unit_cost_snapshot for line in supply_lines)
+
     if job_state.status == "OK":
-        price_2x, price_3x, price_4x = (production_cost * f for f in (2, 3, 4))
+        price_2x, price_3x, price_4x = (
+            production_cost * f + supplies_cost for f in (2, 3, 4)
+        )
     else:
         price_2x = price_3x = price_4x = None
 
@@ -240,6 +315,9 @@ def compute_job_costs(
         price_2x=price_2x,
         price_3x=price_3x,
         price_4x=price_4x,
+        supply_lines=supply_lines,
+        supplies_cost=supplies_cost,
+        total_cost=production_cost + supplies_cost,
     )
 
 

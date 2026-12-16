@@ -105,6 +105,8 @@ def saved_values(saved) -> tuple[dict, list[dict]]:
         "price_2x",
         "price_3x",
         "price_4x",
+        "supplies_cost",
+        "total_cost",
     )
     line_names = (
         "position",

@@ -102,10 +102,15 @@ def _job(printer: Printer, filament: Filament, lines=None, **values) -> PrintJob
         "price_2x": None if failed else 1000,
         "price_3x": None if failed else 1500,
         "price_4x": None if failed else 2000,
+        "supplies_cost": 0,
         "created_at": clock.now(),
         "updated_at": clock.now(),
     }
-    job = PrintJob(**(defaults | values))
+    job_values = defaults | values
+    job_values.setdefault(
+        "total_cost", job_values["production_cost"] + job_values["supplies_cost"]
+    )
+    job = PrintJob(**job_values)
     job.filament_lines = lines if lines is not None else [_line(filament, **line_values)]
     return job
 

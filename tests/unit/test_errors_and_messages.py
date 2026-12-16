@@ -12,6 +12,8 @@ FIELDS = {
     "inactive_printer": "printer_id",
     "inactive_filament": "filament_id",
     "duplicate_filament": "filament_id",
+    "inactive_supply": "supply_id",
+    "duplicate_supply": "supply_id",
     "failure_reason_required": "failure_reason",
     "printed_at_in_future": "printed_at",
     "invalid_image": "image",
@@ -22,7 +24,7 @@ FIELDS = {
 
 def test_error_code_members():
     assert {member.value for member in ErrorCode} == set(FIELDS)
-    assert len(ErrorCode) == 8
+    assert len(ErrorCode) == 10
 
 
 @pytest.mark.parametrize("code", list(ErrorCode))
@@ -64,6 +66,12 @@ def test_line_errors_carry_the_index():  # AC-ERR-04 (D26: the line index is car
     missing = NotFoundError("filament", "filament_id", index=2)
     assert (missing.resource, missing.loc, missing.index) == ("filament", "filament_id", 2)
     assert str(missing) == "filament not found (filament_id, line 2)"
+    # D27: supply lines too (AC-ERR-04).
+    supply = DomainError(ErrorCode.DUPLICATE_SUPPLY, "supply_id", index=3)
+    assert (supply.field, supply.index) == ("supply_id", 3)
+    assert DomainError(ErrorCode.INACTIVE_SUPPLY, "supply_id", index=0).index == 0
+    gone = NotFoundError("supply", "supply_id", index=1)
+    assert (gone.resource, gone.loc, gone.index) == ("supply", "supply_id", 1)
 
 
 def test_every_error_has_a_message():
@@ -88,6 +96,8 @@ def test_texts_verbatim():
         "El precio unitario es $ 0. Elegí otro precio para cotizar."
     )
     assert m.ERROR_MESSAGES[ErrorCode.DUPLICATE_FILAMENT] == "Ese filamento ya está en otra línea."
+    assert m.ERROR_MESSAGES[ErrorCode.INACTIVE_SUPPLY] == "Ese insumo está inactivo. Elegí uno activo."
+    assert m.ERROR_MESSAGES[ErrorCode.DUPLICATE_SUPPLY] == "Ese insumo ya está en otra línea."
     assert m.NOT_FOUND == "Este elemento ya no existe. Se actualizó la lista."
     assert m.UNEXPECTED_ERROR == "Algo salió mal. Probá de nuevo."
     assert m.LOGIN_FAILED == "Usuario o contraseña incorrectos."
