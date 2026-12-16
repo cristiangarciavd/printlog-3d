@@ -422,10 +422,10 @@ def test_patch_status_ok_drops_reason(db, engine, printer, filament):  # AC-JOB-
     row = stored_row(engine, job.id)
     assert row["failure_reason"] is None
     expected = compute_job_costs(
-        JobState(((filament.id, Decimal("27.2")),), 112, "OK", printer.id),
+        JobState(((filament.id, Decimal("27.2")),), 112, "OK", printer.id, ()),
         None,
         printer,
-        {filament.id: filament},
+        {filament.id: filament}, {},
         150,
     )
     assert row["production_cost"] == expected.production_cost
@@ -494,10 +494,10 @@ def test_old_snapshots_kept_on_edit(db, engine, monkeypatch, printer, filament):
     assert tuple(row[f] for f in SNAPSHOT_FIELDS) == tuple(before[f] for f in SNAPSHOT_FIELDS)
     # Old rates: 544 filament + 42 energy + 186.67 wear, ceil -> 773.
     expected = compute_job_costs(
-        JobState(((filament.id, Decimal("27.2")),), 112, "OK", printer.id),
+        JobState(((filament.id, Decimal("27.2")),), 112, "OK", printer.id, ()),
         as_job(before),
         printer,
-        {filament.id: filament},
+        {filament.id: filament}, {},
         300,
     )
     assert row["production_cost"] == expected.production_cost == 773
@@ -552,8 +552,9 @@ def _expected_costs(row, existing, printer, filaments, kwh):
         row["print_time_minutes"],
         row["status"],
         row["printer_id"],
+        (),
     )
-    return compute_job_costs(state, existing, printer, filaments, kwh)
+    return compute_job_costs(state, existing, printer, filaments, {}, kwh)
 
 
 @pytest.mark.parametrize(
@@ -792,6 +793,8 @@ def _seed(db, printer, filament, specs) -> None:
             printer_wear_per_hour_snapshot=1,
             kwh_cost_snapshot=1,
             production_cost=1,
+            supplies_cost=0,
+            total_cost=1,
             created_at=NOW,
             updated_at=NOW,
         )

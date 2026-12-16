@@ -39,6 +39,8 @@ JOB_FIELDS = (
     "price_2x",
     "price_3x",
     "price_4x",
+    "supplies_cost",
+    "total_cost",
 )
 LINE_FIELDS = (
     "position",
@@ -142,7 +144,9 @@ def test_e1_line_snapshots(db, engine, monkeypatch):  # AC-PRC-01, AC-PRC-16
             "filament_price_kg_snapshot": 20000,
         }
     ]
-    assert [values[f] for f in JOB_FIELDS] == ["Bambu Lab A1", 150, 100, 150, 659, 1318, 1977, 2636]
+    assert [values[f] for f in JOB_FIELDS] == [
+        "Bambu Lab A1", 150, 100, 150, 659, 1318, 1977, 2636, 0, 659
+    ]
 
 
 def test_e2_two_lines(engine, e2):  # AC-PRC-17
@@ -270,6 +274,7 @@ def preview(db, job_id, data: PrintJobUpdate, refresh=False):
         merged["print_time_minutes"],
         merged["status"],
         merged["printer_id"],
+        (),
     )
     printer = PrinterOption.from_model(db.get(Printer, merged["printer_id"]))
     filaments = {
@@ -277,7 +282,7 @@ def preview(db, job_id, data: PrintJobUpdate, refresh=False):
         for line in merged["filaments"]
     }
     kwh = config.get_settings().default_kwh_cost
-    return compute_job_costs(state, None if refresh else loaded, printer, filaments, kwh)
+    return compute_job_costs(state, None if refresh else loaded, printer, filaments, {}, kwh)
 
 
 def assert_preview_equals_saved(engine, job_id, costs) -> tuple[dict, list[dict]]:

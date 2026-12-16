@@ -107,9 +107,10 @@ def current_costs(engine, row: dict):
             row["print_time_minutes"],
             row["status"],
             row["printer_id"],
+            (),
         )
         kwh = config.get_settings().default_kwh_cost
-        costs = compute_job_costs(state, None, printer, filaments, kwh)
+        costs = compute_job_costs(state, None, printer, filaments, {}, kwh)
     first = costs.filament_lines[0]
     return tuple(
         getattr(first if f in LINE_SNAPSHOT_FIELDS else costs, f)

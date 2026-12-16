@@ -1,6 +1,6 @@
 """The migration chain matches the models (§7 *Migration Test*, §3.1 *Migrations*).
 
-AC-DB-01, AC-DB-02, AC-DB-10 and AC-DB-12. The only tests that use Alembic.
+AC-DB-01, AC-DB-02, AC-DB-10, AC-DB-11 and AC-DB-12. The only tests that use Alembic.
 They run on a temporary SQLite file, never in memory, and reset the engine so
 the file is not left locked on Windows.
 """
@@ -25,7 +25,7 @@ from printlog.models import Base, PrintJob
 
 VERSIONS = Path(database.__file__).resolve().parent / "migrations" / "versions"
 # The revision chain, oldest first (spec §3.1 *Migrations*).
-CHAIN = ["0001", "0002", "0003"]
+CHAIN = ["0001", "0002", "0003", "0004"]
 HEAD = CHAIN[-1]
 TABLES = {
     "alembic_version",
@@ -35,6 +35,7 @@ TABLES = {
     "print_jobs",
     "print_job_filaments",
     "supplies",
+    "print_job_supplies",
 }
 
 
@@ -282,3 +283,94 @@ def test_supplies_downgrade_drops_the_table(db_url):
     command.upgrade(cfg, "0003")
     _, tables, _ = _diff_and_tables(db_url)
     assert "supplies" in tables
+
+
+# --- 0004: job supply lines (D27) --------------------------------------------------
+
+
+def _seed_0003(path: Path) -> None:
+    """At `0003`: `_seed_0001`'s jobs moved to filament lines, and one supply."""
+    _seed_0001(path)
+    command.upgrade(_alembic_config(f"sqlite:///{path}"), "0003")
+    con = sqlite3.connect(path)
+    try:
+        con.execute(f"INSERT INTO supplies VALUES (1, 'Imán 10 mm', 150, 1, '{T0}')")
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_0004_adds_supply_costs_without_touching_the_jobs(tmp_path):  # AC-DB-11
+    path = tmp_path / "old.db"
+    _seed_0003(path)
+    jobs_before = _job_rows(path)
+    con = sqlite3.connect(path)
+    try:
+        lines_before = con.execute("SELECT * FROM print_job_filaments ORDER BY id").fetchall()
+    finally:
+        con.close()
+    assert len(lines_before) == 2
+    url = f"sqlite:///{path}"
+
+    database.migrate(url)  # the real `migrate()`; its engine has the FK listener
+
+    assert _job_rows(path) == jobs_before  # tiers and `updated_at` unchanged
+    con = sqlite3.connect(path)
+    try:
+        # Exactly one filament line per job: the recreate did not cascade.
+        assert con.execute("SELECT * FROM print_job_filaments ORDER BY id").fetchall() == lines_before
+        costs = con.execute(
+            "SELECT id, production_cost, supplies_cost, total_cost FROM print_jobs ORDER BY id"
+        ).fetchall()
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("SELECT COUNT(*) FROM print_job_supplies").fetchone() == (0,)
+        (sequence,) = con.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'print_jobs'"
+        ).fetchone()
+        columns = {row[1]: row for row in con.execute("PRAGMA table_info(print_jobs)")}
+    finally:
+        con.close()
+    assert costs == [(1, 659, 0, 659), (4, 428, 0, 428)]
+    assert columns["supplies_cost"][3] == 1 and columns["total_cost"][3] == 1  # NOT NULL
+    assert sequence == 5  # the deleted job's id is still never reused
+
+    engine = database.build_engine(url)
+    try:
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+            assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+            assert MigrationContext.configure(conn).get_current_revision() == "0004"
+        with Session(engine) as db:
+            job = db.get(PrintJob, 1)
+            assert (job.supplies_cost, job.total_cost, job.supply_lines) == (0, 659, [])
+            assert job.updated_at == datetime(2026, 2, 11, 9, 30, tzinfo=UTC)
+            assert len(job.filament_lines) == 1
+    finally:
+        engine.dispose()
+
+
+def test_0004_recreate_would_cascade_with_foreign_keys_on(tmp_path):
+    """Why `migrate()` turns the pragma off for `0004` too (AC-DB-11)."""
+    path = tmp_path / "old.db"
+    _seed_0003(path)
+    alembic_config = _alembic_config(f"sqlite:///{path}")
+    engine = database.build_engine(f"sqlite:///{path}")  # FK listener: pragma on
+    try:
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+            alembic_config.attributes["connection"] = conn
+            command.upgrade(alembic_config, "0004")
+            if conn.in_transaction():
+                conn.commit()
+            assert conn.exec_driver_sql("SELECT COUNT(*) FROM print_job_filaments").scalar() == 0
+    finally:
+        engine.dispose()
+
+
+def test_0004_downgrade_is_one_way():  # AC-DB-12
+    spec = importlib.util.spec_from_file_location("m0004", VERSIONS / "0004_job_supplies.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert (module.revision, module.down_revision) == ("0004", "0003")
+    with pytest.raises(NotImplementedError):
+        module.downgrade()
