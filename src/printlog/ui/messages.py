@@ -24,6 +24,9 @@ INVALID_NUMBER = "Ingresá un número válido."
 DECIMAL_COMMA = "Usá coma para los decimales (ej.: 27,32)."
 INVALID_DATE = "Ingresá una fecha válida (dd/mm/aaaa)."
 UNIT_PRICE_NOT_ALLOWED = "El precio unitario solo se usa con Otro precio."
+# `too_short` / `too_long` on a whole list, by its field (D26; shown under the section title)
+LIST_TOO_SHORT: dict[str, str] = {"filaments": "Agregá al menos un filamento."}
+LIST_TOO_LONG: dict[str, str] = {"filaments": "Máximo 16 filamentos."}
 
 VALIDATION_MESSAGES: dict[str, str] = {
     "missing": REQUIRED,
@@ -77,6 +80,10 @@ def validation_message(error: Mapping[str, Any]) -> str:
             return NOT_NEGATIVE if ge == 0 else AT_LEAST.format(ge=ge)
         if error_type == "less_than_equal":
             return AT_MOST.format(le=MAX_VALUES.get(field) or ctx["le"])
+        if error_type == "too_short":
+            return LIST_TOO_SHORT[field]  # type: ignore[index]  # KeyError -> UNEXPECTED_ERROR
+        if error_type == "too_long":
+            return LIST_TOO_LONG[field]  # type: ignore[index]
         return VALIDATION_MESSAGES[error_type]
     except (KeyError, TypeError):
         return UNEXPECTED_ERROR
@@ -263,6 +270,10 @@ IMAGE_HINT = "JPG, PNG o WebP, hasta 10 MB."
 IMAGE_PENDING = "Se aplica al guardar."
 CHOOSE_PRINTER = "Elegí una impresora"
 CHOOSE_FILAMENT = "Elegí un filamento"
+# Filament lines (D26): section title, add button, remove icon tooltip / `aria-label`
+JOB_FILAMENTS = "Filamentos"
+ADD_FILAMENT = "Agregar filamento"
+REMOVE_FILAMENT = "Quitar filamento"
 GRAMS_HINT = "¿Quisiste decir {suggestion}?"
 PREVIEW_COST = "Costo de producción"
 PREVIEW_HINT = "Completá impresora, filamento, gramos y minutos para ver el costo."

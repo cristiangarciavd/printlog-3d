@@ -17,6 +17,7 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.ui.job_form import (
     FilamentOption,
+    LineForm,
     LoadedJob,
     PrinterOption,
     build_job_input,
@@ -63,8 +64,8 @@ def test_preview_equals_saved(db, items, scenario):
     now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
     p_opts, f_opts = _options(db, printers, filaments)
     form = new_form(p_opts, f_opts, now, TZ).with_values(
-        part_name="Soporte", printer_id=printers[0].id, filament_id=filaments[0].id,
-        grams="27,19", minutes="56", date="05/12/2026",
+        part_name="Soporte", printer_id=printers[0].id,
+        lines=(LineForm(filaments[0].id, "27,19"),), minutes="56", date="05/12/2026",
     )
     preview = preview_costs(form, None, p_opts, f_opts, kwh)
     created = job_service.create_job(db, build_job_input(form, TZ).payload)
@@ -76,7 +77,10 @@ def test_preview_equals_saved(db, items, scenario):
         loaded = LoadedJob.from_model(job_service.get_job(db, created.id))
         p_opts, f_opts = _options(db, printers, filaments)
         opened = form_from_job(loaded, TZ)
-        edited = opened.with_values(grams="31,04", minutes="75", status="FAILED", failure_reason="x")
+        edited = opened.with_values(
+            lines=(LineForm(filaments[0].id, "31,04"),), minutes="75", status="FAILED",
+            failure_reason="x",
+        )
         if scenario == "edit_changed_item":
             edited = edited.with_values(printer_id=printers[1].id)
         preview = preview_costs(edited, loaded, p_opts, f_opts, kwh)
