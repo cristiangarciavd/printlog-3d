@@ -856,7 +856,9 @@ async def test_edit_modal_has_no_refresh_checkbox(user: User, db, ana):
     await _edit(user, job.id)
     markers = {m for e in user.current_layout.descendants() for m in e._markers}
     assert not markers & {"job-refresh-slot", "job-refresh", "job-refresh-hint"}
-    assert not any(isinstance(e, ui.checkbox) for e in user.current_layout.descendants())
+    # The modal has no checkbox (the job list's column picker, D24, has its own).
+    (dialog,) = user.find(marker="job-dialog").elements
+    assert not any(isinstance(e, ui.checkbox) for e in dialog.descendants())
     assert not hasattr(messages, "JOB_REFRESH") and not hasattr(messages, "JOB_REFRESH_HINT")
     assert _preview(user) == ["$ 659", "$ 1.318", "$ 1.977", "$ 2.636"]
     assert not _save_enabled(user)  # AC-JOB-50

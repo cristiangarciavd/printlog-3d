@@ -10,7 +10,8 @@ totals `$ 7.118`.
 
 ## Features (MVP)
 
-- **Access:** single-role login; users created from the CLI or on first run
+- **Access:** single-role login; users created from the CLI, on first run,
+  or with **Crear usuario** on the login page (`ALLOW_SIGNUP`)
 - **Catalogs:** printers and filaments, with deactivate and reactivate
 - **Print jobs:** grams, minutes, status, optional image, cost snapshot and
   `2x / 3x / 4x` suggested prices
@@ -68,6 +69,18 @@ first-run seeding is skipped, so a leftover exported `PRINTLOG_PASSWORD`
 (for example from a non-interactive `set-password`) is ignored by
 `uv run printlog`. In PowerShell, `$env:` variables stay set for the whole
 session; remove them with `Remove-Item Env:PRINTLOG_PASSWORD`.
+
+### Sign-up from the login page
+
+With `ALLOW_SIGNUP=true` (the default), the login page shows **Crear
+usuario**, and anyone who can open the app can create a user at `/signup`
+(same rules as `create-admin`; every user has the same role). Set
+`ALLOW_SIGNUP=false` in `.env` to hide it: `/signup` then redirects to
+`/login`, and the CLI and first-run seeding still work.
+
+Accepted limitation: login and sign-up have no rate limiting. Keep
+`HOST=127.0.0.1`; before exposing the app (`HOST=0.0.0.0`), set
+`ALLOW_SIGNUP=false` (decision D7).
 
 ## Status
 

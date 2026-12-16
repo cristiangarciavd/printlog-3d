@@ -31,6 +31,7 @@ SECRET_NAMES = ("SECRET_KEY", "STORAGE_SECRET")
 ADMIN_USER_VARIABLE = "PRINTLOG_ADMIN_USER"
 ADMIN_PASSWORD_VARIABLE = "PRINTLOG_PASSWORD"
 CREATE_ADMIN_HINT = "uv run python -m printlog.cli create-admin <username>"
+SIGNUP_HINT = " (or at /signup, ALLOW_SIGNUP is on)"
 
 
 def _fail(message: str) -> NoReturn:
@@ -159,7 +160,11 @@ def _seed_admin(settings: Settings) -> None:
             if user_service.has_users(db):
                 return
             if username is None and password is None:
-                logger.warning("No users yet. Create one with: %s", CREATE_ADMIN_HINT)
+                logger.warning(
+                    "No users yet. Create one with: %s%s",
+                    CREATE_ADMIN_HINT,
+                    SIGNUP_HINT if settings.allow_signup else "",
+                )
                 return
             if username is None or password is None:
                 present, missing = (
