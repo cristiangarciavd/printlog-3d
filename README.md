@@ -78,6 +78,12 @@ usuario**, and anyone who can open the app can create a user at `/signup`
 `ALLOW_SIGNUP=false` in `.env` to hide it: `/signup` then redirects to
 `/login`, and the CLI and first-run seeding still work.
 
+### Your account
+
+A logged-in user opens **Mi cuenta** (`/account`) to change their own username
+and password. A password change signs out their other sessions and keeps the
+current one (decision D25).
+
 Accepted limitation: login and sign-up have no rate limiting. Keep
 `HOST=127.0.0.1`; before exposing the app (`HOST=0.0.0.0`), set
 `ALLOW_SIGNUP=false` (decision D7).
@@ -86,9 +92,12 @@ Accepted limitation: login and sign-up have no rate limiting. Keep
 
 - Specification v1.8 approved; split by topic in
   [`_docs/spec/`](_docs/spec/index.md)
-- M1 (walking skeleton) and M2 (catalogs) are done. **M3 (print jobs)**: the dashboard, job modal, images, delete,
-  bulk recalculation and disabled **Guardar** are merged; what remains is the per-job
-  **Recalcular con precios actuales** checkbox (#50) and the owner's combined browser check
+- M1 (walking skeleton), M2 (catalogs) and M3 (print jobs) are done. **M4
+  (quote PDF and closeout)** is in progress: the quote PDF service and modal,
+  the job list layout, the column picker, **Mi cuenta** and sign-up are
+  merged; what remains is the column widths (#76) and the M4 closeout (#63)
+- Work is tracked on the
+  [project board](https://github.com/users/cristiangarciavd/projects/1)
 - MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));
   production work comes after ([roadmap](_docs/spec/roadmap.md))
 
