@@ -1,10 +1,10 @@
-"""The `/catalogs` page: printers and filaments (spec §5 `/catalogs`, §3.2).
+"""The `/catalogs` page: printers, filaments and supplies (spec §5 `/catalogs`, §3.2; D27).
 
 One section per catalog, each with a table and one modal for create and
 edit. Tables are built from plain elements (a CSS grid, one `display:
 contents` wrapper per row) so the `User` fixture sees every cell text and
 can click each row's buttons by marker (`printer-{id}-edit`,
-`printer-{id}-toggle`; `filament-...` likewise).
+`printer-{id}-toggle`; `filament-...` and `supply-...` likewise).
 
 Mutating handlers (save, deactivate, reactivate) are `async`, guarded by an
 `InFlightGuard` (outer) and `@require_user`, and run their service call in
@@ -31,8 +31,10 @@ from sqlalchemy.orm import Session
 from printlog.database import db_session
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.printer import PrinterCreate, PrinterUpdate
+from printlog.schemas.supply import SupplyCreate, SupplyUpdate
 from printlog.services import filament as filament_service
 from printlog.services import printer as printer_service
+from printlog.services import supply as supply_service
 from printlog.services.errors import NotFoundError
 from printlog.ui import layout, messages
 from printlog.ui.auth_guard import require_user
@@ -65,16 +67,20 @@ class FormField:
 
 @dataclass(frozen=True)
 class Column:
-    """One table column: header and the cell text for a row (a plain dict)."""
+    """One table column: header and the cell text for a row (a plain dict).
+
+    `right` right-aligns the header and the cells (numeric columns).
+    """
 
     header: str
     cell: Callable[[dict[str, Any]], str]
     width: str = "minmax(0, 1fr)"
+    right: bool = False
 
 
 @dataclass(frozen=True)
 class Catalog:
-    """What differs between the printer and the filament sections."""
+    """What differs between the catalog sections."""
 
     key: str
     title: str
@@ -166,7 +172,34 @@ FILAMENTS = Catalog(
     reactivate=filament_service.reactivate_filament,
 )
 
-CATALOGS = (PRINTERS, FILAMENTS)
+SUPPLIES = Catalog(
+    key="supply",
+    title=messages.SUPPLIES_TITLE,
+    new_button=messages.NEW_SUPPLY,
+    new_title=messages.NEW_SUPPLY,
+    edit_title=messages.EDIT_SUPPLY,
+    empty_text=messages.NO_SUPPLIES,
+    saved=messages.SUPPLY_SAVED,
+    deactivated=messages.SUPPLY_DEACTIVATED,
+    reactivated=messages.SUPPLY_REACTIVATED,
+    fields=(
+        FormField("name", messages.SUPPLY_NAME),
+        FormField("unit_cost", messages.SUPPLY_UNIT_COST, MONEY),
+    ),
+    columns=(
+        Column(messages.HEADER_NAME, lambda r: r["name"], "minmax(0, 3fr)"),
+        Column(messages.HEADER_UNIT_COST, lambda r: format_ars(r["unit_cost"]), right=True),
+    ),
+    create_schema=SupplyCreate,
+    update_schema=SupplyUpdate,
+    list_items=supply_service.list_supplies,
+    create=supply_service.create_supply,
+    update=supply_service.update_supply,
+    deactivate=supply_service.deactivate_supply,
+    reactivate=supply_service.reactivate_supply,
+)
+
+CATALOGS = (PRINTERS, FILAMENTS, SUPPLIES)
 
 
 # --- Form logic (pure) ---
@@ -426,10 +459,11 @@ class CatalogSection:
             with ui.element("div").classes("w-full items-center gap-x-4 gap-y-2").style(
                 f"display: grid; grid-template-columns: {template}; min-width: 640px"
             ):
-                for header in [c.header for c in catalog.columns] + [
-                    messages.HEADER_STATUS,
-                    messages.HEADER_ACTIONS,
-                ]:
+                for column in catalog.columns:
+                    ui.label(column.header).classes(
+                        "text-weight-bold" + (" text-right" if column.right else "")
+                    )
+                for header in (messages.HEADER_STATUS, messages.HEADER_ACTIONS):
                     ui.label(header).classes("text-weight-bold")
                 for row in rows:
                     self._render_row(row)
@@ -440,7 +474,10 @@ class CatalogSection:
         with ui.element("div").style("display: contents").mark(f"{self.catalog.key}-row {key}"):
             muted = "" if active else "text-grey-6"
             for column in self.catalog.columns:
-                ui.label(column.cell(row)).classes(muted).style("overflow-wrap: anywhere")
+                align = "text-right" if column.right else ""
+                ui.label(column.cell(row)).classes(f"{muted} {align}".strip()).style(
+                    "overflow-wrap: anywhere"
+                )
             with ui.element("div"):
                 if active:
                     ui.badge(messages.ACTIVE, color="positive").mark(f"{key}-badge")

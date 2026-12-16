@@ -16,6 +16,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
@@ -23,7 +24,18 @@ from printlog import config, database
 from printlog.models import Base, PrintJob
 
 VERSIONS = Path(database.__file__).resolve().parent / "migrations" / "versions"
-TABLES = {"alembic_version", "users", "printers", "filaments", "print_jobs", "print_job_filaments"}
+# The revision chain, oldest first (spec §3.1 *Migrations*).
+CHAIN = ["0001", "0002", "0003"]
+HEAD = CHAIN[-1]
+TABLES = {
+    "alembic_version",
+    "users",
+    "printers",
+    "filaments",
+    "print_jobs",
+    "print_job_filaments",
+    "supplies",
+}
 
 
 @pytest.fixture
@@ -47,9 +59,13 @@ def _diff_and_tables(url):
     return diff, tables, revision
 
 
-def test_migration_files():
-    names = sorted(p.name for p in VERSIONS.glob("*.py"))
-    assert names[:2] == ["0001_initial_schema.py", "0002_filament_lines.py"]
+def test_migration_chain():
+    # AC-DB-01: one linear chain, no branch.
+    script = ScriptDirectory.from_config(_alembic_config("sqlite://"))
+    assert script.get_heads() == [HEAD]
+    chain = [rev.revision for rev in script.walk_revisions()]
+    assert chain == list(reversed(CHAIN))
+    assert sorted(p.name[:4] for p in VERSIONS.glob("*.py")) == CHAIN
 
 
 def test_migrate_creates_schema_matching_models(db_url):
@@ -58,7 +74,7 @@ def test_migrate_creates_schema_matching_models(db_url):
     diff, tables, revision = _diff_and_tables(db_url)
     assert tables == TABLES
     assert diff == []
-    assert revision == "0002"
+    assert revision == HEAD
 
 
 def test_migrate_explicit_url(tmp_path):
@@ -79,7 +95,7 @@ def test_migrate_again_from_another_directory(db_url, tmp_path, monkeypatch):
     database.migrate()
     diff, _, revision = _diff_and_tables(db_url)
     assert diff == []
-    assert revision == "0002"
+    assert revision == HEAD
     assert list(other.iterdir()) == []
 
 
@@ -252,3 +268,17 @@ def test_0002_downgrade_is_one_way():  # AC-DB-12
     assert (module.revision, module.down_revision) == ("0002", "0001")
     with pytest.raises(NotImplementedError):
         module.downgrade()
+
+
+def test_supplies_downgrade_drops_the_table(db_url):
+    # AC-DB-12: `0003` is reversible; its `downgrade()` drops `supplies` only.
+    cfg = _alembic_config(db_url)
+    command.upgrade(cfg, "0003")
+    command.downgrade(cfg, "-1")
+    _, tables, revision = _diff_and_tables(db_url)
+    assert "supplies" not in tables
+    assert {"users", "printers", "filaments", "print_jobs", "print_job_filaments"} <= tables
+    assert revision == CHAIN[CHAIN.index("0003") - 1]
+    command.upgrade(cfg, "0003")
+    _, tables, _ = _diff_and_tables(db_url)
+    assert "supplies" in tables

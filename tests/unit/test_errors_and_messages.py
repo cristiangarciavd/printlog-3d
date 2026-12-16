@@ -123,6 +123,7 @@ def test_max_values_map():
         "power_watts": "10.000 W",
         "wear_cost_per_hour": "$ 100.000",
         "price_per_kg": "$ 2.000.000",
+        "unit_cost": "$ 1.000.000",
         "unit_price": "$ 300.000.000",
         "quantity": "1.000",
         "discount_percent": "100",
