@@ -21,6 +21,9 @@ Checked against the installed 3.19.0 in M1.1c; 2.x names differ.
 - Download: `ui.download.content(data: bytes, filename)` (also `ui.download.file(path)`, `ui.download.from_url(url)`)
 - Middleware and storage: `from nicegui import app as nicegui_app`; `nicegui_app.add_middleware(...)`, `nicegui_app.user_middleware`, `nicegui_app.middleware_stack`, `nicegui_app.storage.user`
 - Dialog: `ui.dialog().props("persistent")` stops outside-click / Esc closing; Quasar then emits `shake` (`dialog.on("shake", handler)`), not `escapeKey`; `dialog.close()` emits nothing. Do not add `maximized` or `no-shake` to a guarded dialog. Helper: `ui/dialogs.guard_unsaved_changes()` (D17). In `User` tests, `user.find(marker=...).trigger("shake")` stands for an outside click / Esc
+- Hidden `ui.upload` as transport: a visible button opens the picker with `button.on("click", js_handler="() => runMethod(<upload.id>, 'pickFiles', [])")`; see `ui/image_input.py`
+- `app.storage.user` is cleared on logout, so per-user preferences live in `app.storage.general` keyed by `user_id` (`ui/column_prefs.py`)
+- `sr-only` (absolute) inside a CSS grid takes no cell; use an in-flow element for a hidden header cell
 - `User` test traps: `.click()` on a disabled button does nothing (no handler runs); `InFlightGuard` re-enables its button in `finally`, so a modal must re-sync **Guardar** (D20) after a guarded call; a `ui.select` placeholder shows only with `display-value` and `stack-label` set
 - `User` tests: the `user` fixture of `tests/ui/conftest.py` (built on `nicegui.testing.user_simulation.user_simulation()`); `await user.open(path)`, `await user.should_see(text)`, `await user.should_not_see(text)`, `user.find(text_or_element_type).click()`, `user.find(ui.upload).elements`, `await upload.handle_uploads([SmallFileUpload(name, content_type, data)])` (from `nicegui.elements.upload_files`), `await user.download.next()` -> `httpx.Response`
 

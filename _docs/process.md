@@ -49,9 +49,9 @@ The manual UI checklist (spec §7).
    save. Expected: the price field shows `= $ 20.000` and saves `20000`; the
    grams field shows "Usá coma para los decimales (ej.: 27,32)." and does
    not save.
-4. Images: upload one; upload a file over 10 MB; click **Quitar imagen** then
+4. Images: choose one with **Elegir imagen**; choose a file over 10 MB; click **Quitar imagen** then
    **Cancelar**; click **Quitar imagen** then **Guardar**; cancel the modal
-   after choosing an image. Expected: the upload works; the file over 10 MB
+   after choosing an image. Expected: the choice works; the file over 10 MB
    shows the image error message; **Quitar imagen** → **Cancelar** keeps the
    saved image; **Quitar imagen** → **Guardar** removes it; cancelling the
    modal leaves no new file in `data/uploads`.
