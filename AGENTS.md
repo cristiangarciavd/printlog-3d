@@ -25,6 +25,7 @@ Checked against the installed 3.19.0 in M1.1c; 2.x names differ.
 - `app.storage.user` is cleared on logout, so per-user preferences live in `app.storage.general` keyed by `user_id` (`ui/column_prefs.py`)
 - `sr-only` (absolute) inside a CSS grid takes no cell; use an in-flow element for a hidden header cell
 - `User` test traps: `.click()` on a disabled button does nothing (no handler runs); `InFlightGuard` re-enables its button in `finally`, so a modal must re-sync **Guardar** (D20) after a guarded call; a `ui.select` placeholder shows only with `display-value` and `stack-label` set
+- `.mark("job-grams-1")` **replaces** the element's markers in 3.19: when rows are removed and the rest re-indexed, call it again on every row (`ui/job_modal.py`)
 - `User` tests: the `user` fixture of `tests/ui/conftest.py` (built on `nicegui.testing.user_simulation.user_simulation()`); `await user.open(path)`, `await user.should_see(text)`, `await user.should_not_see(text)`, `user.find(text_or_element_type).click()`, `user.find(ui.upload).elements`, `await upload.handle_uploads([SmallFileUpload(name, content_type, data)])` (from `nicegui.elements.upload_files`), `await user.download.next()` -> `httpx.Response`
 
 # Documents

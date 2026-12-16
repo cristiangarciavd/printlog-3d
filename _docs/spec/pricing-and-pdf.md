@@ -16,7 +16,7 @@
 * Wear cost = `Hours * printer_wear_per_hour_snapshot`
 * `production_cost` = `ceil(Filament cost + Energy cost + Wear cost)` (`quantize(Decimal("1"), rounding=ROUND_CEILING)`)
 * **Implementation (M3.1, D26):** the formulas above are the definition, not the code. `Hours` is never computed as a `Decimal` (1/60 is not exact, and a whole sum would round up by 1 ARS). `pricing.py` sums everything as one integer numerator over `60000`, `N = Σ_i g_i·p_i·60 + watts·minutes·kwh + minutes·wear·1000`, and takes **one** exact ceiling over the whole sum with `divmod`: `production_cost = ceil(N / 60000)`, never a ceiling per line (`_docs/lessons.md` *Exact cost rounding*); `compute_quote` uses the same exact ceiling.
-* **Per-line filament cost (display only, D26):** the job list's filament info dialog shows `ceil(g_i · p_i / 1000)` for each line (a pure helper in `pricing.py`). It is not stored, and the shown line costs may add up to more than the filament part of `production_cost` (E3).
+* **Per-line filament cost (display only, D26):** the job list's filament info dialog shows `ceil(g_i · p_i / 1000)` for each line (the pure helper `pricing.filament_line_cost(grams_used, price_kg) -> int`). It is not stored, and the shown line costs may add up to more than the filament part of `production_cost` (E3).
 
 **Supplies (decision D27; a job has supply lines `j = 1..m`, `0 <= m <= 10`):**
 * `supplies_cost = Σ_j quantity_j · unit_cost_snapshot_j` (whole numbers, exact, no rounding; `0` with no line)

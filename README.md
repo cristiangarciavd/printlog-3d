@@ -93,7 +93,9 @@ Accepted limitation: login and sign-up have no rate limiting. Keep
 Stop the app and copy the database file (by default `data/printlog.db`)
 before you update. The next start applies the new migrations, and some of
 them (multi-filament jobs and job supplies, decisions D26 and D27) are
-one-way: the copy is the only way back to the old version.
+one-way: the copy is the only way back to the old version. Migration `0002`
+(filament lines per job) is one-way and `0003` (the supplies catalog) can be
+reversed; the job supplies migration (`0004`, #96) will be one-way too.
 
 ## Status
 
@@ -101,8 +103,11 @@ one-way: the copy is the only way back to the old version.
   [`_docs/spec/`](_docs/spec/index.md)
 - M1 (walking skeleton), M2 (catalogs) and M3 (print jobs) are done. **M4
   (quote PDF and closeout)** is in progress: the quote PDF service and modal,
-  the job list layout, the column picker, **Mi cuenta** and sign-up are
-  merged; what remains is the column widths (#76) and the M4 closeout (#63)
+  the job list layout and column widths, the column picker, **Mi cuenta** and
+  sign-up are merged, and so are the multi-filament jobs (D26: filament
+  lines, the job modal **Filamentos** section, the list filament dialog) and
+  the supplies catalog (D27); what remains is supplies on jobs (#96 to #98),
+  the quote extras (D28) and the M4 closeout (#63)
 - Work is tracked on the
   [project board](https://github.com/users/cristiangarciavd/projects/1)
 - MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));
