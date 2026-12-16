@@ -11,6 +11,8 @@ class ErrorCode(StrEnum):
     INACTIVE_PRINTER = "inactive_printer"
     INACTIVE_FILAMENT = "inactive_filament"
     DUPLICATE_FILAMENT = "duplicate_filament"
+    INACTIVE_SUPPLY = "inactive_supply"
+    DUPLICATE_SUPPLY = "duplicate_supply"
     FAILURE_REASON_REQUIRED = "failure_reason_required"
     FAILED_JOB_QUOTE = "failed_job_quote"
     ZERO_UNIT_PRICE = "zero_unit_price"
@@ -23,6 +25,8 @@ ERROR_FIELDS: dict[ErrorCode, str | None] = {
     ErrorCode.INACTIVE_PRINTER: "printer_id",
     ErrorCode.INACTIVE_FILAMENT: "filament_id",
     ErrorCode.DUPLICATE_FILAMENT: "filament_id",
+    ErrorCode.INACTIVE_SUPPLY: "supply_id",
+    ErrorCode.DUPLICATE_SUPPLY: "supply_id",
     ErrorCode.FAILURE_REASON_REQUIRED: "failure_reason",
     ErrorCode.FAILED_JOB_QUOTE: None,
     ErrorCode.ZERO_UNIT_PRICE: None,
@@ -34,7 +38,7 @@ ERROR_FIELDS: dict[ErrorCode, str | None] = {
 class DomainError(Exception):
     """A business-rule violation with a stable `code` and its fixed `field`.
 
-    `index` is the 0-based line of a filament line error (spec §1.1
+    `index` is the 0-based line of a filament or supply line error (spec §1.1
     *Line-indexed errors*); `None` for an error that is not about a line.
     """
 
@@ -55,7 +59,7 @@ class DomainError(Exception):
 class NotFoundError(Exception):
     """`resource` (e.g. `"print_job"`) does not exist; `loc` is the field that named it.
 
-    `index` is the 0-based line when a filament line names the missing item.
+    `index` is the 0-based line when a filament or supply line names the missing item.
     """
 
     def __init__(self, resource: str, loc: str, *, index: int | None = None) -> None:

@@ -645,7 +645,7 @@ class Dashboard:
                             f"{key}-reason"
                         )
             case "cost":
-                ui.label(format_ars(job.production_cost)).classes(_NUMBER)
+                ui.label(format_ars(job.total_cost)).classes(_NUMBER)
             case "x2" | "x3" | "x4":
                 price = {"x2": job.price_2x, "x3": job.price_3x, "x4": job.price_4x}[column]
                 text = NO_PRICE if failed or price is None else format_ars(price)

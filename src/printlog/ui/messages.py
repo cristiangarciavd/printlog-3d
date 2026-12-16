@@ -94,6 +94,8 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.INACTIVE_PRINTER: "Esa impresora está inactiva. Elegí una activa.",
     ErrorCode.INACTIVE_FILAMENT: "Ese filamento está inactivo. Elegí uno activo.",
     ErrorCode.DUPLICATE_FILAMENT: "Ese filamento ya está en otra línea.",
+    ErrorCode.INACTIVE_SUPPLY: "Ese insumo está inactivo. Elegí uno activo.",
+    ErrorCode.DUPLICATE_SUPPLY: "Ese insumo ya está en otra línea.",
     ErrorCode.FAILURE_REASON_REQUIRED: "Contá qué falló para guardar una impresión fallida.",
     ErrorCode.FAILED_JOB_QUOTE: "No se puede cotizar una impresión fallida.",
     ErrorCode.ZERO_UNIT_PRICE: "El precio unitario es $ 0. Elegí otro precio para cotizar.",

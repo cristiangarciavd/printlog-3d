@@ -12,9 +12,18 @@ class Base(DeclarativeBase):
 
 
 from printlog.models.filament import Filament  # noqa: E402
-from printlog.models.print_job import PrintJob, PrintJobFilament  # noqa: E402
+from printlog.models.print_job import PrintJob, PrintJobFilament, PrintJobSupply  # noqa: E402
 from printlog.models.printer import Printer  # noqa: E402
 from printlog.models.supply import Supply  # noqa: E402
 from printlog.models.user import User  # noqa: E402
 
-__all__ = ["Base", "Filament", "PrintJob", "PrintJobFilament", "Printer", "Supply", "User"]
+__all__ = [
+    "Base",
+    "Filament",
+    "PrintJob",
+    "PrintJobFilament",
+    "PrintJobSupply",
+    "Printer",
+    "Supply",
+    "User",
+]

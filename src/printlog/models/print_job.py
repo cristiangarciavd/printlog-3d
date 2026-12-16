@@ -1,8 +1,10 @@
-"""`print_jobs` and `print_job_filaments` tables (spec §3.1, decision D26).
+"""`print_jobs`, `print_job_filaments` and `print_job_supplies` tables (spec §3.1, D26, D27).
 
 The job keeps the printer snapshots and `kwh_cost_snapshot`; each filament
-line keeps its own filament snapshots (§4.2 *Production group*). Money is
-whole ARS in `Integer` columns; a line's `grams_used` is the only `Numeric`.
+line keeps its own filament snapshots (§4.2 *Production group*); each supply
+line keeps its name and unit cost snapshots (§4.2 *Snapshot groups*). Money
+is whole ARS in `Integer` columns; a filament line's `grams_used` is the only
+`Numeric`.
 """
 
 from datetime import datetime
@@ -40,6 +42,8 @@ class PrintJob(Base):
     kwh_cost_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
 
     production_cost: Mapped[int] = mapped_column(Integer, nullable=False)
+    supplies_cost: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_cost: Mapped[int] = mapped_column(Integer, nullable=False)
     price_2x: Mapped[int | None] = mapped_column(Integer, nullable=True)
     price_3x: Mapped[int | None] = mapped_column(Integer, nullable=True)
     price_4x: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -52,6 +56,13 @@ class PrintJob(Base):
     filament_lines: Mapped[list["PrintJobFilament"]] = relationship(
         back_populates="print_job",
         order_by="PrintJobFilament.position",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+    )
+    supply_lines: Mapped[list["PrintJobSupply"]] = relationship(
+        back_populates="print_job",
+        order_by="PrintJobSupply.position",
         cascade="all, delete-orphan",
         passive_deletes=True,
         lazy="selectin",
@@ -87,3 +98,32 @@ class PrintJobFilament(Base):
     filament_price_kg_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
 
     print_job: Mapped[PrintJob] = relationship(back_populates="filament_lines")
+
+
+class PrintJobSupply(Base):
+    """One supply line of a job: 0 to 10 per job (D27).
+
+    `supply_id` is `None` for an **Otro** line (name and unit cost as typed);
+    a catalog supply appears at most once per job (checked by the service).
+    """
+
+    __tablename__ = "print_job_supplies"
+    __table_args__ = (
+        UniqueConstraint(
+            "print_job_id", "position", name="uq_print_job_supplies_job_position"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    print_job_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    supply_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("supplies.id"), nullable=True
+    )
+    name_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_cost_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    print_job: Mapped[PrintJob] = relationship(back_populates="supply_lines")
