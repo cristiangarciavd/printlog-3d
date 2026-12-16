@@ -88,6 +88,13 @@ Accepted limitation: login and sign-up have no rate limiting. Keep
 `HOST=127.0.0.1`; before exposing the app (`HOST=0.0.0.0`), set
 `ALLOW_SIGNUP=false` (decision D7).
 
+### Updating
+
+Stop the app and copy the database file (by default `data/printlog.db`)
+before you update. The next start applies the new migrations, and some of
+them (multi-filament jobs and job supplies, decisions D26 and D27) are
+one-way: the copy is the only way back to the old version.
+
 ## Status
 
 - Specification v1.8 approved; split by topic in
