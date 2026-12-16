@@ -60,19 +60,21 @@ Not mutating either: no `@require_user`, no guard, no database access.
 import base64
 import logging
 from datetime import datetime
+from decimal import Decimal
 from pathlib import PurePosixPath
 
 from nicegui import app as nicegui_app
 from nicegui import run, ui
 
 from printlog.database import db_session
-from printlog.models import PrintJob
+from printlog.models import PrintJob, PrintJobFilament
 from printlog.schemas.print_job import PrintJobUpdate
 from printlog.services import clock, storage
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.errors import NotFoundError
+from printlog.services.pricing import filament_summary
 from printlog.ui import column_prefs, layout, messages
 from printlog.ui.auth_guard import parse_session, require_user
 from printlog.ui.catalogs import CATALOGS_PATH
@@ -215,7 +217,19 @@ def _recalculate_job(job_id: int) -> bool:
 
 
 def _stored_values(job: PrintJob) -> dict[str, object]:
-    return {column.key: getattr(job, column.key) for column in PrintJob.__table__.columns}
+    """The job's columns and every filament line's columns but `id` (new ids on a rewrite)."""
+    values: dict[str, object] = {
+        column.key: getattr(job, column.key) for column in PrintJob.__table__.columns
+    }
+    values["filament_lines"] = [
+        {
+            column.key: getattr(line, column.key)
+            for column in PrintJobFilament.__table__.columns
+            if column.key != "id"
+        }
+        for line in job.filament_lines
+    ]
+    return values
 
 
 def _recalculate_jobs(status: job_service.JobStatus | None) -> int:
@@ -609,13 +623,14 @@ class Dashboard:
                 text = {
                     "part": job.part_name,
                     "printer": job.printer_name_snapshot,
-                    "filament": job.filament_label_snapshot,
+                    "filament": filament_summary(job.filament_lines),
                 }[column]
                 ui.label(text).classes(_TEXT_CLASSES).style(
                     _text_style(column_prefs.RESIZABLE[column])
                 )
             case "grams":
-                ui.label(format_grams(job.grams_used)).classes(_NUMBER)
+                grams = sum((line.grams_used for line in job.filament_lines), Decimal(0))
+                ui.label(format_grams(grams)).classes(_NUMBER)
             case "duration":
                 ui.label(format_duration(job.print_time_minutes)).classes(_NUMBER)
             case "status":

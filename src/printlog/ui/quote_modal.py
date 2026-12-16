@@ -33,7 +33,7 @@ from printlog.schemas.quote import QuoteRequest, Tier
 from printlog.services import pdf_generator
 from printlog.services import print_job as job_service
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
-from printlog.services.pricing import compute_quote
+from printlog.services.pricing import compute_quote, filament_summary
 from printlog.ui import messages
 from printlog.ui.auth_guard import require_user
 from printlog.ui.formatting import format_ars, format_int
@@ -69,7 +69,8 @@ class QuoteJob:
         return cls(
             id=job.id,
             part_name=job.part_name,
-            filament_label=job.filament_label_snapshot,
+            # Until #99 adds the D28 `Filamentos` row (`material_types()`).
+            filament_label=filament_summary(job.filament_lines),
             prices={"2x": job.price_2x, "3x": job.price_3x, "4x": job.price_4x},
         )
 

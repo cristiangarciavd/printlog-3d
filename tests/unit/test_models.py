@@ -1,4 +1,4 @@
-"""AC-DB-03, AC-DB-04, AC-DB-05 and the §1.3 Integer range check."""
+"""AC-DB-03, AC-DB-04, AC-DB-05, AC-DB-13 to AC-DB-15 and the §1.3 Integer range check."""
 
 import math
 import warnings
@@ -7,16 +7,16 @@ from decimal import Decimal
 from fractions import Fraction
 
 import pytest
-from sqlalchemy import Integer, Numeric, inspect, select
-from sqlalchemy.exc import SAWarning
+from sqlalchemy import Integer, Numeric, delete, func, inspect, select
+from sqlalchemy.exc import IntegrityError, SAWarning
 from sqlalchemy.orm import Session
 
-from printlog.models import Base, Filament, PrintJob, Printer, Supply, User
+from printlog.models import Base, Filament, PrintJob, PrintJobFilament, Printer, Supply, User
 from printlog.models.types import UTCDateTime
 from printlog.schemas.filament import PRICE_PER_KG_MAX
 from printlog.schemas.printer import POWER_WATTS_MAX, WEAR_COST_PER_HOUR_MAX
 
-MODELS = [User, Printer, Filament, PrintJob, Supply]
+MODELS = [User, Printer, Filament, PrintJob, PrintJobFilament, Supply]
 NULLABLE = {"price_2x", "price_3x", "price_4x", "failure_reason", "image_path", "notes"}
 INTEGER_MONEY = {
     "price_per_kg", "wear_cost_per_hour", "production_cost",
@@ -32,14 +32,21 @@ def _columns():
 
 
 def test_one_base_five_tables():
-    assert set(Base.metadata.tables) == {"users", "printers", "filaments", "print_jobs", "supplies"}
+    assert set(Base.metadata.tables) == {
+        "users",
+        "printers",
+        "filaments",
+        "print_jobs",
+        "print_job_filaments",
+        "supplies",
+    }
 
 
 def test_column_types():
     # AC-DB-05
     numeric = [c.name for _, c in _columns() if isinstance(c.type, Numeric)]
     assert numeric == ["grams_used"]
-    grams = PrintJob.__table__.c.grams_used.type
+    grams = PrintJobFilament.__table__.c.grams_used.type
     assert (grams.precision, grams.scale) == (10, 1)
     for _, column in _columns():
         if column.name in INTEGER_MONEY:
@@ -77,7 +84,10 @@ def test_lengths():
         ("print_jobs", "status"): 20,
         ("print_jobs", "image_path"): 255,
         ("print_jobs", "printer_name_snapshot"): 100,
-        ("print_jobs", "filament_label_snapshot"): 210,
+        ("print_job_filaments", "filament_label_snapshot"): 210,
+        ("print_job_filaments", "filament_material_snapshot"): 50,
+        ("print_job_filaments", "filament_color_snapshot"): 50,
+        ("print_job_filaments", "filament_brand_snapshot"): 100,
     }
 
 
@@ -100,26 +110,64 @@ def test_print_jobs_table():
     table = PrintJob.__table__
     assert table.dialect_kwargs["sqlite_autoincrement"] is True
     targets = {fk.target_fullname for fk in table.foreign_keys}
-    assert targets == {"printers.id", "filaments.id"}
+    assert targets == {"printers.id"}
     snapshots = {c.name for c in table.columns if c.name.endswith("_snapshot")}
-    assert len(snapshots) == 6
+    assert len(snapshots) == 4
     assert {"printed_at", "updated_at"} <= set(table.columns.keys())
+    # AC-DB-05: the first schema's filament columns moved to the lines (D26).
+    for name in ("filament_id", "grams_used", "filament_label_snapshot", "filament_price_kg_snapshot"):
+        assert name not in table.columns
+
+
+def test_print_job_filaments_table():
+    table = PrintJobFilament.__table__
+    fks = {fk.parent.name: (fk.target_fullname, fk.ondelete) for fk in table.foreign_keys}
+    assert fks == {
+        "print_job_id": ("print_jobs.id", "CASCADE"),
+        "filament_id": ("filaments.id", None),
+    }
+    uniques = {
+        c.name: tuple(col.name for col in c.columns)
+        for c in table.constraints
+        if c.__class__.__name__ == "UniqueConstraint"
+    }
+    assert uniques == {
+        "uq_print_job_filaments_job_position": ("print_job_id", "position"),
+        "uq_print_job_filaments_job_filament": ("print_job_id", "filament_id"),
+    }
+    relationship = inspect(PrintJob).relationships["filament_lines"]
+    assert relationship.lazy == "selectin"
+    assert relationship.cascade.delete_orphan
+
+
+def _line(filament, position=0, **overrides):
+    values = dict(
+        position=position,
+        filament_id=filament.id,
+        grams_used=Decimal("27.2"),
+        filament_label_snapshot=f"{filament.material} {filament.color} ({filament.brand})",
+        filament_material_snapshot=filament.material,
+        filament_color_snapshot=filament.color,
+        filament_brand_snapshot=filament.brand,
+        filament_price_kg_snapshot=filament.price_per_kg,
+    )
+    values.update(overrides)
+    return PrintJobFilament(**values)
 
 
 def _job(printer, filament, **overrides):
     values = dict(
-        part_name="Soporte", printer_id=printer.id, filament_id=filament.id,
-        grams_used=Decimal("27.2"), print_time_minutes=90, status="OK",
+        part_name="Soporte", printer_id=printer.id, print_time_minutes=90, status="OK",
         printed_at=NOW, printer_name_snapshot=printer.name,
-        filament_label_snapshot=f"{filament.material} {filament.color} ({filament.brand})",
-        filament_price_kg_snapshot=filament.price_per_kg,
         printer_power_watts_snapshot=printer.power_watts,
         printer_wear_per_hour_snapshot=printer.wear_cost_per_hour,
         kwh_cost_snapshot=150, production_cost=659, price_2x=1318, price_3x=1977,
         price_4x=2636, created_at=NOW, updated_at=NOW,
     )
     values.update(overrides)
-    return PrintJob(**values)
+    job = PrintJob(**values)
+    job.filament_lines = [_line(filament)]
+    return job
 
 
 def test_round_trip_grams_and_longest_label(engine):
@@ -135,18 +183,95 @@ def test_round_trip_grams_and_longest_label(engine):
         db.add_all([filament, printer])
         db.flush()
         job = _job(printer, filament)
-        assert len(job.filament_label_snapshot) == 204
+        label = job.filament_lines[0].filament_label_snapshot
+        assert len(label) == 204
         db.add(job)
         db.commit()
-        label = job.filament_label_snapshot
         job_id = job.id
     with Session(engine) as db:
         stored = db.get(PrintJob, job_id)
-        assert stored.grams_used == Decimal("27.2")
-        assert isinstance(stored.grams_used, Decimal)
-        assert str(stored.grams_used) == "27.2"
-        assert stored.filament_label_snapshot == label
+        (line,) = stored.filament_lines
+        assert line.grams_used == Decimal("27.2")
+        assert isinstance(line.grams_used, Decimal)
+        assert str(line.grams_used) == "27.2"
+        assert line.filament_label_snapshot == label
         assert stored.printed_at == NOW
+
+
+@pytest.fixture
+def two_line_job(engine):
+    """A committed job with two filament lines; returns `(job_id, printer_id, filament ids)`."""
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        printer = Printer(name="P", power_watts=150, wear_cost_per_hour=100, created_at=NOW)
+        one = Filament(brand="B", material="PLA", color="Negro", price_per_kg=1, created_at=NOW)
+        two = Filament(brand="B", material="PETG", color="Rojo", price_per_kg=2, created_at=NOW)
+        db.add_all([printer, one, two])
+        db.flush()
+        job = _job(printer, one)
+        job.filament_lines.append(_line(two, position=1, grams_used=Decimal("10.5")))
+        db.add(job)
+        db.commit()
+        return job.id, printer.id, (one.id, two.id)
+
+
+def test_deleting_a_job_cascades_to_its_lines(engine, two_line_job):  # AC-DB-13
+    job_id, printer_id, filament_ids = two_line_job
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(PrintJobFilament)) == 2
+        # A plain SQL delete: the database's `ON DELETE CASCADE` removes the lines.
+        db.execute(delete(PrintJob).where(PrintJob.id == job_id))
+        db.commit()
+        assert db.scalar(select(func.count()).select_from(PrintJobFilament)) == 0
+        assert db.get(Printer, printer_id) is not None
+        assert all(db.get(Filament, fid) is not None for fid in filament_ids)
+
+
+def test_orm_delete_removes_the_lines(engine, two_line_job):  # AC-DB-13
+    job_id, _, _ = two_line_job
+    with Session(engine) as db:
+        db.delete(db.get(PrintJob, job_id))
+        db.commit()
+        assert db.scalar(select(func.count()).select_from(PrintJobFilament)) == 0
+        assert db.scalar(select(func.count()).select_from(Filament)) == 2
+
+
+@pytest.mark.parametrize("clash", ["filament_id", "position"])
+def test_named_unique_constraints(engine, two_line_job, clash):  # AC-DB-14
+    job_id, _, (one, two) = two_line_job
+    with Session(engine) as db:
+        third = Filament(brand="B", material="ABS", color="Gris", price_per_kg=3, created_at=NOW)
+        db.add(third)
+        db.flush()
+        filament = db.get(Filament, one if clash == "filament_id" else third.id)
+        position = 2 if clash == "filament_id" else 1
+        line = _line(filament, position=position, print_job_id=job_id)
+        db.add(line)
+        with pytest.raises(IntegrityError) as exc:
+            db.flush()
+        name = f"print_job_filaments.print_job_id, print_job_filaments.{clash}"
+        assert name in str(exc.value)
+
+
+def test_lines_loaded_eagerly_in_position_order(engine, two_line_job):  # AC-DB-15
+    from printlog.services import print_job as job_service
+
+    job_id, _, (one, two) = two_line_job
+    with Session(engine) as db:
+        # Swap the stored order, so `position` (not insertion) decides.
+        db.execute(
+            PrintJobFilament.__table__.update()
+            .where(PrintJobFilament.filament_id == one)
+            .values(position=5)
+        )
+        db.commit()
+    with Session(engine) as db:
+        job = job_service.get_job(db, job_id)
+    with Session(engine) as db:
+        (listed,) = job_service.list_jobs(db)
+    for loaded in (job, listed):  # sessions closed: a lazy load would raise
+        assert [line.filament_id for line in loaded.filament_lines] == [two, one]
+        assert [line.position for line in loaded.filament_lines] == [1, 5]
 
 
 def test_decimal_warning_is_filtered():
@@ -162,17 +287,18 @@ def test_decimal_warning_is_filtered():
 
 
 def test_largest_stored_value_fits_32_bit_integer():
-    # §1.3 *Integer range*: every input at its §1.2/§3.1 maximum, exact arithmetic.
-    grams, minutes, kwh = Fraction(5000), 20160, 10_000
+    # §1.3 *Integer range*: every input at its §1.2/§3.1 maximum, exact arithmetic;
+    # 16 filament lines (D26). Supplies (#96) add 1.000.000.000 to `price_4x`.
+    grams, minutes, kwh, lines = Fraction(5000), 20160, 10_000, 16
     hours = Fraction(minutes, 60)
-    filament = grams / 1000 * PRICE_PER_KG_MAX
+    filament = lines * grams / 1000 * PRICE_PER_KG_MAX
     energy = Fraction(POWER_WATTS_MAX, 1000) * hours * kwh
     wear = hours * WEAR_COST_PER_HOUR_MAX
-    assert (filament, energy, wear) == (10_000_000, 33_600_000, 33_600_000)
+    assert (filament, energy, wear) == (160_000_000, 33_600_000, 33_600_000)
     production_cost = math.ceil(filament + energy + wear)
     price_4x = production_cost * 4
-    assert production_cost == 77_200_000
-    assert price_4x == 308_800_000
+    assert production_cost == 227_200_000
+    assert price_4x == 908_800_000
     assert price_4x <= 2_147_483_647
 
 

@@ -1,4 +1,4 @@
-"""Print job schemas (spec §3.1 `print_jobs`; AC-JOB-02 to 04, 12, 13, 22, 31, 32, 39)."""
+"""Print job schemas (spec §3.1 `print_jobs`, `print_job_filaments`; AC-JOB-02 to 04, 12, 13, 22, 31, 32, 39, 51)."""
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -7,10 +7,12 @@ import pytest
 from pydantic import ValidationError
 
 from printlog.schemas.print_job import (
+    FILAMENT_LINES_MAX,
     GRAMS_USED_MAX,
     PART_NAME_MAX_LENGTH,
     PRINT_TIME_MINUTES_MAX,
     TEXT_MAX_LENGTH,
+    FilamentLine,
     PrintJobCreate,
     PrintJobUpdate,
 )
@@ -19,8 +21,7 @@ ART = timezone(timedelta(hours=-3))
 VALID = {
     "part_name": "Engranaje",
     "printer_id": 1,
-    "filament_id": 2,
-    "grams_used": 27.19,
+    "filaments": [{"filament_id": 2, "grams_used": 27.19}],
     "print_time_minutes": 56,
     "status": "OK",
 }
@@ -41,6 +42,14 @@ def create_error(field, value) -> dict:
     return error
 
 
+def line_error(field, value) -> dict:
+    """The error of line 0's `field` set to `value` (its loc names the line)."""
+    line = {"filament_id": 2, "grams_used": 27.19, field: value}
+    error = single_error(PrintJobCreate, **{**VALID, "filaments": [line]})
+    assert error["loc"] == ("filaments", 0, field)
+    return error
+
+
 def test_bound_constants():
     assert (PART_NAME_MAX_LENGTH, GRAMS_USED_MAX, PRINT_TIME_MINUTES_MAX, TEXT_MAX_LENGTH) == (
         150,
@@ -48,11 +57,12 @@ def test_bound_constants():
         20160,
         2000,
     )
+    assert FILAMENT_LINES_MAX == 16
 
 
 def test_valid_create_defaults():
     job = PrintJobCreate(**VALID)
-    assert job.grams_used == Decimal("27.2")
+    assert job.filaments == [FilamentLine(filament_id=2, grams_used=Decimal("27.2"))]
     assert (job.failure_reason, job.notes, job.printed_at) == (None, None, None)
     assert job.model_dump(exclude_unset=True).keys() == VALID.keys()
 
@@ -68,7 +78,8 @@ def test_create_required_fields(field):
     [(27.3, "27.3"), (27.19, "27.2"), (0.01, "0.1"), (4999.91, "5000.0")],
 )
 def test_grams_rounded_up(value, expected):  # AC-JOB-02
-    grams = PrintJobCreate(**{**VALID, "grams_used": value}).grams_used
+    line = {"filament_id": 2, "grams_used": value}
+    grams = PrintJobCreate(**{**VALID, "filaments": [line]}).filaments[0].grams_used
     assert isinstance(grams, Decimal)
     assert str(grams) == expected
 
@@ -83,7 +94,7 @@ def test_grams_rounded_up(value, expected):  # AC-JOB-02
     ],
 )
 def test_grams_rejected(value, error_type):  # AC-JOB-02
-    assert create_error("grams_used", value)["type"] == error_type
+    assert line_error("grams_used", value)["type"] == error_type
 
 
 @pytest.mark.parametrize("value", [0, 20161, "56", 56.0])
@@ -132,12 +143,54 @@ def test_unknown_fields_forbidden(schema, field):  # AC-JOB-22
     assert (error["type"], error["loc"]) == ("extra_forbidden", (field,))
 
 
-@pytest.mark.parametrize("field", ["printer_id", "filament_id"])
 @pytest.mark.parametrize("value", ["1", 1.0, True])
-def test_ids_strict_int(field, value):  # AC-JOB-22
-    assert create_error(field, value)["type"] in ("int_type", "bool_type")
-    error = single_error(PrintJobUpdate, **{field: value})
-    assert error["loc"][0] == field
+def test_ids_strict_int(value):  # AC-JOB-22
+    assert create_error("printer_id", value)["type"] in ("int_type", "bool_type")
+    error = single_error(PrintJobUpdate, printer_id=value)
+    assert error["loc"][0] == "printer_id"
+    assert line_error("filament_id", value)["type"] in ("int_type", "bool_type")
+    error = single_error(PrintJobUpdate, filaments=[{"filament_id": value, "grams_used": 1}])
+    assert error["loc"] == ("filaments", 0, "filament_id")
+
+
+def _lines(n: int) -> list[dict]:
+    return [{"filament_id": i + 1, "grams_used": 1} for i in range(n)]
+
+
+@pytest.mark.parametrize(("count", "error_type"), [(0, "too_short"), (17, "too_long")])
+@pytest.mark.parametrize("schema", [PrintJobCreate, PrintJobUpdate])
+def test_filament_line_count(schema, count, error_type):  # AC-JOB-51
+    base = VALID if schema is PrintJobCreate else {}
+    error = single_error(schema, **{**base, "filaments": _lines(count)})
+    assert (error["type"], error["loc"]) == (error_type, ("filaments",))
+
+
+@pytest.mark.parametrize("count", [1, FILAMENT_LINES_MAX])
+def test_filament_line_count_bounds_valid(count):  # AC-JOB-51
+    assert len(PrintJobCreate(**{**VALID, "filaments": _lines(count)}).filaments) == count
+    assert len(PrintJobUpdate(filaments=_lines(count)).filaments) == count
+
+
+def test_filaments_missing_on_create_and_null_on_update():  # AC-JOB-51
+    data = {k: v for k, v in VALID.items() if k != "filaments"}
+    error = single_error(PrintJobCreate, **data)
+    assert (error["type"], error["loc"]) == ("missing", ("filaments",))
+    error = single_error(PrintJobUpdate, filaments=None)
+    assert (error["type"], error["loc"]) == ("missing", ("filaments",))
+
+
+def test_filament_line_fields_required_and_closed():
+    error = single_error(PrintJobCreate, **{**VALID, "filaments": [{"filament_id": 2}]})
+    assert (error["type"], error["loc"]) == ("missing", ("filaments", 0, "grams_used"))
+    line = {"filament_id": 2, "grams_used": 1, "position": 0}
+    error = single_error(PrintJobCreate, **{**VALID, "filaments": [line]})
+    assert (error["type"], error["loc"]) == ("extra_forbidden", ("filaments", 0, "position"))
+
+
+def test_old_single_filament_fields_removed():
+    for field in ("filament_id", "grams_used"):
+        assert field not in PrintJobCreate.model_fields
+        assert field not in PrintJobUpdate.model_fields
 
 
 @pytest.mark.parametrize("status", ["ok", "PENDING", None])
@@ -189,10 +242,12 @@ def test_update_null_clears_text(field):  # AC-JOB-32, AC-JOB-23
 
 
 def test_update_values_validated_like_create():
-    update = PrintJobUpdate(part_name="  Tapa ", grams_used=0.01, status="FAILED")
+    update = PrintJobUpdate(
+        part_name="  Tapa ", filaments=[{"filament_id": 3, "grams_used": 0.01}], status="FAILED"
+    )
     assert update.model_dump(exclude_unset=True) == {
         "part_name": "Tapa",
-        "grams_used": Decimal("0.1"),
+        "filaments": [{"filament_id": 3, "grams_used": Decimal("0.1")}],
         "status": "FAILED",
     }
     assert single_error(PrintJobUpdate, print_time_minutes=0)["loc"] == ("print_time_minutes",)

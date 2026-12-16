@@ -22,7 +22,7 @@ from nicegui.testing import User
 from printlog.config import get_settings
 from printlog.models import Filament, Printer, PrintJob
 from printlog.schemas.filament import FilamentUpdate
-from printlog.schemas.print_job import PrintJobUpdate
+from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
@@ -162,7 +162,7 @@ async def test_official_example_preview_and_save(user: User, db, ana):
     await _notified(user, messages.JOB_CREATED)
     assert not _dialog_open(user)
     (job,) = _jobs(db)
-    assert (job.grams_used, job.production_cost) == (Decimal("27.2"), 659)
+    assert (job.filament_lines[0].grams_used, job.production_cost) == (Decimal("27.2"), 659)
     await user.should_see("$ 659")
     row = _el(user, f"job-{job.id}")
     assert "$ 659" in [getattr(e, "text", None) for e in row.descendants()]
@@ -518,7 +518,8 @@ async def test_edit_saves_a_change(user: User, db, ana):
     _type(user, "grams", "30")
     _save(user)
     await _notified(user, messages.JOB_SAVED)
-    assert _jobs(db)[0].grams_used == Decimal("30.0")
+    (line,) = _jobs(db)[0].filament_lines
+    assert line.grams_used == Decimal("30.0")
 
 
 async def test_edit_back_to_ok_saves_ok(user: User, db, ana):
@@ -862,3 +863,52 @@ async def test_edit_modal_has_no_refresh_checkbox(user: User, db, ana):
     assert not hasattr(messages, "JOB_REFRESH") and not hasattr(messages, "JOB_REFRESH_HINT")
     assert _preview(user) == ["$ 659", "$ 1.318", "$ 1.977", "$ 2.636"]
     assert not _save_enabled(user)  # AC-JOB-50
+
+
+# --- Filament lines (D26, #92: one line in the modal until #93) ---
+
+
+async def test_edit_changes_the_filament(user: User, db, ana):
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _create_via_modal(user)
+    other = _filament(db, color="Blanco", price=30000)
+    (job,) = _jobs(db)
+    await _edit(user, job.id)
+    _set(user, "filament_id", other.id)
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    db.expire_all()
+    (line,) = _jobs(db)[0].filament_lines
+    assert (line.filament_id, line.grams_used) == (other.id, Decimal("27.2"))
+    assert line.filament_label_snapshot == "PLA Blanco (Grilon3)"
+
+
+async def test_edit_of_a_multi_line_job_keeps_the_other_lines(user: User, db, ana):
+    printer = _printer(db)
+    first = _filament(db)
+    second = _filament(db, material="PETG", color="Rojo", price=30000)
+    data = PrintJobCreate(
+        part_name="Soporte doble",
+        printer_id=printer.id,
+        filaments=[
+            {"filament_id": first.id, "grams_used": 27.19},
+            {"filament_id": second.id, "grams_used": 10},
+        ],
+        print_time_minutes=56,
+        status="OK",
+    )
+    job = job_service.create_job(db, data)
+    await _open_page(user)
+    await _edit(user, job.id)
+    assert _el(user, "job-filament_id").value == first.id
+    assert _el(user, "job-grams").value == "27,2"
+    # 32.640.000 + 10 x 30000 x 60 + 1.260.000 + 5.600.000 = 57.500.000 -> 958,33 -> 959
+    assert _preview(user)[0] == "$ 959"
+    _type(user, "grams", "30")
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    db.expire_all()
+    stored = [(line.filament_id, line.grams_used) for line in _jobs(db)[0].filament_lines]
+    assert stored == [(first.id, Decimal("30.0")), (second.id, Decimal("10.0"))]

@@ -107,6 +107,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-05 | e51172d | Windows 11 | owner's browser | partial: #43 steps 1-4 (D17 discard guard on a dirty catalog modal: outside click and Esc shake and show *¿Descartar los cambios?*; **Seguir editando** keeps the data; **Cancelar** then **Descartar** saves nothing; a clean modal closes without asking) | none | owner |
 | 2026-12-09 | d192ff0 | Windows 11 (10.0.26300) | none | `uv run pytest` on the #58 branch (D20 disabled Guardar): 1136 passed, 1 skipped (POSIX-only test); the browser check is the owner's | none | software-engineer agent |
 | 2026-12-09 | e08ec10 + #50 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #50 branch (per-job recalculation): 1158 passed, 1 skipped (POSIX-only test); the browser check of per-job recalculation is the owner's | none | software-engineer agent |
+| 2026-12-16 | f986f37 + #92 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #92 branch (filament lines, migration 0002): 1567 passed, 1 skipped (POSIX-only test); the manual job-modal check is the owner's | none | software-engineer agent |
 
 ## Git rules
 

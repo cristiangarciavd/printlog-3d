@@ -1,7 +1,7 @@
 """Pure job modal logic (spec §5 *New / Edit Job Modal*, §4.2; `ui/job_form.py`).
 
 AC-JOB-28, 30, 34 (diff part), 35, 37, 38 (defaults), 40, 43; AC-CAT-08, 09,
-18 (selector part); D22 (date only).
+18 (selector part); D22 (date only); D26 (one edited line, the others kept).
 """
 
 from datetime import UTC, datetime
@@ -17,9 +17,11 @@ from printlog.ui.job_form import (
     FilamentOption,
     JobForm,
     LoadedJob,
+    LoadedLine,
     PrinterOption,
     build_job_input,
     diff_job_form,
+    error_key,
     form_from_job,
     new_form,
     option_labels,
@@ -48,30 +50,39 @@ def _form(**values) -> JobForm:
     return base.with_values(**values)
 
 
-def _loaded(**values) -> LoadedJob:
+def _line(filament=PLA, grams="27.2", price=None) -> LoadedLine:
+    return LoadedLine(
+        filament_id=filament.id,
+        grams_used=Decimal(grams),
+        filament_label_snapshot=filament.label,
+        filament_material_snapshot=filament.material,
+        filament_color_snapshot=filament.color,
+        filament_brand_snapshot=filament.brand,
+        filament_price_kg_snapshot=filament.price_per_kg if price is None else price,
+    )
+
+
+def _loaded(grams_used=Decimal("27.2"), lines=None, **values) -> LoadedJob:
     defaults = dict(
         id=7,
         part_name="Soporte",
         printer_id=BAMBU.id,
-        filament_id=PLA.id,
-        grams_used=Decimal("27.2"),
         print_time_minutes=56,
         status="OK",
         failure_reason=None,
         notes=None,
         printed_at=datetime(2026, 12, 5, 13, 0, tzinfo=UTC),
         printer_name_snapshot="Bambu Lab A1",
-        filament_label_snapshot="PLA Negro (Grilon3)",
-        filament_price_kg_snapshot=20000,
         printer_power_watts_snapshot=150,
         printer_wear_per_hour_snapshot=100,
         kwh_cost_snapshot=150,
+        filament_lines=lines or (_line(grams=str(grams_used)),),
     )
     return LoadedJob(**(defaults | values))
 
 
-def _preview(form: JobForm, loaded=None, printers=(BAMBU, PRUSA), filaments=(PLA, PETG)):
-    return preview_texts(preview_costs(form, loaded, printers, filaments, 150))
+def _preview(form: JobForm, loaded=None, printers=(BAMBU, PRUSA), filaments=(PLA, PETG), others=()):
+    return preview_texts(preview_costs(form, loaded, printers, filaments, 150, others))
 
 
 # --- Selector options ---
@@ -217,8 +228,7 @@ def test_build_job_input_create():
     assert sent == {
         "part_name": "Soporte",
         "printer_id": 1,
-        "filament_id": 1,
-        "grams_used": Decimal("27.2"),
+        "filaments": [{"filament_id": 1, "grams_used": Decimal("27.2")}],
         "print_time_minutes": 56,
         "status": "OK",
         "printed_at": datetime(2026, 12, 5, 3, 0, tzinfo=UTC),  # D22: 05/12/2026 00:00 Mendoza
@@ -288,7 +298,66 @@ def test_change_only_grams():
     form = form_from_job(_loaded(), TZ).with_values(grams="30")
     result = _diff(form)
     assert isinstance(result.payload, PrintJobUpdate)
-    assert result.payload.model_dump(exclude_unset=True) == {"grams_used": Decimal("30.0")}
+    assert result.payload.model_dump(exclude_unset=True) == {
+        "filaments": [{"filament_id": PLA.id, "grams_used": Decimal("30.0")}]
+    }
+
+
+def test_change_only_the_filament_sends_the_stored_grams():
+    form = form_from_job(_loaded(), TZ).with_values(filament_id=PETG.id)
+    assert _diff(form).payload.model_dump(exclude_unset=True) == {
+        "filaments": [{"filament_id": PETG.id, "grams_used": Decimal("27.2")}]
+    }
+
+
+def _two_lines() -> LoadedJob:
+    return _loaded(lines=(_line(), _line(PETG, "10.5")))
+
+
+def test_multi_line_job_keeps_its_other_lines():
+    # AC-JOB-35: only `filaments`, every line, the new grams on the edited line.
+    loaded = _two_lines()
+    form = form_from_job(loaded, TZ)
+    assert (form.filament_id, form.grams) == (PLA.id, "27,2")
+    assert _diff(form, loaded).payload is None
+    result = _diff(form.with_values(grams="30"), loaded)
+    assert result.payload.model_dump(exclude_unset=True) == {
+        "filaments": [
+            {"filament_id": PLA.id, "grams_used": Decimal("30.0")},
+            {"filament_id": PETG.id, "grams_used": Decimal("10.5")},
+        ]
+    }
+    assert "filaments" not in _diff(form.with_values(notes="n"), loaded).payload.model_fields_set
+
+
+def test_preview_of_a_multi_line_job():
+    loaded = _two_lines()
+    # E2-like: kept snapshots; 32.640.000 + 10,5 x 30000 x 60 + 1.260.000 + 5.600.000 = 58.400.000
+    kept = _preview(form_from_job(loaded, TZ), loaded)
+    assert kept[messages.PREVIEW_COST] == "$ 974"
+    # A changed printer recaptures every line, so the other lines' rows are needed.
+    changed = form_from_job(loaded, TZ).with_values(printer_id=PRUSA.id)
+    assert _preview(changed, loaded, others=()) [messages.PREVIEW_COST] == NO_VALUE
+    priced = _preview(changed, loaded, filaments=(PLA,), others=(PETG,))
+    assert priced[messages.PREVIEW_COST] != NO_VALUE
+    # The edited line may not take another line's filament.
+    assert _preview(form_from_job(loaded, TZ).with_values(filament_id=PETG.id), loaded)[
+        messages.PREVIEW_COST
+    ] == NO_VALUE
+
+
+@pytest.mark.parametrize(
+    ("loc", "key"),
+    [
+        (("filaments", 0, "grams_used"), "grams_used"),
+        (("filaments", 3, "filament_id"), "filament_id"),
+        (("filaments",), "filament_id"),
+        (("part_name",), "part_name"),
+        ((), None),
+    ],
+)
+def test_error_key(loc, key):
+    assert error_key(loc) == key
 
 
 def test_grams_compare_after_rounding_and_texts_trimmed():

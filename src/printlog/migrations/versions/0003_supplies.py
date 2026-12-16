@@ -14,8 +14,7 @@ from printlog.models.types import UTCDateTime
 
 # revision identifiers, used by Alembic.
 revision: str = '0003'
-# TODO(#92): `0002` does not exist on main yet; re-point to "0002" once #92 merges.
-down_revision: str | Sequence[str] | None = '0001'
+down_revision: str | Sequence[str] | None = '0002'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

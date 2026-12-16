@@ -50,8 +50,7 @@ def make_job(db, printer, filament, **overrides) -> PrintJob:
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id,
-        "filament_id": filament.id,
-        "grams_used": 27.19,
+        "filaments": [{"filament_id": filament.id, "grams_used": 27.19}],
         "print_time_minutes": 56,
         "status": "OK",
     } | overrides
@@ -135,7 +134,8 @@ def test_zero_cost_job_custom_price_works(db, monkeypatch):
 
 def test_stored_tier_after_catalog_change(db, monkeypatch, official_job):  # AC-QTE-09
     job = official_job
-    filament_service.update_filament(db, job.filament_id, FilamentUpdate(price_per_kg=90000))
+    filament_id = job.filament_lines[0].filament_id
+    filament_service.update_filament(db, filament_id, FilamentUpdate(price_per_kg=90000))
     printer_service.update_printer(db, job.printer_id, PrinterUpdate(wear_cost_per_hour=5000))
     set_kwh(monkeypatch, 900)
     result = generate_quote_pdf(db, job.id, quote(discount_percent=10))
@@ -196,3 +196,21 @@ def test_settings_read_at_call_time(db, monkeypatch, official_job):
     assert pdf_lines(first.content)[0] == "3D Print Studio"
     assert pdf_lines(second.content)[0] == "Otro Taller"
     assert second.filename.endswith("-20260302.pdf")
+
+
+def test_multi_line_job_shows_the_filament_summary(db, monkeypatch):
+    # Until #99 adds the `Filamentos` row: `filament_summary()` in the `Filamento` row.
+    set_kwh(monkeypatch, 150)
+    printer, filament = make_catalog(db)
+    glow = filament_service.create_filament(
+        db, FilamentCreate(brand="Grilon3", material="pla", color="Glow", price_per_kg=35000)
+    )
+    filaments = [
+        {"filament_id": filament.id, "grams_used": 27.19},
+        {"filament_id": glow.id, "grams_used": 10.5},
+    ]
+    job = make_job(db, printer, filament, filaments=filaments)
+    assert job.price_3x == 3078
+    lines = pdf_lines(generate_quote_pdf(db, job.id, quote(discount_percent=0)).content)
+    assert "Filamento PLA" in lines
+    assert "Precio unitario $ 3.078" in lines

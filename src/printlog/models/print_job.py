@@ -1,14 +1,15 @@
-"""`print_jobs` table (spec §3.1).
+"""`print_jobs` and `print_job_filaments` tables (spec §3.1, decision D26).
 
-The six `*_snapshot` columns copy the catalog values at capture time (§4.2).
-Money is whole ARS in `Integer` columns; `grams_used` is the only `Numeric`.
+The job keeps the printer snapshots and `kwh_cost_snapshot`; each filament
+line keeps its own filament snapshots (§4.2 *Production group*). Money is
+whole ARS in `Integer` columns; a line's `grams_used` is the only `Numeric`.
 """
 
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Integer, Numeric, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from printlog.models import Base
 from printlog.models.types import UTCDateTime
@@ -24,10 +25,6 @@ class PrintJob(Base):
     printer_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("printers.id"), nullable=False
     )
-    filament_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("filaments.id"), nullable=False
-    )
-    grams_used: Mapped[Decimal] = mapped_column(Numeric(10, 1), nullable=False)
     print_time_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -36,8 +33,6 @@ class PrintJob(Base):
     printed_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
 
     printer_name_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
-    filament_label_snapshot: Mapped[str] = mapped_column(String(210), nullable=False)
-    filament_price_kg_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
     printer_power_watts_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
     printer_wear_per_hour_snapshot: Mapped[int] = mapped_column(
         Integer, nullable=False
@@ -51,3 +46,44 @@ class PrintJob(Base):
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+
+    # Always loaded with the job (`selectin`), so a job read by `get_job` /
+    # `list_jobs` can be rendered after its session closes (AC-DB-15).
+    filament_lines: Mapped[list["PrintJobFilament"]] = relationship(
+        back_populates="print_job",
+        order_by="PrintJobFilament.position",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+    )
+
+
+class PrintJobFilament(Base):
+    """One filament line of a job: 1 to 16 per job, a filament at most once (D26)."""
+
+    __tablename__ = "print_job_filaments"
+    __table_args__ = (
+        UniqueConstraint(
+            "print_job_id", "position", name="uq_print_job_filaments_job_position"
+        ),
+        UniqueConstraint(
+            "print_job_id", "filament_id", name="uq_print_job_filaments_job_filament"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    print_job_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    filament_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("filaments.id"), nullable=False
+    )
+    grams_used: Mapped[Decimal] = mapped_column(Numeric(10, 1), nullable=False)
+    filament_label_snapshot: Mapped[str] = mapped_column(String(210), nullable=False)
+    filament_material_snapshot: Mapped[str] = mapped_column(String(50), nullable=False)
+    filament_color_snapshot: Mapped[str] = mapped_column(String(50), nullable=False)
+    filament_brand_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
+    filament_price_kg_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    print_job: Mapped[PrintJob] = relationship(back_populates="filament_lines")

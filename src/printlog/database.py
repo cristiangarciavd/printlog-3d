@@ -78,6 +78,10 @@ def db_session() -> Iterator[Session]:
         db.close()
 
 
+class ForeignKeyCheckError(RuntimeError):
+    """`PRAGMA foreign_key_check` found rows after a migration; the app must not start."""
+
+
 def migrate(url: str | None = None) -> None:
     """Apply every Alembic migration up to `head` (spec §1.1 *Single-Command Startup*).
 
@@ -85,6 +89,14 @@ def migrate(url: str | None = None) -> None:
     so `alembic.ini` is not read and the working directory does not matter.
     The target is `url`, else `get_settings().database_url`. Running it on a
     database already at `head` does nothing.
+
+    On SQLite the upgrade runs on one connection with `PRAGMA foreign_keys=OFF`,
+    set before the transaction begins: a batch migration recreates a table
+    (`DROP TABLE` + rename), and with the pragma on that drop would cascade-
+    delete its child rows (spec §3.1 *Foreign keys during migrations*). After
+    the upgrade `PRAGMA foreign_key_check` must return no rows (else
+    `ForeignKeyCheckError`), and the pragma is turned back on. Every other
+    connection keeps the `PRAGMA foreign_keys=ON` listener.
     """
     from alembic import command
     from alembic.config import Config
@@ -94,4 +106,26 @@ def migrate(url: str | None = None) -> None:
     # `set_main_option` uses ConfigParser interpolation, so `%` is escaped.
     target = url or get_settings().database_url
     alembic_config.set_main_option("sqlalchemy.url", target.replace("%", "%%"))
-    command.upgrade(alembic_config, "head")
+    engine = build_engine(target)
+    try:
+        with engine.connect() as connection:
+            sqlite = connection.dialect.name == "sqlite"
+            if sqlite:
+                # No transaction is open yet, so SQLite applies the pragma.
+                connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                connection.commit()
+            alembic_config.attributes["connection"] = connection
+            command.upgrade(alembic_config, "head")
+            if connection.in_transaction():
+                connection.commit()
+            if sqlite:
+                problems = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+                connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+                connection.commit()
+                if problems:
+                    raise ForeignKeyCheckError(
+                        f"foreign_key_check found {len(problems)} rows after the migration"
+                    )
+    finally:
+        # Release the SQLite file so Windows can delete it.
+        engine.dispose()

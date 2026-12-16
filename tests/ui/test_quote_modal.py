@@ -58,8 +58,7 @@ def _official(db, **overrides) -> PrintJob:
     data = {
         "part_name": "Engranaje ñandú",
         "printer_id": printer.id,
-        "filament_id": filament.id,
-        "grams_used": 27.19,
+        "filaments": [{"filament_id": filament.id, "grams_used": 27.19}],
         "print_time_minutes": 56,
         "status": "OK",
     } | overrides
@@ -463,3 +462,33 @@ async def test_double_click_generates_one_pdf(user: User, db, ana, downloads, mo
     await _notified(user, messages.QUOTE_DOWNLOADED)
     assert len(calls) == 1 and len(downloads) == 1
     assert button.enabled
+
+
+# --- Filament lines (D26, #92) ---
+
+
+async def test_multi_line_job_preview_and_pdf(user: User, db, ana, downloads):
+    # Until #99's `Filamentos` row, the `Filamento` row shows `filament_summary()`.
+    printer, filament = _catalogs(db)
+    petg = filament_service.create_filament(
+        db, FilamentCreate(brand="Grilon3", material="PETG", color="Rojo", price_per_kg=30000)
+    )
+    data = {
+        "part_name": "Soporte doble",
+        "printer_id": printer.id,
+        "filaments": [
+            {"filament_id": filament.id, "grams_used": 27.19},
+            {"filament_id": petg.id, "grams_used": 10},
+        ],
+        "print_time_minutes": 56,
+        "status": "OK",
+    }
+    job = job_service.create_job(db, PrintJobCreate(**data))
+    await _open_page(user)
+    await _open_quote(user, job.id)
+    assert _row(user, "filament") == ("Filamento", "Multifilamento")
+    _download(user)
+    await _notified(user, messages.QUOTE_DOWNLOADED)
+    ((content, _),) = downloads
+    assert len(PdfReader(io.BytesIO(content)).pages) == 1
+    assert "Multifilamento" in _pdf_text(content)
