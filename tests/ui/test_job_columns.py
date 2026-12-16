@@ -118,7 +118,9 @@ async def test_hide_2x_and_back(user: User, db, ana):
     assert _row_text(user, job.id, "3x") == "$ 1.977"
     assert _row_text(user, job.id, "Costo") == "$ 500"
     template = _one(user, "job-list")._style["grid-template-columns"]
-    assert len(template.replace("minmax(min-content, ", "minmax(").split()) == 12
+    expected = column_prefs.visible_columns(["x2"])
+    assert len(expected) == 12
+    assert template == column_prefs.grid_template(expected)
 
     _check(user, "x2").value = True
     await user.should_see("$ 1.318")
@@ -141,7 +143,7 @@ async def test_hide_every_column(user: User, db, ana):
     assert cells[1].text == "Soporte"
     assert _one(user, f"job-{job.id}-edit") in cells[2].descendants()
     template = _one(user, "job-list")._style["grid-template-columns"]
-    assert template == "48px minmax(min-content, 3fr) auto"
+    assert template == "48px var(--jl-track-part, minmax(min-content, 3fr)) auto"
 
 
 async def test_choice_persists(user: User, db, ana):

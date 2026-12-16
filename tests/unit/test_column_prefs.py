@@ -26,12 +26,128 @@ def test_columns():
     assert numeric == {"grams", "duration", "cost", "x2", "x3", "x4"}
 
 
+def _track(key: str, track: str) -> str:
+    return f"var(--jl-track-{key}, {track})"
+
+
 def test_full_grid_template():
-    """#68 tracks, with `Pieza` at 3fr so it is the widest text column."""
-    assert cp.grid_template(cp.visible_columns([])) == (
-        "48px auto minmax(min-content, 3fr) minmax(min-content, 1.5fr) "
-        "minmax(min-content, 2fr) auto auto minmax(min-content, 1.5fr) auto auto auto auto auto"
+    """#68 tracks, with `Pieza` at 3fr so it is the widest text column; each
+    resizable track behind its drag variable (#76)."""
+    assert cp.grid_template(cp.visible_columns([])) == " ".join(
+        [
+            "48px",
+            _track("date", "auto"),
+            _track("part", "minmax(min-content, 3fr)"),
+            _track("printer", "minmax(min-content, 1.5fr)"),
+            _track("filament", "minmax(min-content, 2fr)"),
+            _track("grams", "auto"),
+            _track("duration", "auto"),
+            _track("status", "minmax(min-content, 1.5fr)"),
+            _track("cost", "auto"),
+            _track("x2", "auto"),
+            _track("x3", "auto"),
+            _track("x4", "auto"),
+            "auto",
+        ]
     )
+
+
+def test_resizable_columns():
+    """#76: every header but the thumbnail and `Acciones` has a handle; minimums."""
+    assert list(cp.RESIZABLE) == HIDEABLE[:1] + ["part"] + HIDEABLE[1:]
+    assert {k: c.min_width for k, c in cp.RESIZABLE.items() if c.min_width != 40} == {
+        "part": 80,
+        "printer": 80,
+        "filament": 80,
+    }
+    assert cp.MAX_WIDTH == 600
+    assert cp.RESIZABLE["part"].track_var == "--jl-track-part"
+    assert cp.RESIZABLE["part"].width_var == "--jl-w-part"
+
+
+def test_grid_template_with_widths():
+    """#76: stored widths replace the default track; clamped; others keep the default."""
+    columns = cp.visible_columns(["date", "grams", "duration", "status", "cost", "x2", "x3", "x4"])
+    widths = {"part": 250.4, "printer": 10, "filament": 9999, "actions": 300, "date": 120}
+    assert cp.grid_template(columns, widths) == " ".join(
+        [
+            "48px",
+            _track("part", "minmax(min-content, 250px)"),
+            _track("printer", "minmax(min-content, 80px)"),
+            _track("filament", "minmax(min-content, 600px)"),
+            "auto",
+        ]
+    )
+    assert cp.width_style(columns, widths) == (
+        "--jl-w-part: 250px; --jl-w-printer: 80px; --jl-w-filament: 600px"
+    )
+    assert cp.grid_template(columns, {}) == cp.grid_template(columns)
+    assert cp.width_style(columns, {}) == ""
+    # a column with no stored width keeps its default, a bad stored value too
+    assert cp.grid_template(columns, {"part": -5, "printer": True}) == cp.grid_template(columns)
+    numeric = cp.visible_columns([])
+    assert _track("grams", "minmax(min-content, 40px)") in cp.grid_template(numeric, {"grams": 3})
+
+
+@pytest.mark.parametrize(
+    ("entry", "widths"),
+    [
+        (None, {}),
+        ("broken", {}),
+        ({"widths": "part"}, {}),
+        ({"widths": ["part", 200]}, {}),
+        ({"widths": {"part": 200, "x2": 70.6}}, {"part": 200, "x2": 71}),
+        ({"widths": {"part": 5, "filament": 601, "date": 1e9}}, {"part": 80, "filament": 600, "date": 600}),
+        (
+            {"widths": {"image": 100, "actions": 100, "bogus": 100, "x3": "90", "x4": None}},
+            {},
+        ),
+        ({"widths": {"part": -1, "printer": 0, "x2": True, "x3": float("nan")}}, {}),
+        ({"widths": {"x3": float("inf")}}, {}),
+    ],
+)
+def test_stored_widths(entry, widths):
+    assert cp.stored_widths(entry) == widths
+
+
+@pytest.mark.parametrize(
+    ("payload", "parsed"),
+    [
+        ({"column": "part", "width": 321}, ("part", 321)),
+        ({"column": "part", "width": 321.6}, ("part", 322)),
+        ({"column": "part", "width": 20}, ("part", 80)),
+        ({"column": "x2", "width": 20}, ("x2", 40)),
+        ({"column": "filament", "width": 5000}, ("filament", 600)),
+        ({"column": "bogus", "width": 200}, None),
+        ({"column": "image", "width": 200}, None),
+        ({"column": "actions", "width": 200}, None),
+        ({"column": None, "width": 200}, None),
+        ({"column": "part", "width": "200"}, None),
+        ({"column": "part", "width": None}, None),
+        ({"column": "part", "width": True}, None),
+        ({"column": "part", "width": -200}, None),
+        ({"column": "part", "width": 0}, None),
+        ({"column": "part", "width": float("nan")}, None),
+        ({"column": "part"}, None),
+        ({"width": 200}, None),
+        ("part", None),
+        (["part", 200], None),
+        (None, None),
+        (200, None),
+    ],
+)
+def test_parse_resize(payload, parsed):
+    assert cp.parse_resize(payload) == parsed
+
+
+def test_entry_with_width():
+    assert cp.entry_with_width(None, "part", 250) == {"hidden": [], "widths": {"part": 250}}
+    entry = {"hidden": ["x2"], "widths": {"part": 250, "bogus": 3}, "other": 1}
+    assert cp.entry_with_width(entry, "filament", 120) == {
+        "hidden": ["x2"],
+        "widths": {"part": 250, "filament": 120},
+    }
+    assert cp.entry_with_width(entry, "part", 90)["widths"] == {"part": 90}
 
 
 @pytest.mark.parametrize(
@@ -69,3 +185,5 @@ def test_updated_entry():
     kept = cp.updated_entry({"hidden": ["x3"], "widths": {"part": 300}, "other": 1}, ["x2"])
     assert kept == {"hidden": ["x2"], "widths": {"part": 300}}
     assert cp.updated_entry({"widths": "bad"}, []) == {"hidden": []}
+    cleaned = cp.updated_entry({"widths": {"part": 10, "bogus": 3}}, [])
+    assert cleaned == {"hidden": [], "widths": {"part": 80}}
