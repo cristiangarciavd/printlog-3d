@@ -13,11 +13,23 @@ and `app.storage.browser` cannot be written from an event handler):
 
     general["job_list_prefs"] = {"<user_id>": {"hidden": ["x2", ...], "widths": {...}}}
 
-`widths` is reserved for the resizable columns of #76; this module keeps it
-untouched when it writes `hidden`. Reading or writing them is not mutating
-(spec §5 *Mutating handlers*): no database access.
+`widths` (#76) maps a resizable column key to its width in px, set by
+dragging the right edge of its header; writing `hidden` keeps it and writing
+a width keeps `hidden`. Reading or writing them is not mutating (spec §5
+*Mutating handlers*): no database access.
+
+Resizable widths (#76): every resizable column's grid track is
+`var(--jl-track-<key>, <track>)`, where `<track>` is the stored width as
+`minmax(min-content, <w>px)` or else the #68 default. The drag in the browser
+sets `--jl-track-<key>` and `--jl-w-<key>` on the grid (live, for the header
+and every row together) and sends only the final `{column, width}` on
+release. `--jl-w-<key>` is the header cell's `min-width` (so the track is at
+least the width and a wider table scrolls in its container, D11) and the text
+cells' `max-width` (so they fill the column and wrap inside it). A track is
+never narrower than its `min-content`, so nothing overlaps (#68).
 """
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -36,6 +48,17 @@ WIDTHS = "widths"
 # (3fr) gets the largest share, then `Filamento` (2fr), so it is always the
 # widest text column (owner request).
 _TEXT_TRACK = "minmax(min-content, {fr}fr)"
+_SIZED_TRACK = "minmax(min-content, {w}px)"
+
+MAX_WIDTH = 600
+"""The widest a resized column can be (px)."""
+_TEXT_MIN = 80
+"""`Pieza`, `Impresora`, `Filamento`: never narrower than this (px)."""
+_MIN = 40
+"""Other resizable columns (px); the header text stays on one line anyway
+(headers do not wrap and a track is never below its `min-content`)."""
+TEXT_CELL_MAX = "16rem"
+"""A text cell's `max-width` while its column has no stored width (#68)."""
 
 
 @dataclass(frozen=True)
@@ -45,14 +68,30 @@ class Column:
     track: str
     numeric: bool = False
     hideable: bool = True
+    min_width: int | None = _MIN
+    """Smallest width in px; `None`: fixed width, no drag handle (#76)."""
+
+    @property
+    def resizable(self) -> bool:
+        return self.min_width is not None
+
+    @property
+    def track_var(self) -> str:
+        """The CSS variable the drag sets to this column's track."""
+        return f"--jl-track-{self.key}"
+
+    @property
+    def width_var(self) -> str:
+        """The CSS variable holding this column's width (header `min-width`, text `max-width`)."""
+        return f"--jl-w-{self.key}"
 
 
 COLUMNS: tuple[Column, ...] = (
-    Column("image", messages.HEADER_IMAGE, "48px", hideable=False),
+    Column("image", messages.HEADER_IMAGE, "48px", hideable=False, min_width=None),
     Column("date", messages.HEADER_DATE, "auto"),
-    Column("part", messages.HEADER_PART, _TEXT_TRACK.format(fr=3), hideable=False),
-    Column("printer", messages.HEADER_PRINTER, _TEXT_TRACK.format(fr=1.5)),
-    Column("filament", messages.HEADER_FILAMENT, _TEXT_TRACK.format(fr=2)),
+    Column("part", messages.HEADER_PART, _TEXT_TRACK.format(fr=3), hideable=False, min_width=_TEXT_MIN),
+    Column("printer", messages.HEADER_PRINTER, _TEXT_TRACK.format(fr=1.5), min_width=_TEXT_MIN),
+    Column("filament", messages.HEADER_FILAMENT, _TEXT_TRACK.format(fr=2), min_width=_TEXT_MIN),
     Column("grams", messages.HEADER_GRAMS, "auto", numeric=True),
     Column("duration", messages.HEADER_DURATION, "auto", numeric=True),
     Column("status", messages.HEADER_STATUS, _TEXT_TRACK.format(fr=1.5)),
@@ -60,10 +99,11 @@ COLUMNS: tuple[Column, ...] = (
     Column("x2", messages.HEADER_2X, "auto", numeric=True),
     Column("x3", messages.HEADER_3X, "auto", numeric=True),
     Column("x4", messages.HEADER_4X, "auto", numeric=True),
-    Column("actions", messages.HEADER_ACTIONS, "auto", hideable=False),
+    Column("actions", messages.HEADER_ACTIONS, "auto", hideable=False, min_width=None),
 )
 HIDEABLE: tuple[Column, ...] = tuple(c for c in COLUMNS if c.hideable)
 _HIDEABLE_KEYS = frozenset(c.key for c in HIDEABLE)
+RESIZABLE: dict[str, Column] = {c.key: c for c in COLUMNS if c.resizable}
 
 
 def hidden_columns(entry: object) -> frozenset[str]:
@@ -86,20 +126,106 @@ def visible_columns(hidden: Iterable[str]) -> tuple[Column, ...]:
     return tuple(c for c in COLUMNS if not c.hideable or c.key not in hidden)
 
 
-def grid_template(columns: Iterable[Column]) -> str:
-    """The `grid-template-columns` value: one track per shown column."""
-    return " ".join(c.track for c in columns)
+def clamp_width(column: Column, width: float) -> int:
+    """`width` rounded and kept between the column's minimum and `MAX_WIDTH`."""
+    assert column.min_width is not None
+    return max(column.min_width, min(MAX_WIDTH, round(width)))
+
+
+def _valid_width(value: object) -> float | None:
+    """A positive finite number (not a bool), else `None`."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def stored_widths(entry: object) -> dict[str, int]:
+    """The resizable column widths of a stored per-user entry, clamped.
+
+    Only `{"widths": {<resizable key>: <positive number>, ...}, ...}` counts;
+    anything else is dropped (a broken entry means the default widths).
+    """
+    if not isinstance(entry, Mapping):
+        return {}
+    widths = entry.get(WIDTHS)
+    if not isinstance(widths, Mapping):
+        return {}
+    clean: dict[str, int] = {}
+    for column in RESIZABLE.values():  # list order
+        width = _valid_width(widths.get(column.key))
+        if width is not None:
+            clean[column.key] = clamp_width(column, width)
+    return clean
+
+
+def parse_resize(payload: object) -> tuple[str, int] | None:
+    """The browser's `{column, width}` after a drag as `(key, clamped px)`.
+
+    `None` (ignored, nothing stored) for anything else: not a mapping, an
+    unknown or fixed-width column, a width that is not a positive number.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    key = payload.get("column")
+    if not isinstance(key, str) or key not in RESIZABLE:
+        return None
+    width = _valid_width(payload.get("width"))
+    if width is None:
+        return None
+    return key, clamp_width(RESIZABLE[key], width)
+
+
+def grid_template(columns: Iterable[Column], widths: Mapping[str, float] | None = None) -> str:
+    """The `grid-template-columns` value: one track per shown column.
+
+    A resizable column's track is `var(--jl-track-<key>, <track>)` (the drag
+    sets the variable); `<track>` is its stored width (clamped) as
+    `minmax(min-content, <w>px)`, or the #68 default when it has none.
+    """
+    widths = widths or {}
+    tracks = []
+    for column in columns:
+        if not column.resizable:
+            tracks.append(column.track)
+            continue
+        width = _valid_width(widths.get(column.key))
+        track = (
+            column.track
+            if width is None
+            else _SIZED_TRACK.format(w=clamp_width(column, width))
+        )
+        tracks.append(f"var({column.track_var}, {track})")
+    return " ".join(tracks)
+
+
+def width_style(columns: Iterable[Column], widths: Mapping[str, float]) -> str:
+    """The grid's `--jl-w-<key>: <w>px` declarations for the stored widths."""
+    parts = []
+    for column in columns:
+        width = _valid_width(widths.get(column.key)) if column.resizable else None
+        if width is not None:
+            parts.append(f"{column.width_var}: {clamp_width(column, width)}px")
+    return "; ".join(parts)
 
 
 def updated_entry(entry: object, hidden: Iterable[str]) -> dict[str, object]:
     """A copy of `entry` with `hidden` set (list order, valid keys only).
 
-    A valid `widths` mapping (#76) is kept; every other key is dropped.
+    The valid stored widths (#76) are kept; every other key is dropped.
     """
     hidden = frozenset(hidden)
     new: dict[str, object] = {HIDDEN: [c.key for c in HIDEABLE if c.key in hidden]}
     if isinstance(entry, Mapping) and isinstance(entry.get(WIDTHS), Mapping):
-        new[WIDTHS] = dict(entry[WIDTHS])
+        new[WIDTHS] = stored_widths(entry)
+    return new
+
+
+def entry_with_width(entry: object, key: str, width: int) -> dict[str, object]:
+    """A copy of `entry` with the width of column `key` set (hidden columns kept)."""
+    new = updated_entry(entry, hidden_columns(entry))
+    new[WIDTHS] = {**stored_widths(entry), key: width}
     return new
 
 
@@ -114,6 +240,21 @@ def load_hidden(user_id: int) -> frozenset[str]:
         return hidden_columns(_all_prefs().get(str(user_id)))
     except Exception:  # noqa: BLE001 - storage content is untrusted
         return frozenset()
+
+
+def load_widths(user_id: int) -> dict[str, int]:
+    """The user's stored column widths (empty when absent or broken)."""
+    try:
+        return stored_widths(_all_prefs().get(str(user_id)))
+    except Exception:  # noqa: BLE001 - storage content is untrusted
+        return {}
+
+
+def save_width(user_id: int, key: str, width: int) -> None:
+    """Store one column's width for the user, keeping the rest of the store."""
+    prefs = {k: v for k, v in _all_prefs().items() if isinstance(k, str)}
+    prefs[str(user_id)] = entry_with_width(prefs.get(str(user_id)), key, width)
+    nicegui_app.storage.general[STORAGE_KEY] = prefs
 
 
 def save_hidden(user_id: int, hidden: Iterable[str]) -> None:

@@ -48,6 +48,13 @@ The gear **Columnas** (D24) at the right end of the toolbar hides or shows
 columns: a hidden column has no header, cell or grid track. The choice is per
 user in `app.storage.general` (`ui/column_prefs.py`); changing it is not
 mutating and re-renders the last loaded list without reading the database.
+
+Each resizable header (D24, #76) has a drag handle on its right edge
+(`job-list-resize-{key}`). The drag runs in the browser (`_RESIZE_JS`): it
+sets the column's CSS variables on the grid, so header and rows change width
+together, and on release sends one `{column, width}` event; `_on_resize`
+validates it, stores the width per user and keeps it for the next render.
+Not mutating either: no `@require_user`, no guard, no database access.
 """
 
 import base64
@@ -113,12 +120,72 @@ _DIALOG_TEXT = "overflow-wrap: anywhere"
 # than 16rem (no real column is that wide at 1280 px) is the only text broken
 # inside the word.
 _TEXT_CLASSES = "text-left"
-_TEXT_STYLE = "overflow-wrap: break-word; word-break: normal; max-width: 16rem"
+_TEXT_STYLE = "overflow-wrap: break-word; word-break: normal"
 _LEFT = "whitespace-nowrap text-left"
 _NUMBER = "whitespace-nowrap text-right"
 
 # The columns, their grid tracks and which ones the user may hide (D24) are
-# in `ui/column_prefs.py`; a hidden column has no header, cell or track.
+# in `ui/column_prefs.py`; a hidden column has no header, cell or track. A
+# text cell's `max-width` is its column's width variable once resized (#76),
+# else 16rem.
+
+
+def _text_style(column: column_prefs.Column) -> str:
+    return f"{_TEXT_STYLE}; max-width: var({column.width_var}, {column_prefs.TEXT_CELL_MAX})"
+
+
+# The drag of one header's handle (#76), run in the browser on `pointerdown`.
+# `{key}`, `{min}`, `{max}`, `{track}` and `{width}` are filled per column
+# (constants, never user text). Live updates set the grid's CSS variables; a
+# release after a move emits `{column, width}` once (not per pixel).
+_RESIZE_JS = """(e) => {{
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const head = e.currentTarget.parentElement;
+  const grid = head.parentElement;
+  const startX = e.clientX;
+  const startW = head.getBoundingClientRect().width;
+  const clamp = (w) => Math.round(Math.min({max}, Math.max({min}, w)));
+  let width = clamp(startW);
+  let moved = false;
+  const move = (ev) => {{
+    moved = true;
+    width = clamp(startW + ev.clientX - startX);
+    grid.style.setProperty("{track}", `minmax(min-content, ${{width}}px)`);
+    grid.style.setProperty("{width}", `${{width}}px`);
+  }};
+  const up = () => {{
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", up);
+    document.removeEventListener("pointercancel", up);
+    document.body.style.removeProperty("cursor");
+    document.body.style.removeProperty("user-select");
+    if (moved) emit({{column: "{key}", width: width}});
+  }};
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", up);
+}}"""
+
+_HANDLE_STYLE = (
+    "position: absolute; top: 0; bottom: 0; right: -9px; width: 10px; "
+    "cursor: col-resize; touch-action: none; z-index: 1"
+)
+
+
+def resize_js(column: column_prefs.Column) -> str:
+    """The `pointerdown` handler of `column`'s drag handle."""
+    assert column.min_width is not None
+    return _RESIZE_JS.format(
+        key=column.key,
+        min=column.min_width,
+        max=column_prefs.MAX_WIDTH,
+        track=column.track_var,
+        width=column.width_var,
+    )
 
 
 def thumbnail_src(job: PrintJob, now: datetime) -> str:
@@ -197,6 +264,10 @@ class Dashboard:
         self.hidden = (
             frozenset() if self.user_id is None else column_prefs.load_hidden(self.user_id)
         )
+        self.widths: dict[str, int] = (
+            {} if self.user_id is None else column_prefs.load_widths(self.user_id)
+        )
+        self.grid: ui.element | None = None
         self.column_checks: dict[str, ui.checkbox] = {}
         self.loaded: tuple[bool, list[PrintJob], int, int] | None = None
         ui.label(messages.NAV_JOBS).classes("text-h5")
@@ -376,13 +447,35 @@ class Dashboard:
         self._rerender()
 
     def reset_columns(self) -> None:
-        """**Restablecer columnas**: every column shown again (and, with #76, default widths)."""
+        """**Restablecer columnas**: every column shown again, default widths (#76)."""
         self.hidden = frozenset()
+        self.widths = {}
         if self.user_id is not None:
             column_prefs.reset_prefs(self.user_id)
         for check in self.column_checks.values():
             check.value = True  # `_on_column` sees no change
         self._rerender()
+
+    def _on_resize(self, event) -> None:
+        """A drag ended (#76): store the column's width; an invalid payload is ignored.
+
+        The browser already shows the width; the grid's style is synced so a
+        later update of the element keeps it.
+        """
+        parsed = column_prefs.parse_resize(event.args)
+        if parsed is None:
+            return
+        key, width = parsed
+        self.widths = {**self.widths, key: width}
+        if self.user_id is not None:
+            column_prefs.save_width(self.user_id, key, width)
+        if self.grid is not None and not self.grid.is_deleted:
+            self.grid.style(replace=self._grid_style(column_prefs.visible_columns(self.hidden)))
+
+    def _grid_style(self, columns: tuple[column_prefs.Column, ...]) -> str:
+        style = f"display: grid; grid-template-columns: {column_prefs.grid_template(columns, self.widths)}"
+        widths = column_prefs.width_style(columns, self.widths)
+        return f"{style}; {widths}" if widths else style
 
     def _rerender(self) -> None:
         if self.loaded is not None:
@@ -461,8 +554,8 @@ class Dashboard:
         # Wider than the window (below 1280 px, D11): scroll here, not the page.
         with ui.element("div").classes("w-full").style("overflow-x: auto").mark("job-list-scroll"):
             with ui.element("div").classes("w-full items-center gap-x-3 gap-y-2").style(
-                f"display: grid; grid-template-columns: {column_prefs.grid_template(columns)}"
-            ).mark("job-list"):
+                self._grid_style(columns)
+            ).mark("job-list") as self.grid:
                 for column in columns:
                     if column.key == "image":
                         # An in-flow cell: an `sr-only` (absolute) grid child takes no
@@ -470,10 +563,25 @@ class Dashboard:
                         with ui.element("div").mark("job-list-image-header"):
                             ui.label(column.header).classes("sr-only")
                     else:
-                        align = _NUMBER if column.numeric else _LEFT
-                        ui.label(column.header).classes(f"text-weight-bold {align}")
+                        self._render_header(column)
                 for job in jobs:
                     self._render_row(job, now, columns)
+
+    def _render_header(self, column: column_prefs.Column) -> None:
+        """A header cell; a resizable one has the drag handle on its right edge (#76)."""
+        align = _NUMBER if column.numeric else _LEFT
+        header = ui.label(column.header).classes(f"text-weight-bold {align}")
+        if not column.resizable:
+            return
+        # `relative` anchors the handle (inside the cell, not a grid child);
+        # `min-width` keeps the track at least the chosen width (D11 scroll).
+        header.style(f"position: relative; min-width: var({column.width_var}, 0px)")
+        with header:
+            handle = ui.element("div").classes("hover:bg-gray-300 rounded").style(
+                _HANDLE_STYLE
+            ).mark(f"job-list-resize-{column.key}")
+            handle.props["aria-hidden"] = "true"
+            handle.on("pointerdown", self._on_resize, js_handler=resize_js(column))
 
     def _render_row(
         self, job: PrintJob, now: datetime, columns: tuple[column_prefs.Column, ...]
@@ -503,7 +611,9 @@ class Dashboard:
                     "printer": job.printer_name_snapshot,
                     "filament": job.filament_label_snapshot,
                 }[column]
-                ui.label(text).classes(_TEXT_CLASSES).style(_TEXT_STYLE)
+                ui.label(text).classes(_TEXT_CLASSES).style(
+                    _text_style(column_prefs.RESIZABLE[column])
+                )
             case "grams":
                 ui.label(format_grams(job.grams_used)).classes(_NUMBER)
             case "duration":
@@ -516,7 +626,9 @@ class Dashboard:
                     if failed and job.failure_reason:
                         ui.label(failure_reason_preview(job.failure_reason)).classes(
                             f"text-caption text-grey-8 {_TEXT_CLASSES}"
-                        ).style(_TEXT_STYLE).mark(f"{key}-reason")
+                        ).style(_text_style(column_prefs.RESIZABLE["status"])).mark(
+                            f"{key}-reason"
+                        )
             case "cost":
                 ui.label(format_ars(job.production_cost)).classes(_NUMBER)
             case "x2" | "x3" | "x4":
