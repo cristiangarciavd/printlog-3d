@@ -21,18 +21,21 @@ from nicegui import ui
 from nicegui.testing import User
 
 from printlog.config import get_settings
+from printlog.database import db_session
 from printlog.models import CostVariablesRow, Filament, Printer, PrintJob, Supply
 from printlog.schemas.filament import FilamentUpdate
 from printlog.schemas.supply import SupplyUpdate
+from printlog.schemas.cost_variables import CostVariablesUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services import supply as supply_service
+from printlog.services.variables import update_variables
 from printlog.services.errors import DomainError, ErrorCode
 from printlog.ui import job_modal, messages
-from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in, set_kwh
+from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in, set_kwh, set_margin
 
 pytestmark = pytest.mark.asyncio
 
@@ -295,6 +298,7 @@ async def test_failed_needs_a_reason_and_hides_tiers(user: User, db, ana):
     _set(user, "status", "FAILED")
     assert _el(user, "job-failure_reason").visible
     assert _preview(user) == ["$ 659", "—", "—", "—"]
+    assert _el(user, "job-preview-5x").text == "—"
     _save(user)
     message = messages.ERROR_MESSAGES[job_service.ErrorCode.FAILURE_REASON_REQUIRED]
     await user.should_see(message, retries=RETRIES)
@@ -986,6 +990,7 @@ async def test_e2_preview_equals_saved(user: User, db, ana):
     _type(user, "grams-1", "10,5")
     _type(user, "minutes", "56")
     assert _preview(user) == ["$ 1.026", "$ 2.100", "$ 3.100", "$ 4.200"]
+    assert _el(user, "job-preview-5x").text == "$ 5.200"
     _save(user)
     await _notified(user, messages.JOB_CREATED)
     (job,) = _jobs(db)
@@ -1321,7 +1326,9 @@ async def test_e4_preview_equals_saved(user: User, db, ana):
     _supply_line(user, 1, job_modal.OTRO, "1", "Caja", "500")
     assert _el(user, "job-supply-total-0").text == "= $ 300"
     assert _el(user, "job-supply-total-1").text == "= $ 500"
-    assert _full_preview(user) == ["$ 659", "$ 800", "$ 1.459", "$ 2.200", "$ 2.800", "$ 3.500"]
+    assert _labour_preview(user) == [
+        "$ 659", "$ 800", "$ 0", "$ 1.459", "$ 2.200", "$ 2.800", "$ 3.500", "$ 4.100"
+    ]
     assert _hint(user) is None
     _save(user)
     await _notified(user, messages.JOB_CREATED)
@@ -1374,10 +1381,15 @@ async def test_full_modal_scrolls_with_the_buttons_outside(user: User, db, ana):
         _add_line(user)
     for _ in range(10):
         _add_supply(user)
+    _set(user, "design-mode", "hourly")
+    _set(user, "postprocess-mode", "fixed")
     body = _el(user, "job-body")
     assert "overflow-y: auto" in str(body.style) or body.style.get("overflow-y") == "auto"
     inside = {m for e in body.descendants() for m in e._markers}
-    assert {"job-filament_id-15", "job-supply_id-9", "job-preview-total"} <= inside
+    assert {
+        "job-filament_id-15", "job-supply_id-9", "job-design-rate", "job-postprocess-amount",
+        "job-preview-5x",
+    } <= inside
     assert not inside & {"job-cancel", "job-save"}
 
 
@@ -1682,3 +1694,163 @@ async def test_supply_select_options(user: User, db, ana):
         (iman2.id, "imán (#2)"),
         (job_modal.OTRO, "Otro"),
     ]
+
+
+# --- Mano de obra (D30, #122) ---
+
+
+def _labour_preview(user: User) -> list[str]:
+    keys = ("cost", "supplies", "labour", "total", "2x", "3x", "4x", "5x")
+    return [_el(user, f"job-preview-{k}").text for k in keys]
+
+
+def _set_labour_rate(value: int) -> None:
+    with db_session() as db:
+        update_variables(db, CostVariablesUpdate(labour_rate_per_hour=value))
+
+
+async def test_labour_section_defaults_and_hourly_prefill(user: User, db, ana):
+    # AC-JOB-74
+    _printer(db)
+    _filament(db)
+    _set_labour_rate(5000)
+    await _open_page(user)
+    await _new(user)
+    await user.should_see(messages.JOB_LABOUR)
+    assert [_el(user, f"job-{i}-mode").value for i in ("design", "postprocess")] == ["no", "no"]
+    assert not _shown(user, "job-design-amount") and not _shown(user, "job-design-rate")
+    _fill(user)
+    assert _labour_preview(user)[2] == "$ 0"
+    _set(user, "postprocess-mode", "hourly")
+    assert _shown(user, "job-postprocess-rate") and _shown(user, "job-postprocess-minutes")
+    assert _el(user, "job-postprocess-rate").value == "5.000"
+    assert _el(user, "job-postprocess-minutes").value == ""
+    assert _labour_preview(user) == ["—"] * 8
+    assert _hint(user) == messages.PREVIEW_LABOUR_HINT
+    _type(user, "postprocess-minutes", "30")
+    assert _el(user, "job-postprocess-minutes-helper").text == "= 30 min"
+    assert _el(user, "job-postprocess-total").text == "= $ 2.500"
+    assert _labour_preview(user)[2] == "$ 2.500"
+    assert _hint(user) is None
+    # The pre-fill happens once: a cleared rate stays empty after switching back
+    _type(user, "postprocess-rate", "")
+    _set(user, "postprocess-mode", "no")
+    _set(user, "postprocess-mode", "hourly")
+    assert _el(user, "job-postprocess-rate").value == ""
+
+
+async def test_e11_preview_equals_saved(user: User, db, ana):
+    # AC-JOB-75
+    _printer(db)
+    _filament(db)
+    set_margin(15)
+    _set_labour_rate(5000)
+    await _open_page(user)
+    await _new(user)
+    _fill(user)
+    _set(user, "design-mode", "fixed")
+    _type(user, "design-amount", "3.000")
+    assert _el(user, "job-design-amount-helper").text == "= $ 3.000"
+    _set(user, "postprocess-mode", "hourly")
+    _type(user, "postprocess-minutes", "30")
+    assert _labour_preview(user) == [
+        "$ 758", "$ 0", "$ 5.500", "$ 6.258", "$ 7.100", "$ 7.800", "$ 8.600", "$ 9.300"
+    ]
+    assert _el(user, "job-preview-margin").text == "Incluye 15 % de margen de error."
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (job,) = _jobs(db)
+    assert (
+        job.production_cost, job.supplies_cost, job.labour_cost, job.total_cost,
+        job.price_2x, job.price_3x, job.price_4x, job.price_5x, job.error_margin_percent_snapshot,
+    ) == (758, 0, 5500, 6258, 7100, 7800, 8600, 9300, 15)
+    assert (job.design_mode, job.design_amount, job.design_rate) == ("fixed", 3000, None)
+    assert (job.postprocess_mode, job.postprocess_rate, job.postprocess_minutes) == (
+        "hourly", 5000, 30
+    )
+
+
+async def test_edit_labour_mode_switch_and_no(user: User, db, ana, monkeypatch):
+    # AC-JOB-76
+    printer = _printer(db)
+    filament = _filament(db)
+    job = job_service.create_job(db, PrintJobCreate(
+        part_name="Soporte", printer_id=printer.id,
+        filaments=[{"filament_id": filament.id, "grams_used": 27.19}],
+        print_time_minutes=56, status="OK",
+        design={"mode": "hourly", "rate": 7000, "minutes": 60},
+    ))
+    _set_labour_rate(5000)
+    await _open_page(user)
+    await _edit(user, job.id)
+    assert _el(user, "job-design-mode").value == "hourly"
+    assert (_el(user, "job-design-rate").value, _el(user, "job-design-minutes").value) == (
+        "7.000", "60"
+    )
+    assert not _save_enabled(user)
+    _set(user, "design-mode", "fixed")
+    assert _save_enabled(user)
+    _set(user, "design-mode", "hourly")
+    assert _el(user, "job-design-rate").value == "7.000"  # never the variable
+    assert not _save_enabled(user)
+    payloads = []
+    original = job_modal._save_job
+    monkeypatch.setattr(
+        job_modal, "_save_job", lambda *args: (payloads.append(args[1]), original(*args))
+    )
+    _set(user, "design-mode", "no")
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    assert payloads[0].model_dump(exclude_unset=True) == {"design": None}
+    saved = _jobs(db)[0]
+    assert (saved.design_mode, saved.design_rate, saved.labour_cost) == (None, None, 0)
+
+
+async def test_migrated_job_margin_line(user: User, db, ana):
+    # AC-JOB-77: E15's job (margin 0) keeps 0 % until the production group is recaptured
+    printer = _printer(db)
+    twin = _printer(db, name="Bambu Lab A1 bis")
+    filament = _filament(db)
+    job = job_service.create_job(db, PrintJobCreate(
+        part_name="Soporte", printer_id=printer.id,
+        filaments=[{"filament_id": filament.id, "grams_used": 27.19}],
+        print_time_minutes=56, status="OK",
+    ))
+    assert job.error_margin_percent_snapshot == 0
+    set_margin(15)
+    await _open_page(user)
+    await _edit(user, job.id)
+    assert _el(user, "job-preview-margin").text == "Incluye 0 % de margen de error."
+    assert _el(user, "job-preview-cost").text == "$ 659"
+    _set(user, "printer_id", twin.id)
+    assert _el(user, "job-preview-margin").text == "Incluye 15 % de margen de error."
+    assert _el(user, "job-preview-cost").text == "$ 758"
+
+
+async def test_labour_amount_errors_and_discard(user: User, db, ana):
+    # AC-JOB-78
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    _fill(user)
+    _set(user, "design-mode", "fixed")
+    _save(user)
+    await user.should_see(messages.REQUIRED, retries=RETRIES)
+    assert _el(user, "job-design-amount").error == "Completá este campo."
+    _type(user, "design-amount", "10.000.001")
+    _save(user)
+    await user.should_see("El máximo es $ 10.000.000.", retries=RETRIES)
+    assert _el(user, "job-design-amount").error == "El máximo es $ 10.000.000."
+    assert _jobs(db) == []
+    user.find(marker="job-dialog").trigger("shake")
+    await user.should_see(messages.DISCARD_TITLE)
+    user.find(marker="job-discard-discard").click()
+    assert not _dialog_open(user)
+    # A labour mode change alone asks too
+    await _new(user)
+    _set(user, "postprocess-mode", "fixed")
+    user.find(marker="job-dialog").trigger("shake")
+    await user.should_see(messages.DISCARD_TITLE)
+    assert _dialog_open(user)
+    assert _jobs(db) == []

@@ -3,7 +3,8 @@
 The job modal's preview (`job_form.preview_costs()`) equals what `job_service`
 stores for the same form values, in the three snapshot scenarios, with the
 catalog prices changed after the first save. The job has a catalog supply line
-and an **Otro** one (D27); the edit changes a quantity and adds a supply.
+and an **Otro** one (D27) and both labour items (D30); the edit changes a quantity,
+adds a supply and changes the labour time.
 """
 
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from printlog.services.variables import get_variables
 from printlog.ui.job_form import (
     OTRO,
     FilamentOption,
+    LabourForm,
     LineForm,
     LoadedJob,
     PrinterOption,
@@ -80,6 +82,8 @@ def test_preview_equals_saved(db, items, scenario):
         supplies=(
             SupplyLineForm(supplies[0].id, "2"), SupplyLineForm(OTRO, "1", " Caja ", "499,5")
         ),
+        design=LabourForm("fixed", amount="2.999,5"),
+        postprocess=LabourForm("hourly", rate="5.000", minutes="30"),
     )
     preview = preview_costs(form, None, p_opts, f_opts, variables, s_opts)
     created = job_service.create_job(db, build_job_input(form, TZ).payload)
@@ -101,6 +105,7 @@ def test_preview_equals_saved(db, items, scenario):
                 opened.supplies[1],
                 SupplyLineForm(supplies[1].id, "4"),
             ),
+            postprocess=LabourForm("hourly", rate="5.000", minutes="45"),
         )
         if scenario == "edit_changed_item":
             edited = edited.with_values(printer_id=printers[1].id)
@@ -116,7 +121,8 @@ def test_preview_equals_saved(db, items, scenario):
     if scenario == "edit_changed_item":
         assert saved.filament_lines[0].filament_price_kg_snapshot == 45000
     if scenario == "create":
-        assert (saved.supplies_cost, saved.total_cost) == (800, 1459)  # E4
+        assert (saved.supplies_cost, saved.labour_cost) == (800, 5500)  # E4, E11's labour
+        assert saved.total_cost == 659 + 800 + 5500
     else:
         # The kept Imán line keeps 150 (any printer change); the new Tornillo takes 60
         assert [line.unit_cost_snapshot for line in saved.supply_lines] == [150, 500, 60]

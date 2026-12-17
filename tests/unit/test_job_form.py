@@ -3,7 +3,7 @@
 AC-JOB-28, 30, 34 (diff part), 35, 37, 38 (defaults), 40, 43, 56 (preview),
 58 (preview), 60 (diff), 61 (dirty), 65 to 69, 70 (error mapping), 71;
 AC-CAT-08, 09, 18, 33 (selector part); D22 (date only); D26 (filament
-lines); D27 (supply lines).
+lines); D27 (supply lines); D30 (labour: AC-JOB-74 to 78, pure parts).
 """
 
 from datetime import UTC, datetime
@@ -22,6 +22,7 @@ from printlog.ui.job_form import (
     FilamentOption,
     FILAMENTS,
     JobForm,
+    LabourForm,
     LineForm,
     LoadedJob,
     LoadedLine,
@@ -33,6 +34,8 @@ from printlog.ui.job_form import (
     diff_job_form,
     error_key,
     form_from_job,
+    labour_total_text,
+    preview_margin,
     new_form,
     line_key,
     option_labels,
@@ -184,10 +187,12 @@ def test_preview_official_example():
     assert _preview(_form()) == {
         messages.PREVIEW_COST: "$ 659",
         messages.PREVIEW_SUPPLIES: "$ 0",
+        messages.PREVIEW_LABOUR: "$ 0",
         messages.PREVIEW_TOTAL: "$ 659",
         "2x": "$ 1.400",
         "3x": "$ 2.000",
         "4x": "$ 2.700",
+        "5x": "$ 3.300",
     }
 
 
@@ -226,10 +231,12 @@ def test_preview_failed_shows_only_the_cost():
     assert _preview(_form(status="FAILED")) == {
         messages.PREVIEW_COST: "$ 659",
         messages.PREVIEW_SUPPLIES: "$ 0",
+        messages.PREVIEW_LABOUR: "$ 0",
         messages.PREVIEW_TOTAL: "$ 659",
         "2x": NO_VALUE,
         "3x": NO_VALUE,
         "4x": NO_VALUE,
+        "5x": NO_VALUE,
     }
 
 
@@ -463,10 +470,12 @@ def test_preview_of_e2():
     assert _preview(form) == {
         messages.PREVIEW_COST: "$ 1.026",
         messages.PREVIEW_SUPPLIES: "$ 0",
+        messages.PREVIEW_LABOUR: "$ 0",
         messages.PREVIEW_TOTAL: "$ 1.026",
         "2x": "$ 2.100",
         "3x": "$ 3.100",
         "4x": "$ 4.200",
+        "5x": "$ 5.200",
     }
 
 
@@ -906,3 +915,173 @@ def test_supply_list_and_otro_messages():
     assert messages.validation_message(
         {"type": "missing", "loc": ("supplies", 0, "supply_id")}
     ) == messages.REQUIRED_CHOICE
+
+
+# --- Labour (D30, #122) ---
+
+FIXED_3000 = LabourForm("fixed", amount="3.000")
+HOURLY_30 = LabourForm("hourly", rate="5.000", minutes="30")
+E10 = CostVariables(kwh_cost=150, error_margin_percent=15, labour_rate_per_hour=5000)
+
+
+def _e11_preview(form: JobForm, loaded=None) -> dict[str, str]:
+    costs = preview_costs(form, loaded, (BAMBU, PRUSA), (PLA, PETG), E10, ())
+    return preview_texts(costs)
+
+
+def test_preview_of_e11():
+    # AC-JOB-75: E10 + Diseño fixed 3.000 + Posprocesado 5.000/h x 30 min
+    assert _e11_preview(_form(design=FIXED_3000, postprocess=HOURLY_30)) == {
+        messages.PREVIEW_COST: "$ 758",
+        messages.PREVIEW_SUPPLIES: "$ 0",
+        messages.PREVIEW_LABOUR: "$ 5.500",
+        messages.PREVIEW_TOTAL: "$ 6.258",
+        "2x": "$ 7.100",
+        "3x": "$ 7.800",
+        "4x": "$ 8.600",
+        "5x": "$ 9.300",
+    }
+
+
+def test_labour_one_ceiling_over_both_items():
+    # E14: 1.000/h x 1 min + 1.000/h x 2 min -> 50, not 51
+    form = _form(
+        design=LabourForm("hourly", rate="1000", minutes="1"),
+        postprocess=LabourForm("hourly", rate="1000", minutes="2"),
+    )
+    assert _preview(form)[messages.PREVIEW_LABOUR] == "$ 50"
+    assert labour_total_text(form.design) == "= $ 17"  # display only, its own ceiling
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        LabourForm("fixed"),
+        LabourForm("fixed", amount="abc"),
+        LabourForm("fixed", amount="10.000.001"),
+        LabourForm("hourly", rate="5.000"),
+        LabourForm("hourly", minutes="30"),
+        LabourForm("hourly", rate="5.000", minutes="0"),
+        LabourForm("hourly", rate="5.000", minutes="20161"),
+        LabourForm("hourly", rate="5.000", minutes="1,5"),
+        LabourForm("hourly", rate="1.000.001", minutes="30"),
+    ],
+)
+def test_preview_dashes_while_a_labour_input_is_missing(item):
+    # AC-JOB-74: `—` everywhere and the labour hint
+    form = _form(postprocess=item)
+    assert set(_preview(form).values()) == {NO_VALUE}
+    assert preview_hint(form, [BAMBU], [PLA]) == messages.PREVIEW_LABOUR_HINT
+    assert messages.PREVIEW_LABOUR_HINT == "Completá los datos de mano de obra para ver el costo."
+
+
+def test_supplies_hint_wins_over_the_labour_hint():
+    form = _form(supplies=(SupplyLineForm(IMAN.id, ""),), design=LabourForm("fixed"))
+    assert preview_hint(form, [BAMBU], [PLA], None, [IMAN]) == messages.PREVIEW_SUPPLIES_HINT
+    form = _form(supplies=(SupplyLineForm(IMAN.id, "1"),), design=LabourForm("fixed"))
+    assert preview_hint(form, [BAMBU], [PLA], None, [IMAN]) == messages.PREVIEW_LABOUR_HINT
+    # A stored catalog supply needs no catalog row
+    loaded = _loaded(supply_lines=(LoadedSupplyLine(IMAN.id, 1, "Imán 10 mm", 150),))
+    assert preview_hint(form, [BAMBU], [PLA], loaded) == messages.PREVIEW_LABOUR_HINT
+
+
+def test_labour_total_helper():
+    # AC-JOB-74: `= $ 2.500`; nothing while incomplete or not hourly
+    assert labour_total_text(HOURLY_30) == "= $ 2.500"
+    assert labour_total_text(LabourForm("hourly", rate="5.000")) == ""
+    assert labour_total_text(FIXED_3000) == ""
+    assert labour_total_text(LabourForm()) == ""
+
+
+def test_margin_follows_the_production_group():
+    # AC-JOB-77: snapshot while the group is kept, the variable when it is recaptured
+    loaded = _loaded(error_margin_percent_snapshot=0)
+    assert preview_margin(_form(), None, E10) == 15
+    assert preview_margin(_form(), loaded, E10) == 0
+    assert preview_margin(_form(lines=_one(grams="")), loaded, E10) == 0
+    assert preview_margin(_form(printer_id=PRUSA.id), loaded, E10) == 15
+    assert preview_margin(_form(lines=_one(PETG.id)), loaded, E10) == 15
+    assert _e11_preview(_form(), loaded)[messages.PREVIEW_COST] == "$ 659"
+    same_values = PrinterOption(3, "Bambu 2", 150, 500000, 5000, True)
+    costs = preview_costs(_form(printer_id=3), loaded, (BAMBU, same_values), (PLA,), E10, ())
+    assert (costs.production_cost, costs.error_margin_percent_snapshot) == (758, 15)
+    assert messages.PREVIEW_MARGIN.format(f=15) == "Incluye 15 % de margen de error."
+
+
+def test_build_input_sends_labour_items():
+    form = _form(design=FIXED_3000, postprocess=HOURLY_30)
+    payload = build_job_input(form, TZ).payload
+    assert payload.design.model_dump() == {"mode": "fixed", "amount": 3000, "rate": None, "minutes": None}
+    assert payload.postprocess.model_dump() == {
+        "mode": "hourly", "amount": None, "rate": 5000, "minutes": 30
+    }
+    assert build_job_input(_form(), TZ).payload.design is None
+
+
+@pytest.mark.parametrize(
+    ("item", "key", "text"),
+    [
+        (LabourForm("fixed"), "design.amount", "Completá este campo."),
+        (LabourForm("fixed", amount="10.000.001"), "design.amount", "El máximo es $ 10.000.000."),
+        (LabourForm("fixed", amount="1,2,3"), "design.amount", None),
+        (LabourForm("hourly", rate="5000"), "design.minutes", "Completá este campo."),
+        (LabourForm("hourly", rate="1.000.001", minutes="1"), "design.rate", "El máximo es $ 1.000.000."),
+        (LabourForm("hourly", rate="1", minutes="20161"), "design.minutes", "El máximo es 20.160 min."),
+        (LabourForm("hourly", rate="1", minutes="0"), "design.minutes", "Tiene que ser al menos 1."),
+    ],
+)
+def test_labour_errors_under_their_input(item, key, text):
+    # AC-JOB-78
+    result = build_job_input(_form(design=item), TZ)
+    assert result.payload is None
+    assert key in result.errors
+    if text is not None:
+        assert result.errors[key] == text
+
+
+def test_error_key_of_a_labour_field():
+    assert error_key(("design", "amount")) == "design.amount"
+    assert error_key(("postprocess", "minutes")) == "postprocess.minutes"
+
+
+def _hourly_job(**values) -> LoadedJob:
+    return _loaded(design_mode="hourly", design_rate=7000, design_minutes=60, **values)
+
+
+def test_edit_opens_with_the_stored_labour():
+    # AC-JOB-76: stored values, never the variable
+    opened = form_from_job(_hourly_job(), TZ)
+    assert opened.design == LabourForm("hourly", rate="7.000", minutes="60")
+    assert opened.postprocess == LabourForm()
+    fixed = form_from_job(_loaded(postprocess_mode="fixed", postprocess_amount=3000), TZ)
+    assert fixed.postprocess == LabourForm("fixed", amount="3.000")
+
+
+def test_labour_diff():
+    # AC-JOB-76: unchanged -> no change; No -> `design: null`; a change -> the whole item
+    loaded = _hourly_job()
+    opened = form_from_job(loaded, TZ)
+    assert diff_job_form(loaded, opened, opened, TZ).payload is None
+    same = opened.with_values(design=LabourForm("hourly", rate="6999,5", minutes="60"))
+    assert diff_job_form(loaded, same, opened, TZ) == job_form_module.FormResult({})
+    no = diff_job_form(loaded, opened.with_values(design=LabourForm()), opened, TZ)
+    assert no.payload.model_dump(exclude_unset=True) == {"design": None}
+    changed = opened.with_values(design=LabourForm("hourly", rate="7.000", minutes="90"))
+    payload = diff_job_form(loaded, changed, opened, TZ).payload
+    assert payload.model_dump(exclude_unset=True) == {
+        "design": {"mode": "hourly", "rate": 7000, "minutes": 90}
+    }
+    fixed = opened.with_values(postprocess=FIXED_3000)
+    payload = diff_job_form(loaded, fixed, opened, TZ).payload
+    assert payload.model_dump(exclude_unset=True) == {
+        "postprocess": {"mode": "fixed", "amount": 3000}
+    }
+    missing = diff_job_form(loaded, opened.with_values(design=LabourForm("fixed")), opened, TZ)
+    assert missing.errors == {"design.amount": "Completá este campo."}
+
+
+def test_labour_mode_switch_and_back_is_no_change():
+    # D17 / D20: only the chosen mode's texts are compared
+    opened = form_from_job(_hourly_job(), TZ)
+    assert opened.with_values(design=LabourForm("fixed")) != opened
+    assert opened.with_values(design=LabourForm("hourly", rate="7.000", minutes="60")) == opened
