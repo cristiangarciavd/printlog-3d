@@ -1,16 +1,19 @@
 """`print_jobs`, `print_job_filaments` and `print_job_supplies` tables (spec §3.1, D26, D27).
 
-The job keeps the printer snapshots and `kwh_cost_snapshot`; each filament
-line keeps its own filament snapshots (§4.2 *Production group*); each supply
-line keeps its name and unit cost snapshots (§4.2 *Snapshot groups*). Money
-is whole ARS in `Integer` columns; a filament line's `grams_used` is the only
-`Numeric`.
+The job keeps the printer snapshots (name, power, spare parts `R`, useful
+life `L`), `kwh_cost_snapshot` and `error_margin_percent_snapshot`; each
+filament line keeps its own filament snapshots (§4.2 *Production group*);
+each supply line keeps its name and unit cost snapshots (§4.2 *Snapshot
+groups*). The two labour items (D30) are inputs, not snapshots. Money inputs
+and snapshots are whole ARS in `Integer` columns; the computed costs and
+tiers are `BigInteger` (D29, D30, §1.3 *Integer range*). A filament line's
+`grams_used` is the only `Numeric`.
 """
 
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from printlog.models import Base
@@ -36,17 +39,34 @@ class PrintJob(Base):
 
     printer_name_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
     printer_power_watts_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
-    printer_wear_per_hour_snapshot: Mapped[int] = mapped_column(
+    printer_spare_parts_cost_snapshot: Mapped[int] = mapped_column(
+        Integer, nullable=False
+    )
+    printer_useful_life_hours_snapshot: Mapped[int] = mapped_column(
         Integer, nullable=False
     )
     kwh_cost_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
+    error_margin_percent_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    production_cost: Mapped[int] = mapped_column(Integer, nullable=False)
-    supplies_cost: Mapped[int] = mapped_column(Integer, nullable=False)
-    total_cost: Mapped[int] = mapped_column(Integer, nullable=False)
-    price_2x: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    price_3x: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    price_4x: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Labour items (D30): mode `None` (No), `"fixed"` or `"hourly"`; only the
+    # value columns of the mode are set.
+    design_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    design_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    design_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    design_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    postprocess_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    postprocess_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    postprocess_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    postprocess_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    production_cost: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    supplies_cost: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    labour_cost: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    total_cost: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    price_2x: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    price_3x: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    price_4x: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    price_5x: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
