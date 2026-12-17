@@ -1,6 +1,6 @@
 Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 
-## F4. Catalogs: printers, filaments & supplies — §3.1, §3.2, §5
+## F4. Catalogs and variables: printers, filaments, supplies & variables — §3.1, §3.2, §5
 
 | ID | Task | Given | When | Then | Ref |
 | --- | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-CAT-02 | M2.1, M2.2 | Printer form | Name `"   "` | Rejected inline under name (`string_too_short`) | §3.1 |
 | AC-CAT-03 | M2.1 | Catalog schemas | Printer name 101 chars; filament brand 101, material 51, color 51 chars | Rejected (`string_too_long`) on that field | §3.1 |
 | AC-CAT-04 | M2.1 | Printer schema | `power_watts` `0`, `10001` / `1`, `10000` / `150.0`, `"150"` | `0`, `10001` rejected; `1`, `10000` valid; `150.0`, `"150"` rejected (strict int) | §3.1 |
-| AC-CAT-05 | M2.1 | Printer schema | `wear_cost_per_hour` `100000.2` / `99999.1` / `0` / `-1` | `100001` → `less_than_equal`; `100000` valid; `0` valid; `-1` → `greater_than_equal` | §3.1 |
+| AC-CAT-05 *(superseded by D30: `wear_cost_per_hour` is replaced by `spare_parts_cost` and `useful_life_hours`, see AC-CAT-38)* | M2.1 | Printer schema | `wear_cost_per_hour` `100000.2` / `99999.1` / `0` / `-1` | `100001` → `less_than_equal`; `100000` valid; `0` valid; `-1` → `greater_than_equal` | §3.1 |
 | AC-CAT-06 | M2.1 | Filament schema | `price_per_kg` `2000000` / `2000000.5` / `"abc"` / `"1e999999"` / `NaN` | valid / `less_than_equal` / `decimal_parsing` / `less_than_equal` / `finite_number`; never another exception | §1.1, §3.1 |
 | AC-CAT-07 | M2.1 | Catalog schemas | Unknown field (e.g., `is_deleted`) | Rejected (`extra_forbidden`) | §1.1 |
 | AC-CAT-08 | M2.0, M3.5a | Printers `"Bambu"` (#1) and `"bambú"` (#2), plus `"Prusa"` | Open the new-job printer selector | `"Bambu (#1)"`, `"bambú (#2)"`, `"Prusa"` | §5 *Duplicate names* |
@@ -20,10 +20,10 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-CAT-14 | M2.1 | Job saved with filament `PLA Negro (Grilon3)` at `20000`/kg | Edit that filament's color and price | The job's filament line keeps its `filament_label_snapshot`, material/color/brand and price snapshots, and the job its costs | §3.2, §4.2 |
 | AC-CAT-15 | M2.2 | `/catalogs` | Look for a delete action | None exists (deactivate only) | §3.2 |
 | AC-CAT-16 | M2.1 | Inactive printer / active printer | Deactivate it / reactivate it | No error, no change (idempotent) | §3.2 |
-| AC-CAT-17 | M2.2 | Inactive printer | Edit its wear cost (without reactivating) | Saved; the printer stays inactive; the edit button is available on the greyed row | §3.2 |
+| AC-CAT-17 | M2.2 | Inactive printer | Edit its spare-parts price (without reactivating; before D30: its wear cost) | Saved; the printer stays inactive; the edit button is available on the greyed row | §3.2 |
 | AC-CAT-18 | M2.0, M3.5a | Job whose printer `"Bambu"` (#1) is inactive, another active `"Bambu"` (#2) | Open the edit modal | Selector shows `"Bambu (#1) (inactivo)"` and `"Bambu (#2)"` | §5 *Duplicate names* |
 | AC-CAT-19 | M2.1 | `PrinterUpdate` / `FilamentUpdate` | `name: null` / `price_per_kg: null` | Rejected (`missing`) on that field | §3.1 |
-| AC-CAT-20 | M2.2 | `/catalogs` | View | Printers: name, power (`W`), wear (`$/h`), status, actions. Filaments: material, color, brand, price (`$/kg`), status, actions. Create and edit use one modal per catalog | §5 |
+| AC-CAT-20 | M2.2 | `/catalogs` | View | Printers: name, power (`W`), spare-parts price, useful life, wear (`$/h`, derived, D30), status, actions. Filaments: material, color, brand, price (`$/kg`), status, actions. Create and edit use one modal per catalog | §5 |
 | AC-CAT-21 *(ui)* | M2.2 | No printers / no filaments | Open `/catalogs` | *"Todavía no cargaste impresoras."* / *"Todavía no cargaste filamentos."* in the table area; **Nueva impresora** / **Nuevo filamento** above the table | §5 |
 | AC-CAT-22 *(ui)* | M2.2 | Active printer | View `/catalogs`, then **Desactivar** | Row shows the `activo` badge, **Editar** and **Desactivar**; after deactivating: notify *"Impresora desactivada."*, row moves to the bottom with `inactivo` and **Reactivar** | §5 |
 | AC-CAT-23 *(ui)* | M2.2 | `/catalogs` | Save a new printer; save an edited filament; reactivate an inactive filament | Notify *"Impresora guardada."*; *"Filamento guardado."*; *"Filamento reactivado."* | §5 *UI texts* |
@@ -40,3 +40,9 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-CAT-34 *(D27)* | #95 | No supplies | Open `/catalogs` | *"Todavía no cargaste insumos."* in the table area; **Nuevo insumo** above it still works | §5 |
 | AC-CAT-35 *(D27)* | #95 | Supply modals | Esc on a dirty **Nuevo insumo**; **Editar** a supply without changes; expired session on **Guardar** | *"¿Descartar los cambios?"* (D17); **Guardar** disabled until a change (D20); redirect to `/login` | §5 *Unsaved changes*, D20 |
 | AC-CAT-36 *(D27)* | #95 | No supplies, active printer and filament | Open `/` | The *No active catalog* state is not shown (supplies are optional) | §5 *States* |
+| AC-CAT-37 *(D30, ui)* | #101, #102 | Logged in | Open `/catalogs` | Header link and page title `Catálogos y variables`; first section `Variables` with the hint *"Los trabajos nuevos usan el kWh y el margen de error; los ya registrados los toman con Recalcular con precios actuales. La tarifa de mano de obra solo se propone al cargar un trabajo."*, `Precio del kWh ($)`, `Margen de error (%)`, `Tarifa de mano de obra ($/h)` pre-filled with the stored values, and **Guardar variables** disabled; then `Impresoras`, `Filamentos`, `Insumos` | §5 `/catalogs` |
+| AC-CAT-38 *(D30)* | #101, #102 | Printer schema | `spare_parts_cost` `500000000.2` / `500000000` / `-1`; `useful_life_hours` `0` / `1` / `100001` / `5000.0`; `useful_life_hours: null` on update | `less_than_equal` / valid / `greater_than_equal`; `greater_than_equal` / valid / `less_than_equal` / `int_type`; `missing` | §3.1 `printers` |
+| AC-CAT-39 *(D30, ui)* | #101, #102 | **Nueva impresora** | Open; type `300.000` in `Precio de repuestos ($)`; Esc; separately Esc with nothing typed | `Vida útil (h)` shows `5.000`; helpers `= $ 300.000`, `= 5.000 h` and *"Desgaste: $ 60 por hora."*; Esc with a change asks *"¿Descartar los cambios?"*, without one closes at once | §5 `/catalogs`, D17 |
+| AC-CAT-40 *(D30, ui)* | #101, #102 | Printers with `R/L` `500000/5000` and `100000/3000` | View the table | `Repuestos` `$ 500.000`, `Vida útil` `5.000 h`, `Desgaste` `$ 100/h`; the second `$ 34/h` (display ceiling) | §5, §4.1 |
+| AC-CAT-41 *(D30, ui)* | #101, #102 | Variables `150 / 15 / 5000` | Change the margin to `20` and back to `15`; change it to `20`, **Guardar variables**; then type `12,5`, `101`, empty kWh | Disabled, enabled, disabled again; saved: *"Variables guardadas."*, `updated_at` set, button disabled, no job changed; `12,5`: the `parse_int` comma message; `101`: *"El máximo es 100."*; empty: *"Completá este campo."*; nothing saved | §5 *Variables*, §3.1 |
+| AC-CAT-42 *(D30)* | #101, #102 | Variables service | `update_variables` with the stored values; with `error_margin_percent: null`; with an unknown field; with an expired session in the UI | Returns `False`, no write; `missing`; `extra_forbidden`; redirect to `/login` | §3.1 `cost_variables` |

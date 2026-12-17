@@ -4,7 +4,7 @@
 
 * **Validation Boundary (single source of truth):**
   * Pydantic **input schemas** in `schemas/` (e.g., `PrintJobCreate`, `PrintJobUpdate`, `PrinterCreate`, `QuoteRequest`) are the only place where field validation happens: trimming, non-empty checks, lengths, bounds, and rounding.
-  * Trimming and rounding are written once as reusable `Annotated` types in `schemas/types.py` (`TrimmedStr`, `Money`, `Grams`; plus `Percent`, a non-rounding `StrictInt` `0`–`100`; the job line schemas `FilamentLine` and `SupplyLine` of §3.1 reuse them) and reused by every schema. `DEFAULT_KWH_COST` in settings reuses the `Money` validator.
+  * Trimming and rounding are written once as reusable `Annotated` types in `schemas/types.py` (`TrimmedStr`, `Money`, `Grams`; plus `Percent`, a non-rounding `StrictInt` `0`–`100`; the job line schemas `FilamentLine` and `SupplyLine`, the labour schema `LabourItem` (decision D30) and `CostVariablesUpdate` of §3.1 reuse them) and reused by every schema. `DEFAULT_KWH_COST` in settings reuses the `Money` validator.
   * Services receive these schema objects, never loose keyword arguments. The UI builds the same schema from the form values and catches `pydantic.ValidationError`.
   * Input schemas use `model_config = ConfigDict(extra="forbid")`: unknown fields (e.g., `production_cost` in a `PrintJobCreate`) raise a validation error with type `extra_forbidden`.
   * **Float → Decimal:** callers (tests, a future API) may pass `float` values. Every `BeforeValidator` that produces a `Decimal` rejects `bool`, converts `float` with `Decimal(repr(v))` (never `Decimal(v)` directly, which would turn `27.3` into `27.3000000000000007…` and round it up to `27.4`), and accepts `int`, `str`, and `Decimal` as they are.
