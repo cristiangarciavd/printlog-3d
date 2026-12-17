@@ -2,8 +2,10 @@
 
 This module is the only implementation of the cost and snapshot rules: the
 job service's save path and the UI live preview both call
-`compute_job_costs()`. It is pure (no DB, no settings, no OS locale) and keeps
-every intermediate value as `Decimal`; monetary results are whole ARS `int`.
+`compute_job_costs()`. It is pure (no DB, no settings, no OS locale) and
+exact: each rounded value is one ceiling over a single integer numerator
+(`divmod`), never a ceiling of a rounded intermediate (`_docs/lessons.md`
+*Exact cost rounding*); monetary results are whole ARS `int`.
 """
 
 from __future__ import annotations
@@ -22,9 +24,9 @@ if TYPE_CHECKING:
     from printlog.models.supply import Supply
 
 _THOUSAND = Decimal("1000")
-_SIXTY = Decimal("60")
 _HUNDRED = Decimal("100")
-_COST_DENOMINATOR = Decimal("60000")
+TIER_FACTORS = (2, 3, 4, 5)
+"""The suggested-price multipliers (decision D29)."""
 
 MULTIFILAMENT = "Multifilamento"
 """The `Filamento` summary of a job whose lines have different materials (ui.md §5)."""
@@ -47,13 +49,28 @@ class CostVariables:
     labour_rate_per_hour: int
 
 
+LabourMode = Literal["fixed", "hourly"]
+
+
+@dataclass(frozen=True)
+class LabourState:
+    """One labour item (decision D30): **Monto fijo** (`amount`) or **Por hora**
+    (`rate` ARS/h and `minutes`). **No** is `None` in `JobState`, not a `LabourState`."""
+
+    mode: LabourMode
+    amount: int | None = None
+    rate: int | None = None
+    minutes: int | None = None
+
+
 @dataclass(frozen=True)
 class JobState:
     """The merged final state of a job (never a partial `PATCH` body).
 
     `filament_lines` holds `(filament_id, grams_used)` per line, in order;
     `supply_lines` holds `(supply_id, quantity, name, unit_cost)` per line, in
-    order (`name` and `unit_cost` are used only by an **Otro** line, D27).
+    order (`name` and `unit_cost` are used only by an **Otro** line, D27);
+    `design` and `postprocess` are the labour items (`None`: **No**, D30).
     """
 
     filament_lines: tuple[tuple[int, Decimal], ...]
@@ -61,6 +78,8 @@ class JobState:
     status: Literal["OK", "FAILED"]
     printer_id: int
     supply_lines: tuple[SupplyInput, ...]
+    design: LabourState | None = None
+    postprocess: LabourState | None = None
 
 
 @dataclass(frozen=True)
@@ -92,15 +111,19 @@ class JobCosts:
 
     printer_name_snapshot: str
     printer_power_watts_snapshot: int
-    printer_wear_per_hour_snapshot: int
+    printer_spare_parts_cost_snapshot: int
+    printer_useful_life_hours_snapshot: int
     kwh_cost_snapshot: int
+    error_margin_percent_snapshot: int
     filament_lines: tuple[FilamentLineCosts, ...]
     production_cost: int
     price_2x: int | None
     price_3x: int | None
     price_4x: int | None
+    price_5x: int | None
     supply_lines: tuple[SupplyLineCosts, ...]
     supplies_cost: int
+    labour_cost: int
     total_cost: int
 
     def job_values(self) -> dict[str, Any]:
@@ -131,7 +154,7 @@ class _SummaryLine(Protocol):
     filament_material_snapshot: str
 
 
-def _ceil_div(numerator: Decimal, denominator: Decimal) -> int:
+def _ceil_div(numerator: Decimal | int, denominator: Decimal | int) -> int:
     """Exact `ceil(numerator / denominator)` for `numerator >= 0`.
 
     Same result as `quantize(Decimal("1"), rounding=ROUND_CEILING)` on the exact
@@ -140,6 +163,58 @@ def _ceil_div(numerator: Decimal, denominator: Decimal) -> int:
     """
     quotient, remainder = divmod(numerator, denominator)
     return int(quotient) + (1 if remainder > 0 else 0)
+
+
+def round_up_100(x: int) -> int:
+    """The smallest multiple of `100` that is `>= x`, for a whole `x >= 0` (§4.1, D29).
+
+    `1977` -> `2000`, `2000` -> `2000`, `1` -> `100`, `0` -> `0`. Integer
+    arithmetic only.
+    """
+    if isinstance(x, bool) or not isinstance(x, int):
+        raise TypeError(f"round_up_100 expects int, got {type(x).__name__}")
+    if x < 0:
+        raise ValueError("round_up_100 expects a non-negative amount")
+    return -(-x // 100) * 100
+
+
+def wear_per_hour_display(spare_parts_cost: int, useful_life_hours: int) -> int:
+    """`ceil(R / L)`: the printers table's `Desgaste` per hour (§4.1, D30; display only).
+
+    The cost always uses the exact `R / L`.
+    """
+    return _ceil_div(spare_parts_cost, useful_life_hours)
+
+
+def _tenths(grams: Decimal) -> int:
+    """Grams in tenths, a whole number (grams have one decimal, §3.1)."""
+    tenths = Decimal(grams) * 10
+    if tenths != tenths.to_integral_value():
+        raise ValueError("grams_used has more than one decimal")
+    return int(tenths)
+
+
+def labour_cost(design: LabourState | None, postprocess: LabourState | None) -> int:
+    """`ceil(design + post-processing)`: one ceiling over both items (§4.1 *Labour*, D30).
+
+    A fixed item is its `amount`, an hourly one `rate × minutes / 60`; the
+    sum is `ceil((60 · Σ amounts + Σ rate · minutes) / 60)` (E14: `50`, not `51`).
+    """
+    numerator = 0
+    for item in (design, postprocess):
+        if item is None:
+            continue
+        if item.mode == "fixed":
+            if item.amount is None:
+                raise ValueError("a fixed labour item needs an amount")
+            numerator += 60 * item.amount
+        elif item.mode == "hourly":
+            if item.rate is None or item.minutes is None:
+                raise ValueError("an hourly labour item needs a rate and minutes")
+            numerator += item.rate * item.minutes
+        else:
+            raise ValueError(f"unknown labour mode {item.mode!r}")
+    return _ceil_div(numerator, 60)
 
 
 def filament_label(filament: Filament) -> str:
@@ -255,23 +330,28 @@ def compute_job_costs(
     supplies: Mapping[int, Supply],
     variables: CostVariables,
 ) -> JobCosts:
-    """Snapshots, `production_cost`, `supplies_cost`, `total_cost` and tiers for `job_state` (§4.1, §4.2).
+    """Snapshots, costs and tiers for `job_state` (§4.1, §4.2; D26, D27, D29, D30).
 
     `filaments` and `supplies` are the catalog rows by id (`filaments`: at
     least every id of the lines when the production group is recaptured;
     `supplies`: at least every catalog supply id not on `existing_job`).
-    The production group (printer snapshots, `kwh_cost_snapshot` and every
-    line's snapshots) moves together: it is kept from `existing_job` when the
+    The production group (printer snapshots: name, power, `R`, `L`;
+    `kwh_cost_snapshot`, `error_margin_percent_snapshot` and every line's
+    snapshots) moves together: it is kept from `existing_job` when the
     printer and the **set** of filament ids are unchanged (each line copies the
     stored line with its `filament_id`; grams and order may change), and
-    recaptured from `printer`, `filaments` and `variables.kwh_cost` otherwise (create,
-    `existing_job=None`, or a changed printer or filament set). The supply
-    lines follow their own rule (`_supply_lines()`); `existing_job=None`
-    recaptures every catalog supply line too. `is_active` is ignored here.
+    recaptured from `printer`, `filaments` and `variables` (kWh and margin)
+    otherwise (create, `existing_job=None`, or a changed printer or filament
+    set). The supply lines follow their own rule (`_supply_lines()`);
+    `existing_job=None` recaptures every catalog supply line too. The labour
+    items are inputs taken from `job_state`; `variables.labour_rate_per_hour`
+    is never used here. `is_active` is ignored.
 
-    `supplies_cost = Σ quantity × unit_cost_snapshot`, `total_cost =
-    production_cost + supplies_cost`, and each tier is `production_cost × k +
-    supplies_cost` (`None` for a `FAILED` job, D27).
+    `production_cost = ceil((M + E + R/L·h) · (100 + f) / 100)` (one ceiling),
+    `supplies_cost = Σ quantity × unit_cost_snapshot`, `labour_cost` one
+    ceiling (`labour_cost()`), `total_cost` their sum, and each tier
+    `round_up_100(production_cost × k + supplies_cost + labour_cost)` for
+    `k = 2..5` (`None` for a `FAILED` job).
     """
     if printer.id != job_state.printer_id:
         raise ValueError("printer does not match job_state.printer_id")
@@ -295,8 +375,10 @@ def compute_job_costs(
         assert existing_job is not None
         printer_name = existing_job.printer_name_snapshot
         power_watts = existing_job.printer_power_watts_snapshot
-        wear_per_hour = existing_job.printer_wear_per_hour_snapshot
+        spare_parts = existing_job.printer_spare_parts_cost_snapshot
+        useful_life = existing_job.printer_useful_life_hours_snapshot
         kwh = existing_job.kwh_cost_snapshot
+        margin = existing_job.error_margin_percent_snapshot
         lines = tuple(
             _kept_line(fid, Decimal(grams), stored[fid]) for fid, grams in job_state.filament_lines
         )
@@ -306,54 +388,59 @@ def compute_job_costs(
             raise ValueError("filaments do not include every filament id of job_state")
         printer_name = printer.name
         power_watts = printer.power_watts
-        wear_per_hour = printer.wear_cost_per_hour
+        spare_parts = printer.spare_parts_cost
+        useful_life = printer.useful_life_hours
         kwh = variables.kwh_cost
+        margin = variables.error_margin_percent
         lines = tuple(
             _captured_line(fid, Decimal(grams), filaments[fid])
             for fid, grams in job_state.filament_lines
         )
+    if useful_life < 1:
+        raise ValueError("useful_life_hours must be at least 1")
 
-    # Multiply first and divide once, so a whole-number cost stays exact (a
-    # rounded `minutes / 60` would push it just above the integer and the
-    # ceiling would add 1). One numerator over a common denominator of 60000,
-    # and one ceiling over the whole sum, never one per line (§4.1):
-    #   filament = Σ grams_i / 1000 * price_kg_i        = Σ grams_i * price_kg_i * 60 / 60000
-    #   energy   = watts / 1000 * minutes / 60 * kwh    = watts * minutes * kwh / 60000
-    #   wear     = minutes / 60 * wear_per_hour         = minutes * wear * 1000 / 60000
-    minutes = Decimal(job_state.print_time_minutes)
+    # One integer numerator over the common denominator 6.000.000 · L, and one
+    # ceiling over the whole sum, never one per line or per term (§4.1
+    # *Implementation*). With `t_i` the grams in tenths and `m` the minutes:
+    #   M  = Σ t_i · p_i / 10000            = L · Σ t_i · p_i · 6 / (60000 · L)
+    #   E  = W / 1000 · m / 60 · kwh        = L · W · m · kwh / (60000 · L)
+    #   Wr = R / L · m / 60                 = R · m · 1000 / (60000 · L)
+    #   (M + E + Wr) · (100 + f) / 100      -> denominator 6.000.000 · L
+    minutes = job_state.print_time_minutes
+    material = sum(_tenths(line.grams_used) * line.filament_price_kg_snapshot * 6 for line in lines)
     numerator = (
-        sum(
-            (line.grams_used * Decimal(line.filament_price_kg_snapshot) * _SIXTY for line in lines),
-            Decimal(0),
-        )
-        + Decimal(power_watts) * minutes * Decimal(kwh)
-        + minutes * Decimal(wear_per_hour) * _THOUSAND
-    )
-    production_cost = _ceil_div(numerator, _COST_DENOMINATOR)
+        useful_life * (material + power_watts * minutes * kwh) + spare_parts * minutes * 1000
+    ) * (100 + margin)
+    production_cost = _ceil_div(numerator, 6_000_000 * useful_life)
 
     supply_lines = _supply_lines(job_state, existing_job, supplies)
     supplies_cost = sum(line.quantity * line.unit_cost_snapshot for line in supply_lines)
+    labour = labour_cost(job_state.design, job_state.postprocess)
 
     if job_state.status == "OK":
-        price_2x, price_3x, price_4x = (
-            production_cost * f + supplies_cost for f in (2, 3, 4)
+        price_2x, price_3x, price_4x, price_5x = (
+            round_up_100(production_cost * k + supplies_cost + labour) for k in TIER_FACTORS
         )
     else:
-        price_2x = price_3x = price_4x = None
+        price_2x = price_3x = price_4x = price_5x = None
 
     return JobCosts(
         printer_name_snapshot=printer_name,
         printer_power_watts_snapshot=power_watts,
-        printer_wear_per_hour_snapshot=wear_per_hour,
+        printer_spare_parts_cost_snapshot=spare_parts,
+        printer_useful_life_hours_snapshot=useful_life,
         kwh_cost_snapshot=kwh,
+        error_margin_percent_snapshot=margin,
         filament_lines=lines,
         production_cost=production_cost,
         price_2x=price_2x,
         price_3x=price_3x,
         price_4x=price_4x,
+        price_5x=price_5x,
         supply_lines=supply_lines,
         supplies_cost=supplies_cost,
-        total_cost=production_cost + supplies_cost,
+        labour_cost=labour,
+        total_cost=production_cost + supplies_cost + labour,
     )
 
 
@@ -375,7 +462,7 @@ def compute_quote(unit_price: int, quantity: int, discount_percent: int) -> Quot
 
 
 def format_ars(amount: int) -> str:
-    """Whole ARS with `.` thousands and a `"$ "` prefix: `7118` -> `"$ 7.118"`.
+    """Whole ARS with `.` thousands and a `"$ "` prefix: `8280` -> `"$ 8.280"`.
 
     Pure Python, no OS locale. Only non-negative `int` (not `bool`) is accepted.
     """
