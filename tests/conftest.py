@@ -16,7 +16,8 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from printlog import config, database  # noqa: E402
 from printlog.models import Base  # noqa: E402
-from printlog.services.variables import ensure_variables  # noqa: E402
+from printlog.schemas.cost_variables import CostVariablesUpdate  # noqa: E402
+from printlog.services.variables import ensure_variables, update_variables  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -48,10 +49,14 @@ def engine(monkeypatch):
 @pytest.fixture
 def db(engine):
     """A `Session` on the test engine, with every table created and the
-    `cost_variables` row seeded (`ensure_variables()`, D30)."""
+    `cost_variables` row seeded (`ensure_variables()`, D30), then its error
+    margin set to `0`: in the acceptance cases the margin variable is `0`
+    unless the case says otherwise (acceptance-cases.md, *Cost inputs after
+    D29 / D30*). A test of the seed values or of the margin sets its own."""
     Base.metadata.create_all(engine)
     ensure_variables()
     with Session(engine) as session:
+        update_variables(session, CostVariablesUpdate(error_margin_percent=0))
         yield session
     Base.metadata.drop_all(engine)
 

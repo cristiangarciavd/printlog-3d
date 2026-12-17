@@ -13,13 +13,24 @@ from printlog.services.errors import NotFoundError
 FIXED_NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
-def make(db, name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100) -> Printer:
-    data = PrinterCreate(name=name, power_watts=power_watts, wear_cost_per_hour=wear_cost_per_hour)
+def make(db, name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000) -> Printer:
+    data = PrinterCreate(
+        name=name,
+        power_watts=power_watts,
+        spare_parts_cost=spare_parts_cost,
+        useful_life_hours=useful_life_hours,
+    )
     return printer_service.create_printer(db, data)
 
 
 def snapshot(printer: Printer) -> tuple:
-    return (printer.name, printer.power_watts, printer.wear_cost_per_hour, printer.is_active)
+    return (
+        printer.name,
+        printer.power_watts,
+        printer.spare_parts_cost,
+        printer.useful_life_hours,
+        printer.is_active,
+    )
 
 
 def test_empty_database_returns_empty_list(db):
@@ -28,10 +39,10 @@ def test_empty_database_returns_empty_list(db):
 
 def test_create_stores_active_printer(db, monkeypatch):
     monkeypatch.setattr(clock, "now", lambda: FIXED_NOW)
-    printer = make(db, name="  Ender 3  ", wear_cost_per_hour=99.1)
+    printer = make(db, name="  Ender 3  ", spare_parts_cost=499999.1, useful_life_hours=3000)
     db.expire_all()
     stored = db.get(Printer, printer.id)
-    assert snapshot(stored) == ("Ender 3", 150, 100, True)
+    assert snapshot(stored) == ("Ender 3", 150, 500000, 3000, True)
     assert stored.created_at == FIXED_NOW
 
 
@@ -39,7 +50,7 @@ def test_partial_update_changes_only_fields_sent(db):
     printer = make(db)
     printer_service.update_printer(db, printer.id, PrinterUpdate(power_watts=200))
     db.expire_all()
-    assert snapshot(db.get(Printer, printer.id)) == ("Bambu Lab A1", 200, 100, True)
+    assert snapshot(db.get(Printer, printer.id)) == ("Bambu Lab A1", 200, 500000, 5000, True)
 
 
 def test_empty_update_changes_nothing(db):
@@ -50,12 +61,13 @@ def test_empty_update_changes_nothing(db):
     assert snapshot(db.get(Printer, printer.id)) == before
 
 
-def test_editing_inactive_printer_keeps_it_inactive(db):
+def test_editing_inactive_printer_keeps_it_inactive(db):  # AC-CAT-17
     printer = make(db)
     printer_service.deactivate_printer(db, printer.id)
+    printer_service.update_printer(db, printer.id, PrinterUpdate(spare_parts_cost=600000))
     printer_service.update_printer(db, printer.id, PrinterUpdate(name="Otra"))
     db.expire_all()
-    assert snapshot(db.get(Printer, printer.id)) == ("Otra", 150, 100, False)
+    assert snapshot(db.get(Printer, printer.id)) == ("Otra", 150, 600000, 5000, False)
 
 
 def test_deactivate_and_reactivate(db):
@@ -72,11 +84,11 @@ def test_activation_changes_are_idempotent(db):
     printer = make(db)
     printer_service.reactivate_printer(db, printer.id)
     db.expire_all()
-    assert snapshot(db.get(Printer, printer.id)) == ("Bambu Lab A1", 150, 100, True)
+    assert snapshot(db.get(Printer, printer.id)) == ("Bambu Lab A1", 150, 500000, 5000, True)
     printer_service.deactivate_printer(db, printer.id)
     printer_service.deactivate_printer(db, printer.id)
     db.expire_all()
-    assert snapshot(db.get(Printer, printer.id)) == ("Bambu Lab A1", 150, 100, False)
+    assert snapshot(db.get(Printer, printer.id)) == ("Bambu Lab A1", 150, 500000, 5000, False)
 
 
 @pytest.mark.parametrize(

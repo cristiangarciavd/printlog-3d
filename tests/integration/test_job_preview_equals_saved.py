@@ -39,9 +39,9 @@ TZ = "America/Argentina/Mendoza"
 @pytest.fixture
 def items(db):
     printers = [
-        Printer(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100, is_active=True,
+        Printer(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000, is_active=True,
                 created_at=clock.now()),
-        Printer(name="Prusa MK4", power_watts=230, wear_cost_per_hour=75, is_active=True,
+        Printer(name="Prusa MK4", power_watts=230, spare_parts_cost=375000, useful_life_hours=5000, is_active=True,
                 created_at=clock.now()),
     ]
     filaments = [
@@ -129,13 +129,17 @@ def saved_values(saved) -> tuple[dict, list[dict], list[dict]]:
     names = (
         "printer_name_snapshot",
         "printer_power_watts_snapshot",
-        "printer_wear_per_hour_snapshot",
+        "printer_spare_parts_cost_snapshot",
+        "printer_useful_life_hours_snapshot",
         "kwh_cost_snapshot",
+        "error_margin_percent_snapshot",
         "production_cost",
         "price_2x",
         "price_3x",
         "price_4x",
+        "price_5x",
         "supplies_cost",
+        "labour_cost",
         "total_cost",
     )
     line_names = (

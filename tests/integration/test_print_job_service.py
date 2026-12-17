@@ -25,7 +25,7 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
-from printlog.services.pricing import JobState, compute_job_costs
+from printlog.services.pricing import JobState, compute_job_costs, round_up_100
 from tests.helpers import assert_no_markers, current_variables, set_kwh
 
 NOW = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
@@ -35,11 +35,13 @@ SNAPSHOT_FIELDS = (
     "filament_label_snapshot",
     "filament_price_kg_snapshot",
     "printer_power_watts_snapshot",
-    "printer_wear_per_hour_snapshot",
+    "printer_spare_parts_cost_snapshot",
+    "printer_useful_life_hours_snapshot",
     "kwh_cost_snapshot",
+    "error_margin_percent_snapshot",
 )
 LINE_SNAPSHOT_FIELDS = ("filament_label_snapshot", "filament_price_kg_snapshot")
-COST_FIELDS = ("production_cost", "price_2x", "price_3x", "price_4x")
+COST_FIELDS = ("production_cost", "price_2x", "price_3x", "price_4x", "price_5x")
 ROW_FIELDS = tuple(c.key for c in inspect(PrintJob).columns)
 LINE_FIELDS = tuple(c.key for c in inspect(PrintJobFilament).columns)
 
@@ -54,7 +56,7 @@ def set_clock(monkeypatch, value: datetime) -> None:
 
 
 def make_printer(db, name="Bambu Lab A1", power_watts=150, wear=100) -> Printer:
-    data = PrinterCreate(name=name, power_watts=power_watts, wear_cost_per_hour=wear)
+    data = PrinterCreate(name=name, power_watts=power_watts, spare_parts_cost=wear * 5000, useful_life_hours=5000)
     return printer_service.create_printer(db, data)
 
 
@@ -159,12 +161,15 @@ def test_official_example_saved(db, monkeypatch, printer, filament):  # AC-PRC-0
         "PLA Negro (Grilon3)",
         20000,
         150,
-        100,
+        500000,
+        5000,
         150,
+        0,
         659,
-        1318,
-        1977,
-        2636,
+        1400,
+        2000,
+        2700,
+        3300,
     )
     assert all(type(v) is int for v in costs_of(job)[2:])
 
@@ -369,7 +374,7 @@ def test_failed_job_stored_with_trimmed_reason(db, printer, filament):  # AC-JOB
     job = job_service.get_job(db, job.id)
     assert job.failure_reason == "warping"
     assert job.production_cost == 659
-    assert (job.price_2x, job.price_3x, job.price_4x) == (None, None, None)
+    assert (job.price_2x, job.price_3x, job.price_4x, job.price_5x) == (None, None, None, None)
 
 
 def test_ok_job_drops_reason(db, printer, filament):  # AC-JOB-07
@@ -426,9 +431,9 @@ def test_patch_status_ok_drops_reason(db, engine, printer, filament):  # AC-JOB-
     )
     assert row["production_cost"] == expected.production_cost
     assert (row["price_2x"], row["price_3x"], row["price_4x"]) == (
-        expected.production_cost * 2,
-        expected.production_cost * 3,
-        expected.production_cost * 4,
+        round_up_100(expected.production_cost * 2),
+        round_up_100(expected.production_cost * 3),
+        round_up_100(expected.production_cost * 4),
     )
 
 
@@ -505,7 +510,7 @@ def test_changing_one_item_recaptures_all_six(db, engine, monkeypatch, swap):  #
     filament = make_filament(db)
     job = make_job(db, printer, filament)
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, wear_cost_per_hour=200)
+        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, spare_parts_cost=1000000, useful_life_hours=5000)
     )
     filament_service.update_filament(
         db, filament.id, FilamentUpdate(color="Gris", price_per_kg=30000)
@@ -515,12 +520,12 @@ def test_changing_one_item_recaptures_all_six(db, engine, monkeypatch, swap):  #
         printer_service.deactivate_printer(db, printer.id)
         other = make_filament(db, color="Blanco", price=25000)
         job_service.update_job(db, job.id, PrintJobUpdate(filaments=[line(other)]))
-        expected = ("A1 mod", "PLA Blanco (Grilon3)", 25000, 300, 200, 200)
+        expected = ("A1 mod", "PLA Blanco (Grilon3)", 25000, 300, 1000000, 5000, 200, 0)
     else:
         filament_service.deactivate_filament(db, filament.id)
         other = make_printer(db, name="Ender 3", power_watts=350, wear=50)
         job_service.update_job(db, job.id, PrintJobUpdate(printer_id=other.id))
-        expected = ("Ender 3", "PLA Gris (Grilon3)", 30000, 350, 50, 200)
+        expected = ("Ender 3", "PLA Gris (Grilon3)", 30000, 350, 250000, 5000, 200, 0)
     row = stored_row(engine, job.id)
     assert tuple(row[f] for f in SNAPSHOT_FIELDS) == expected
 
@@ -535,11 +540,13 @@ def test_change_to_active_printer_recalculates(db, engine, printer, filament):  
         "PLA Negro (Grilon3)",
         20000,
         300,
-        200,
+        1000000,
+        5000,
         150,
+        0,
     )
-    # 544 filament + 42 energy + 186.67 wear -> 773 (ceil).
-    assert (row["production_cost"], row["price_4x"]) == (773, 773 * 4)
+    # 544 filament + 42 energy + 186.67 wear -> 773 (ceil); 4x raw 3092 -> 3100.
+    assert (row["production_cost"], row["price_4x"]) == (773, 3100)
 
 
 def _expected_costs(row, existing, printer, filaments, variables):
@@ -593,7 +600,7 @@ def test_catalog_edits_keep_job_snapshots(db, engine, printer, filament):  # AC-
         db, filament.id, FilamentUpdate(color="Blanco", price_per_kg=35000)
     )
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(name="Otra", power_watts=9000, wear_cost_per_hour=999)
+        db, printer.id, PrinterUpdate(name="Otra", power_watts=9000, spare_parts_cost=4995000, useful_life_hours=5000)
     )
     printer_service.deactivate_printer(db, printer.id)
     filament_service.deactivate_filament(db, filament.id)
@@ -604,12 +611,13 @@ def test_catalog_edits_keep_job_snapshots(db, engine, printer, filament):  # AC-
     assert row["filament_price_kg_snapshot"] == 20000
     assert row["printer_name_snapshot"] == "Bambu Lab A1"
     assert row["printer_power_watts_snapshot"] == 150
-    assert row["printer_wear_per_hour_snapshot"] == 100
+    assert row["printer_spare_parts_cost_snapshot"] == 500000
+    assert row["printer_useful_life_hours_snapshot"] == 5000
     assert (row["production_cost"], row["price_2x"], row["price_3x"], row["price_4x"]) == (
         659,
-        1318,
-        1977,
-        2636,
+        1400,
+        2000,
+        2700,
     )
 
 
@@ -786,10 +794,13 @@ def _seed(db, printer, filament, specs) -> None:
             printed_at=printed_at,
             printer_name_snapshot="x",
             printer_power_watts_snapshot=1,
-            printer_wear_per_hour_snapshot=1,
+            printer_spare_parts_cost_snapshot=1,
+            printer_useful_life_hours_snapshot=1,
             kwh_cost_snapshot=1,
+            error_margin_percent_snapshot=0,
             production_cost=1,
             supplies_cost=0,
+            labour_cost=0,
             total_cost=1,
             created_at=NOW,
             updated_at=NOW,

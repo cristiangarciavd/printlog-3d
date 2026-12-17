@@ -7,7 +7,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 import pytest
-from sqlalchemy import Integer, Numeric, delete, func, inspect, select
+from sqlalchemy import BigInteger, Integer, Numeric, delete, func, inspect, select
 from sqlalchemy.exc import IntegrityError, SAWarning
 from sqlalchemy.orm import Session
 
@@ -23,18 +23,31 @@ from printlog.models import (
 )
 from printlog.models.types import UTCDateTime
 from printlog.schemas.filament import PRICE_PER_KG_MAX
-from printlog.schemas.printer import POWER_WATTS_MAX, WEAR_COST_PER_HOUR_MAX
+from printlog.schemas.printer import POWER_WATTS_MAX, SPARE_PARTS_COST_MAX
 
 MODELS = [User, Printer, Filament, PrintJob, PrintJobFilament, Supply, PrintJobSupply]
-NULLABLE = {
-    "price_2x", "price_3x", "price_4x", "failure_reason", "image_path", "notes", "supply_id",
+LABOUR_COLUMNS = {
+    f"{item}_{name}"
+    for item in ("design", "postprocess")
+    for name in ("mode", "amount", "rate", "minutes")
 }
+NULLABLE = {
+    "price_2x", "price_3x", "price_4x", "price_5x", "failure_reason", "image_path", "notes",
+    "supply_id", *LABOUR_COLUMNS,
+}
+# Money inputs and snapshots: 32-bit `Integer` (§1.3 *Integer range*).
 INTEGER_MONEY = {
-    "price_per_kg", "wear_cost_per_hour", "production_cost",
-    "price_2x", "price_3x", "price_4x",
+    "price_per_kg", "spare_parts_cost", "useful_life_hours",
     "filament_price_kg_snapshot", "printer_power_watts_snapshot",
-    "printer_wear_per_hour_snapshot", "kwh_cost_snapshot", "unit_cost",
-    "supplies_cost", "total_cost", "quantity", "unit_cost_snapshot",
+    "printer_spare_parts_cost_snapshot", "printer_useful_life_hours_snapshot",
+    "kwh_cost_snapshot", "error_margin_percent_snapshot", "unit_cost", "quantity",
+    "unit_cost_snapshot", "design_amount", "design_rate", "design_minutes",
+    "postprocess_amount", "postprocess_rate", "postprocess_minutes",
+}
+# The computed job columns: `BigInteger` (D29, D30).
+BIG_MONEY = {
+    "production_cost", "supplies_cost", "labour_cost", "total_cost",
+    "price_2x", "price_3x", "price_4x", "price_5x",
 }
 NOW = datetime(2026, 12, 2, 13, 0, tzinfo=UTC)
 
@@ -65,6 +78,10 @@ def test_column_types():
     for _, column in _columns():
         if column.name in INTEGER_MONEY:
             assert type(column.type) is Integer, column.name
+    big = {c.name for _, c in _columns() if isinstance(c.type, BigInteger)}
+    assert big == BIG_MONEY
+    assert "wear_cost_per_hour" not in Printer.__table__.columns
+    assert "printer_wear_per_hour_snapshot" not in PrintJob.__table__.columns
     for _, column in _columns():
         if column.name in {"created_at", "printed_at", "updated_at"}:
             assert isinstance(column.type, UTCDateTime), column.name
@@ -98,6 +115,8 @@ def test_lengths():
         ("print_jobs", "status"): 20,
         ("print_jobs", "image_path"): 255,
         ("print_jobs", "printer_name_snapshot"): 100,
+        ("print_jobs", "design_mode"): 10,
+        ("print_jobs", "postprocess_mode"): 10,
         ("print_job_filaments", "filament_label_snapshot"): 210,
         ("print_job_filaments", "filament_material_snapshot"): 50,
         ("print_job_filaments", "filament_color_snapshot"): 50,
@@ -115,7 +134,7 @@ def test_users_constraints_and_defaults(engine):
     Base.metadata.create_all(engine)
     with Session(engine) as db:
         db.add(User(username="admin", hashed_password="x", created_at=NOW))
-        db.add(Printer(name="P", power_watts=150, wear_cost_per_hour=100, created_at=NOW))
+        db.add(Printer(name="P", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000, created_at=NOW))
         db.commit()
         assert db.scalar(select(User.token_version)) == 0
         assert db.scalar(select(Printer.is_active)) is True
@@ -127,7 +146,14 @@ def test_print_jobs_table():
     targets = {fk.target_fullname for fk in table.foreign_keys}
     assert targets == {"printers.id"}
     snapshots = {c.name for c in table.columns if c.name.endswith("_snapshot")}
-    assert len(snapshots) == 4
+    assert snapshots == {
+        "printer_name_snapshot",
+        "printer_power_watts_snapshot",
+        "printer_spare_parts_cost_snapshot",
+        "printer_useful_life_hours_snapshot",
+        "kwh_cost_snapshot",
+        "error_margin_percent_snapshot",
+    }
     assert {"printed_at", "updated_at"} <= set(table.columns.keys())
     # AC-DB-05: the first schema's filament columns moved to the lines (D26).
     for name in ("filament_id", "grams_used", "filament_label_snapshot", "filament_price_kg_snapshot"):
@@ -195,9 +221,11 @@ def _job(printer, filament, **overrides):
         part_name="Soporte", printer_id=printer.id, print_time_minutes=90, status="OK",
         printed_at=NOW, printer_name_snapshot=printer.name,
         printer_power_watts_snapshot=printer.power_watts,
-        printer_wear_per_hour_snapshot=printer.wear_cost_per_hour,
-        kwh_cost_snapshot=150, production_cost=659, price_2x=1318, price_3x=1977,
-        price_4x=2636, supplies_cost=0, total_cost=659, created_at=NOW, updated_at=NOW,
+        printer_spare_parts_cost_snapshot=printer.spare_parts_cost,
+        printer_useful_life_hours_snapshot=printer.useful_life_hours,
+        kwh_cost_snapshot=150, error_margin_percent_snapshot=0, production_cost=659,
+        price_2x=1400, price_3x=2000, price_4x=2700, price_5x=3300, supplies_cost=0,
+        labour_cost=0, total_cost=659, created_at=NOW, updated_at=NOW,
     )
     values.update(overrides)
     job = PrintJob(**values)
@@ -212,7 +240,7 @@ def test_round_trip_grams_and_longest_label(engine):
         brand="b" * 100, material="m" * 50, color="c" * 50,
         price_per_kg=20000, created_at=NOW,
     )
-    printer = Printer(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100,
+    printer = Printer(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000,
                       created_at=NOW)
     with Session(engine) as db:
         db.add_all([filament, printer])
@@ -238,7 +266,7 @@ def two_line_job(engine):
     """A committed job with two filament lines; returns `(job_id, printer_id, filament ids)`."""
     Base.metadata.create_all(engine)
     with Session(engine) as db:
-        printer = Printer(name="P", power_watts=150, wear_cost_per_hour=100, created_at=NOW)
+        printer = Printer(name="P", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000, created_at=NOW)
         one = Filament(brand="B", material="PLA", color="Negro", price_per_kg=1, created_at=NOW)
         two = Filament(brand="B", material="PETG", color="Rojo", price_per_kg=2, created_at=NOW)
         supply = Supply(name="Imán 10 mm", unit_cost=150, created_at=NOW)
@@ -359,21 +387,25 @@ def test_decimal_warning_is_filtered():
     assert caught == []
 
 
-def test_largest_stored_value_fits_32_bit_integer():
-    # §1.3 *Integer range*: every input at its §1.2/§3.1 maximum, exact arithmetic;
-    # 16 filament lines (D26) and 10 supply lines x 100 x 1.000.000 (D27).
+def test_largest_stored_value_needs_big_integer():
+    # §1.3 *Integer range* (D29, D30, E9): every input at its maximum, exact
+    # arithmetic; 16 filament lines (D26), 10 supply lines x 100 x 1.000.000 (D27),
+    # R 500.000.000 with L 1 h, margin 100 %, both labour items 1.000.000/h x 20160 min.
     grams, minutes, kwh, lines = Fraction(5000), 20160, 10_000, 16
     hours = Fraction(minutes, 60)
     filament = lines * grams / 1000 * PRICE_PER_KG_MAX
     energy = Fraction(POWER_WATTS_MAX, 1000) * hours * kwh
-    wear = hours * WEAR_COST_PER_HOUR_MAX
-    assert (filament, energy, wear) == (160_000_000, 33_600_000, 33_600_000)
-    production_cost = math.ceil(filament + energy + wear)
+    wear = Fraction(SPARE_PARTS_COST_MAX, 1) * hours
+    assert (filament, energy, wear) == (160_000_000, 33_600_000, 168_000_000_000)
+    production_cost = math.ceil((filament + energy + wear) * 2)
     supplies_cost = 10 * 100 * 1_000_000
-    price_4x = production_cost * 4 + supplies_cost
-    assert production_cost == 227_200_000
-    assert price_4x == 1_908_800_000
-    assert price_4x <= 2_147_483_647
+    labour_cost = math.ceil(2 * 1_000_000 * hours)
+    price_5x = math.ceil(Fraction(production_cost * 5 + supplies_cost + labour_cost, 100)) * 100
+    assert production_cost == 336_387_200_000
+    assert price_5x == 1_683_608_000_000
+    assert 2_147_483_647 < price_5x < 2**63 - 1
+    # The largest input or snapshot still fits 32 bits.
+    assert SPARE_PARTS_COST_MAX <= 2_147_483_647
 
 
 def test_inspector_sees_autoincrement(engine):

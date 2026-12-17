@@ -35,7 +35,7 @@ CURRENT = "Ya tenía los precios actuales."
 
 def _catalogs(db) -> tuple[Printer, Filament]:
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=20000)
@@ -44,7 +44,7 @@ def _catalogs(db) -> tuple[Printer, Filament]:
 
 
 def _create(db, printer, filament, **overrides) -> PrintJob:
-    """The official example job (§4.3: `659` / `1318` / `1977` / `2636`)."""
+    """The official example job (§4.3: `659` / `1400` / `2000` / `2700` / `3300` at margin 0)."""
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id,
@@ -154,9 +154,9 @@ async def test_official_example_then_already_current(user: User, db, ana):
     await _notified(user, UPDATED)
     assert not _el(user, "recalculate-dialog").value
     # 27.2 g at $ 30.000/kg = 816; + 21 + 93.33 = 930.33 -> 931
-    assert _costs(db, job.id) == (931, 1862, 2793, 3724)
+    assert _costs(db, job.id) == (931, 1900, 2800, 3800)
     texts = _row_texts(user, job.id)
-    for value in (931, 1862, 2793, 3724):
+    for value in (931, 1900, 2800, 3800):
         assert format_ars(value) in texts
     assert format_ars(659) not in texts
     updated_at = _job(db, job.id).updated_at
@@ -172,7 +172,7 @@ async def test_failed_job(user: User, db, ana, monkeypatch):
     printer, filament = _catalogs(db)
     job = _failed(db, printer, filament)
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(power_watts=300, wear_cost_per_hour=200)
+        db, printer.id, PrinterUpdate(power_watts=300, spare_parts_cost=1000000, useful_life_hours=5000)
     )
     _raise_price(db, filament)
     set_kwh(200)
@@ -199,7 +199,7 @@ async def test_inactive_item(user: User, db, ana, inactive):
     await _open(user)
     _click(user, job.id)
     await _notified(user, UPDATED)
-    assert _costs(db, job.id) == (931, 1862, 2793, 3724)
+    assert _costs(db, job.id) == (931, 1900, 2800, 3800)
 
 
 async def test_filter_kept_and_only_clicked_job_changes(user: User, db, ana):
@@ -324,14 +324,14 @@ async def test_multi_line_job_line_change_is_detected(user: User, db, ana):
         {"filament_id": glow.id, "grams_used": 10.5},
     ]
     job = _create(db, printer, filament, filaments=filaments)
-    assert _costs(db, job.id) == (1026, 2052, 3078, 4104)
+    assert _costs(db, job.id) == (1026, 2100, 3100, 4200)
     filament_service.update_filament(db, glow.id, FilamentUpdate(color="Brillo"))
     await _open(user)
     _click(user, job.id)
     await _notified(user, UPDATED)
     labels = [line.filament_label_snapshot for line in _job(db, job.id).filament_lines]
     assert labels == ["PLA Negro (Grilon3)", "PLA Brillo (Grilon3)"]
-    assert _costs(db, job.id) == (1026, 2052, 3078, 4104)
+    assert _costs(db, job.id) == (1026, 2100, 3100, 4200)
     user.notify.messages.clear()
     _click(user, job.id)
     await _notified(user, CURRENT)

@@ -1,4 +1,4 @@
-"""Printer and filament schemas (spec §3.1; AC-CAT-02 to 07, 19)."""
+"""Printer and filament schemas (spec §3.1; AC-CAT-02 to 07, 19, 38)."""
 
 import pytest
 from pydantic import ValidationError
@@ -6,7 +6,12 @@ from pydantic import ValidationError
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.printer import PrinterCreate, PrinterUpdate
 
-PRINTER = {"name": "Bambu Lab A1", "power_watts": 150, "wear_cost_per_hour": 100}
+PRINTER = {
+    "name": "Bambu Lab A1",
+    "power_watts": 150,
+    "spare_parts_cost": 500000,
+    "useful_life_hours": 5000,
+}
 FILAMENT = {"brand": "Grilon3", "material": "PLA", "color": "Negro", "price_per_kg": 25000}
 SCHEMAS = [
     (PrinterCreate, PrinterUpdate, PRINTER),
@@ -108,20 +113,49 @@ def test_power_watts_rejected(value, expected_type):
     assert single_error(PrinterUpdate, power_watts=value)["type"] == expected_type
 
 
-# AC-CAT-05
-
-
-@pytest.mark.parametrize(("value", "expected"), [(99999.1, 100000), (0, 0), ("150.2", 151)])
-def test_wear_cost_valid(value, expected):
-    assert PrinterCreate(**{**PRINTER, "wear_cost_per_hour": value}).wear_cost_per_hour == expected
+# AC-CAT-05 is superseded by AC-CAT-38 (D30: `R` and `L` replace the wear per hour)
 
 
 @pytest.mark.parametrize(
-    ("value", "expected_type"), [(100000.2, "less_than_equal"), (-1, "greater_than_equal")]
+    ("value", "expected"), [(500000000, 500000000), (0, 0), ("150.2", 151), (499999999.1, 500000000)]
 )
-def test_wear_cost_rejected(value, expected_type):
-    assert printer_error("wear_cost_per_hour", value)["type"] == expected_type
-    assert single_error(PrinterUpdate, wear_cost_per_hour=value)["type"] == expected_type
+def test_spare_parts_cost_valid(value, expected):  # AC-CAT-38
+    assert PrinterCreate(**{**PRINTER, "spare_parts_cost": value}).spare_parts_cost == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_type"), [(500000000.2, "less_than_equal"), (-1, "greater_than_equal")]
+)
+def test_spare_parts_cost_rejected(value, expected_type):  # AC-CAT-38
+    error = printer_error("spare_parts_cost", value)
+    assert (error["type"], error["loc"]) == (expected_type, ("spare_parts_cost",))
+    assert single_error(PrinterUpdate, spare_parts_cost=value)["type"] == expected_type
+
+
+@pytest.mark.parametrize("value", [1, 5000, 100000])
+def test_useful_life_hours_valid(value):  # AC-CAT-38
+    assert PrinterCreate(**{**PRINTER, "useful_life_hours": value}).useful_life_hours == value
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_type"),
+    [
+        (0, "greater_than_equal"),
+        (100001, "less_than_equal"),
+        (5000.0, "int_type"),
+        ("5000", "int_type"),
+        (True, "int_type"),
+    ],
+)
+def test_useful_life_hours_rejected(value, expected_type):  # AC-CAT-38
+    error = printer_error("useful_life_hours", value)
+    assert (error["type"], error["loc"]) == (expected_type, ("useful_life_hours",))
+    assert single_error(PrinterUpdate, useful_life_hours=value)["type"] == expected_type
+
+
+def test_wear_cost_per_hour_is_gone():  # D30
+    error = printer_error("wear_cost_per_hour", 100)
+    assert error["type"] == "extra_forbidden"
 
 
 # AC-CAT-06

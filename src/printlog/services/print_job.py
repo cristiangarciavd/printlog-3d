@@ -6,10 +6,11 @@ Public API:
   on create, `keep` and `remove` both mean "no image"
 - `update_job(db, job_id, data, image_intent="keep", image_data=None, *,
   refresh_snapshots=False) -> PrintJob`; with `refresh_snapshots=True` the
-  whole production group (printer snapshots, `kwh_cost_snapshot` and every
-  filament line's snapshots) is recaptured from the job's current printer and
-  filament rows (inactive ones too) and the current kWh variable
-  (`cost_variables`, decision D30), every
+  whole production group (printer snapshots, `kwh_cost_snapshot`,
+  `error_margin_percent_snapshot` and every filament line's snapshots) is
+  recaptured from the job's current printer and filament rows (inactive ones
+  too) and the current kWh and margin variables (`cost_variables`, decision
+  D30), every
   catalog supply line from its current `supplies` row (inactive ones too),
   and the costs are recalculated (decision D15); a job whose values do not change is
   not written
@@ -23,7 +24,11 @@ Public API:
 - `validate_job_state(merged) -> str | None`
 
 A job has 1 to 16 filament lines (decision D26) and 0 to 10 supply lines
-(decision D27), both loaded with the job. Create and update run the same
+(decision D27), both loaded with the job, and two optional labour items,
+**Diseño** and **Posprocesado** (decision D30), stored in the `design_*` and
+`postprocess_*` columns: they are inputs, so no refresh changes them, and
+`labour_cost` is computed from them on every save and refresh. Create and
+update run the same
 checks, first failure wins (§3.2 *Check order*): (1) printer exists, (2)
 printer active, (3) each filament line in order: exists, active, not repeated
 in an earlier line, (4) each supply line in order: its catalog supply exists,
@@ -67,7 +72,13 @@ from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.services import clock, storage
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
 from printlog.services.filament import get_filament
-from printlog.services.pricing import CostVariables, JobCosts, JobState, compute_job_costs
+from printlog.services.pricing import (
+    CostVariables,
+    JobCosts,
+    JobState,
+    LabourState,
+    compute_job_costs,
+)
 from printlog.services.printer import get_printer
 from printlog.services.storage import ImageIntent
 from printlog.services.supply import get_supply
@@ -79,10 +90,15 @@ JobStatus = Literal["OK", "FAILED"]
 LIST_LIMIT = 200
 
 # The job columns a schema can set (the merged state is built from these,
-# `filaments`, the list of `{filament_id, grams_used}` lines, and `supplies`,
-# the list of `{supply_id, quantity, name, unit_cost}` lines).
+# `filaments`, the list of `{filament_id, grams_used}` lines, `supplies`,
+# the list of `{supply_id, quantity, name, unit_cost}` lines, and the labour
+# items `design` / `postprocess`, each `{mode, amount, rate, minutes}` or `None`).
 _LIST_FIELDS = ("filaments", "supplies")
-_INPUT_FIELDS = tuple(name for name in PrintJobUpdate.model_fields if name not in _LIST_FIELDS)
+_LABOUR_ITEMS = ("design", "postprocess")
+_LABOUR_VALUES = ("mode", "amount", "rate", "minutes")
+_INPUT_FIELDS = tuple(
+    name for name in PrintJobUpdate.model_fields if name not in _LIST_FIELDS + _LABOUR_ITEMS
+)
 # The values that make a stored line equal to a computed one.
 _LINE_FIELDS = (
     "position",
@@ -168,10 +184,11 @@ def update_job(
     """Apply the fields sent and the image intent; a no-op writes nothing.
 
     `filaments` and `supplies`, when sent, replace every line of their list
-    (omitted, the stored lines are kept). The production group is kept
-    while the printer and the set of filament ids stay the same, and recaptured
-    when either changes (§4.2), or always with `refresh_snapshots=True`
-    (decision D15). A catalog supply line keeps its snapshots while the stored
+    (omitted, the stored lines are kept); `design` and `postprocess`, when
+    sent, replace the item (`None`: **No**). The production group, the margin
+    snapshot included, is kept while the printer and the set of filament ids
+    stay the same, and recaptured when either changes (§4.2), or always with
+    `refresh_snapshots=True` (decision D15). A catalog supply line keeps its snapshots while the stored
     job has a line with its `supply_id` (except on a refresh); an **Otro**
     line keeps its typed values. The flag changes only the `existing_job`
     passed to the cost step, not the checks.
@@ -322,12 +339,16 @@ def _to_minute(value: datetime) -> datetime:
 
 
 def _merged_state(job: PrintJob) -> dict[str, Any]:
-    """The stored job as input values: the input columns, its `filaments` and `supplies` lines.
+    """The stored job as input values: the input columns, its `filaments` and
+    `supplies` lines and its labour items.
 
     An **Otro** supply line carries its stored name and unit cost; a catalog
     line carries neither (its snapshots come from the stored line or the row).
     """
     merged = {field: getattr(job, field) for field in _INPUT_FIELDS}
+    for item in _LABOUR_ITEMS:
+        values = {name: getattr(job, f"{item}_{name}") for name in _LABOUR_VALUES}
+        merged[item] = None if values["mode"] is None else values
     merged["filaments"] = [
         {"filament_id": line.filament_id, "grams_used": line.grams_used}
         for line in job.filament_lines
@@ -412,10 +433,36 @@ def _final_values(
     if merged["printed_at"] > now:
         raise DomainError(ErrorCode.PRINTED_AT_IN_FUTURE, "printed_at")
     values = {name: merged[name] for name in _INPUT_FIELDS}
+    values.update(_labour_columns(merged))
     values["failure_reason"] = validate_job_state(merged)
     costs = _costs(merged, existing_job, printer, filaments, supplies, variables)
     values.update(costs.job_values())
     return values, costs
+
+
+def _labour_columns(merged: Mapping[str, Any]) -> dict[str, Any]:
+    """The eight `design_*` / `postprocess_*` column values of the merged labour items.
+
+    `None` (**No**) sets the four columns of the item to `NULL`; the schema
+    already left only the columns of the item's mode set.
+    """
+    columns: dict[str, Any] = {}
+    for item in _LABOUR_ITEMS:
+        values = merged.get(item) or {}
+        for name in _LABOUR_VALUES:
+            columns[f"{item}_{name}"] = values.get(name)
+    return columns
+
+
+def _labour_state(values: Mapping[str, Any] | None) -> LabourState | None:
+    if values is None:
+        return None
+    return LabourState(
+        mode=values["mode"],
+        amount=values.get("amount"),
+        rate=values.get("rate"),
+        minutes=values.get("minutes"),
+    )
 
 
 def _costs(
@@ -439,6 +486,8 @@ def _costs(
             (line["supply_id"], line["quantity"], line.get("name"), line.get("unit_cost"))
             for line in merged["supplies"]
         ),
+        design=_labour_state(merged.get("design")),
+        postprocess=_labour_state(merged.get("postprocess")),
     )
     return compute_job_costs(state, existing_job, printer, filaments, supplies, variables)
 

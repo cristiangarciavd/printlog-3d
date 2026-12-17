@@ -122,6 +122,7 @@ def test_validation_types():
         "missing", "string_too_short", "string_too_long", "greater_than",
         "greater_than_equal", "less_than_equal", "int_type", "finite_number",
         "decimal_parsing", "timezone_aware", "unit_price_not_allowed", "otro_field_not_allowed",
+        "labour_field_not_allowed",
     }
     assert all(text.strip() for text in messages.VALIDATION_MESSAGES.values())
 
@@ -131,7 +132,17 @@ def test_max_values_map():
         "grams_used": "5.000,0 g",
         "print_time_minutes": "20.160 min",
         "power_watts": "10.000 W",
-        "wear_cost_per_hour": "$ 100.000",
+        "spare_parts_cost": "$ 500.000.000",  # D30
+        "useful_life_hours": "100.000 h",
+        "kwh_cost": "$ 10.000",
+        "error_margin_percent": "100",
+        "labour_rate_per_hour": "$ 1.000.000",
+        ("design", "amount"): "$ 10.000.000",
+        ("postprocess", "amount"): "$ 10.000.000",
+        ("design", "rate"): "$ 1.000.000",
+        ("postprocess", "rate"): "$ 1.000.000",
+        ("design", "minutes"): "20.160 min",
+        ("postprocess", "minutes"): "20.160 min",
         "price_per_kg": "$ 2.000.000",
         "unit_cost": "$ 1.000.000",
         "unit_price": "$ 300.000.000",

@@ -215,7 +215,7 @@ def preview_rows(job: QuoteJob, form: QuoteForm) -> dict[str, PreviewRow]:
 
 
 def tier_options(job: QuoteJob) -> dict[str, str]:
-    """Tier button labels: `2x $ 1.318`, `3x $ 1.977`, `4x $ 2.636`, `Otro precio`."""
+    """Tier button labels: `2x $ 1.600`, `3x $ 2.300`, `4x $ 3.100`, `Otro precio`."""
     options: dict[str, str] = {}
     for tier in PRICE_TIERS:
         price = job.prices.get(tier)

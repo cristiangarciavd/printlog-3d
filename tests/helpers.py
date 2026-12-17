@@ -55,6 +55,16 @@ def set_kwh(value: int) -> None:
         update_variables(db, CostVariablesUpdate(kwh_cost=value))
 
 
+def set_margin(value: int) -> None:
+    """Set the error margin variable (D30) and commit, in its own session.
+
+    The `db` fixture sets it to `0` (the acceptance-case default); the
+    official example (§4.3, E10) uses the seeded `15`.
+    """
+    with db_session() as db:
+        update_variables(db, CostVariablesUpdate(error_margin_percent=value))
+
+
 def current_variables() -> CostVariables:
     """The stored `cost_variables` row, read in its own session."""
     with db_session() as db:

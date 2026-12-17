@@ -30,7 +30,7 @@ COSTS = ("production_cost", "supplies_cost", "total_cost", "price_2x", "price_3x
 def e4_catalog(db, monkeypatch):
     set_kwh(150)
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=20000)
@@ -57,7 +57,7 @@ def _e4(db, printer, filament, iman, **overrides) -> PrintJob:
 def _change_catalog(db, monkeypatch, printer, filament, iman) -> None:
     """E7: AC-PRC-06's catalog changes and `Imán 10 mm` -> 200."""
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, wear_cost_per_hour=200)
+        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, spare_parts_cost=1000000, useful_life_hours=5000)
     )
     filament_service.update_filament(
         db, filament.id, FilamentUpdate(color="Gris", price_per_kg=30000)
@@ -96,7 +96,7 @@ async def test_costo_shows_the_total_cost(user: User, db, ana, e4_catalog):
     failed = _e4(db, printer, filament, iman, status="FAILED", failure_reason="Se despegó")
     await _open(user)
     ok_row = _row(user, ok.id)
-    for text in ("$ 1.459", "$ 2.118", "$ 2.777", "$ 3.436"):
+    for text in ("$ 1.459", "$ 2.200", "$ 2.800", "$ 3.500"):
         assert text in ok_row
     assert "$ 659" not in ok_row
     failed_row = _row(user, failed.id)
@@ -113,7 +113,7 @@ async def test_row_recalculation_with_supplies(user: User, db, ana, e4_catalog, 
     await _open(user)
     user.find(marker=f"job-{job.id}-recalculate").click()
     await user.should_see("Precios actualizados.", retries=RETRIES)
-    assert _costs(db, job.id) == (1059, 900, 1959, 3018, 4077, 5136)
+    assert _costs(db, job.id) == (1059, 900, 1959, 3100, 4100, 5200)
     assert _otro_cost(db, job.id) == 500
     assert "$ 1.959" in _row(user, job.id)
 
@@ -129,6 +129,6 @@ async def test_bulk_recalculation_with_supplies(user: User, db, ana, e4_catalog,
     await user.should_see(marker="recalculate-confirm")
     user.find(marker="recalculate-confirm").click()
     await user.should_see("Se recalcularon 2 trabajos.", retries=RETRIES)
-    assert _costs(db, ok.id) == (1059, 900, 1959, 3018, 4077, 5136)
+    assert _costs(db, ok.id) == (1059, 900, 1959, 3100, 4100, 5200)
     assert _costs(db, failed.id) == (1059, 900, 1959, None, None, None)
     assert _otro_cost(db, ok.id) == _otro_cost(db, failed.id) == 500

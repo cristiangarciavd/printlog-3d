@@ -34,13 +34,17 @@ LATER = NOW + timedelta(hours=2)
 JOB_FIELDS = (
     "printer_name_snapshot",
     "printer_power_watts_snapshot",
-    "printer_wear_per_hour_snapshot",
+    "printer_spare_parts_cost_snapshot",
+    "printer_useful_life_hours_snapshot",
     "kwh_cost_snapshot",
+    "error_margin_percent_snapshot",
     "production_cost",
     "price_2x",
     "price_3x",
     "price_4x",
+    "price_5x",
     "supplies_cost",
+    "labour_cost",
     "total_cost",
 )
 LINE_FIELDS = (
@@ -65,7 +69,7 @@ def set_clock(monkeypatch, value: datetime) -> None:
 
 
 def make_printer(db, name="Bambu Lab A1", power_watts=150, wear=100) -> Printer:
-    data = PrinterCreate(name=name, power_watts=power_watts, wear_cost_per_hour=wear)
+    data = PrinterCreate(name=name, power_watts=power_watts, spare_parts_cost=wear * 5000, useful_life_hours=5000)
     return printer_service.create_printer(db, data)
 
 
@@ -141,14 +145,14 @@ def test_e1_line_snapshots(db, engine, monkeypatch):  # AC-PRC-01, AC-PRC-16
         }
     ]
     assert [values[f] for f in JOB_FIELDS] == [
-        "Bambu Lab A1", 150, 100, 150, 659, 1318, 1977, 2636, 0, 659
+        "Bambu Lab A1", 150, 500000, 5000, 150, 0, 659, 1400, 2000, 2700, 3300, 0, 0, 659
     ]
 
 
 def test_e2_two_lines(engine, e2):  # AC-PRC-17
     job_id, _, negro, glow = e2
     values, rows = stored(engine, job_id)
-    assert [values[f] for f in JOB_FIELDS[4:]] == [1026, 2052, 3078, 4104, 0, 1026]
+    assert [values[f] for f in JOB_FIELDS[6:]] == [1026, 2100, 3100, 4200, 5200, 0, 0, 1026]
     assert [(r["position"], r["filament_id"], r["grams_used"]) for r in rows] == [
         (0, negro.id, Decimal("27.2")),
         (1, glow.id, Decimal("10.5")),
@@ -291,7 +295,7 @@ def assert_preview_equals_saved(engine, job_id, costs) -> tuple[dict, list[dict]
 
 def change_catalog(db, monkeypatch, printer, negro, glow) -> None:
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, wear_cost_per_hour=200)
+        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, spare_parts_cost=1000000, useful_life_hours=5000)
     )
     filament_service.update_filament(db, negro.id, FilamentUpdate(color="Gris", price_per_kg=30000))
     filament_service.update_filament(db, glow.id, FilamentUpdate(color="Brillo", price_per_kg=40000))
@@ -310,7 +314,7 @@ def test_same_set_keeps_the_production_group(db, engine, monkeypatch, e2, edit):
     costs = preview(db, job_id, data)
     job_service.update_job(db, job_id, data)
     values, rows = assert_preview_equals_saved(engine, job_id, costs)
-    assert [values[f] for f in JOB_FIELDS[:4]] == ["Bambu Lab A1", 150, 100, 150]
+    assert [values[f] for f in JOB_FIELDS[:6]] == ["Bambu Lab A1", 150, 500000, 5000, 150, 0]
     kept = {r["filament_id"]: r["filament_label_snapshot"] for r in rows}
     assert kept == {r["filament_id"]: r["filament_label_snapshot"] for r in rows_before}
     if edit == "reorder":
@@ -337,9 +341,9 @@ def test_changed_set_or_printer_recaptures_everything(db, engine, monkeypatch, e
     job_service.update_job(db, job_id, data)
     values, rows = assert_preview_equals_saved(engine, job_id, costs)
     expected_printer = (
-        ["Prusa MK4", 230, 75, 200] if edit == "printer" else ["A1 mod", 300, 200, 200]
+        ["Prusa MK4", 230, 375000, 5000, 200, 0] if edit == "printer" else ["A1 mod", 300, 1000000, 5000, 200, 0]
     )
-    assert [values[f] for f in JOB_FIELDS[:4]] == expected_printer
+    assert [values[f] for f in JOB_FIELDS[:6]] == expected_printer
     prices = {negro.id: 30000, glow.id: 40000, third.id: 25000}
     assert [r["filament_price_kg_snapshot"] for r in rows] == [
         prices[r["filament_id"]] for r in rows
@@ -364,10 +368,10 @@ def test_inactive_items_are_recaptured_when_the_group_changes(db, engine, monkey
     job_service.update_job(db, job_id, data)
     values, rows = assert_preview_equals_saved(engine, job_id, costs)
     if not swap:
-        assert [values[f] for f in JOB_FIELDS[:4]] == ["A1 mod", 300, 200, 200]
+        assert [values[f] for f in JOB_FIELDS[:6]] == ["A1 mod", 300, 1000000, 5000, 200, 0]
         assert [r["filament_price_kg_snapshot"] for r in rows] == [30000, 25000]
     else:
-        assert [values[f] for f in JOB_FIELDS[:4]] == ["Ender 3", 350, 50, 200]
+        assert [values[f] for f in JOB_FIELDS[:6]] == ["Ender 3", 350, 250000, 5000, 200, 0]
         assert rows[1]["filament_label_snapshot"] == "PLA Brillo (Grilon3)"
 
 

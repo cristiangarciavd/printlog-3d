@@ -115,7 +115,7 @@ def test_clash_keeps_the_callers_pending_change(file_db, monkeypatch):
 
     monkeypatch.setattr(variables, "db_session", clashing_session)
     with database.db_session() as db:
-        db.add(Printer(name="Pendiente", power_watts=150, wear_cost_per_hour=100,
+        db.add(Printer(name="Pendiente", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000,
                        is_active=True, created_at=clock.now()))
         db.flush()
         ensure_variables()  # does not raise
@@ -159,7 +159,8 @@ def test_update_with_the_stored_values_writes_nothing(db, caplog, monkeypatch):
     caplog.set_level(logging.INFO)
     before = db.get(CostVariablesRow, 1).updated_at
     monkeypatch.setattr(clock, "now", lambda: before + timedelta(hours=1))
-    data = CostVariablesUpdate(kwh_cost=150, error_margin_percent=15, labour_rate_per_hour=5000)
+    # The `db` fixture set the margin to `0` (tests/conftest.py).
+    data = CostVariablesUpdate(kwh_cost=150, error_margin_percent=0, labour_rate_per_hour=5000)
     assert update_variables(db, data) is False
     assert update_variables(db, CostVariablesUpdate()) is False
     db.expire_all()
@@ -229,7 +230,7 @@ def _jobs(db) -> list[tuple]:
 def test_variables_change_no_job_until_recalculation(db, engine, monkeypatch):
     monkeypatch.setattr(clock, "now", lambda: T0)
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=20000)

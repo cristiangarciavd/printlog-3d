@@ -47,7 +47,7 @@ FILENAME = re.compile(r"cotizacion-(\d+)-([a-z0-9-]+)-(\d{8})\.pdf")
 
 def _catalogs(db) -> tuple[Printer, Filament]:
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=20000)
@@ -56,7 +56,7 @@ def _catalogs(db) -> tuple[Printer, Filament]:
 
 
 def _official(db, **overrides) -> PrintJob:
-    """The AC-PRC-01 / §4.3 job: `659` / `1318` / `1977` / `2636`."""
+    """The AC-PRC-01 / §4.3 job: `659` / `1400` / `2000` / `2700` / `3300` at margin 0."""
     printer, filament = _catalogs(db)
     data = {
         "part_name": "Engranaje ñandú",
@@ -67,7 +67,7 @@ def _official(db, **overrides) -> PrintJob:
     } | overrides
     job = job_service.create_job(db, PrintJobCreate(**data))
     if job.status == "OK":
-        assert (job.price_2x, job.price_3x, job.price_4x) == (1318, 1977, 2636)
+        assert (job.price_2x, job.price_3x, job.price_4x) == (1400, 2000, 2700)
     return job
 
 
@@ -165,9 +165,9 @@ async def test_defaults_on_every_open(user: User, db, ana):
     await user.should_see(messages.QUOTE_PDF)
     assert _el(user, "quote-part").text == "Engranaje ñandú"
     assert _el(user, "quote-tier").options == {
-        "2x": "2x $ 1.318",
-        "3x": "3x $ 1.977",
-        "4x": "4x $ 2.636",
+        "2x": "2x $ 1.400",
+        "3x": "3x $ 2.000",
+        "4x": "4x $ 2.700",
         "custom": "Otro precio",
     }
     assert "persistent" not in _el(user, "quote-dialog").props
@@ -179,7 +179,7 @@ async def test_defaults_on_every_open(user: User, db, ana):
         assert _el(user, "quote-discount_percent").value == "0"
         assert _el(user, "quote-unit_price").value == ""
         assert not _el(user, "quote-unit_price").visible
-        assert _row(user, "total") == ("Total", "$ 1.977")
+        assert _row(user, "total") == ("Total", "$ 2.000")
 
     assert_defaults()
     _type(user, "client_name", "Ana")
@@ -216,17 +216,17 @@ async def test_preview_rows(user: User, db, ana):
     _type(user, "discount_percent", "10")
     assert [_row(user, k) for k in ("quantity", "unit_price", "subtotal", "discount", "total")] == [
         ("Cantidad", "4"),
-        ("Precio unitario", "$ 1.977"),
-        ("Subtotal", "$ 7.908"),
-        ("Descuento (10 %)", "−$ 790"),
-        ("Total", "$ 7.118"),
+        ("Precio unitario", "$ 2.000"),
+        ("Subtotal", "$ 8.000"),
+        ("Descuento (10 %)", "−$ 800"),
+        ("Total", "$ 7.200"),
     ]
-    assert compute_quote(1977, 4, 10).total == 7118  # the same function the PDF uses
+    assert compute_quote(2000, 4, 10).total == 7200  # the same function the PDF uses
     assert "text-weight-bold" in _el(user, "quote-row-total").classes
     _type(user, "discount_percent", "0")
     assert _row(user, "discount") is None
     _tier(user, "2x")
-    assert _row(user, "total") == ("Total", "$ 5.272")
+    assert _row(user, "total") == ("Total", "$ 5.600")
 
 
 @pytest.mark.parametrize(
@@ -243,10 +243,10 @@ async def test_preview_invalid_inputs(user: User, db, ana, field, text):
     if field == "quantity":
         assert _row(user, "quantity") == ("Cantidad", "—")
         assert _row(user, "subtotal") == ("Subtotal", "—")
-        assert _row(user, "unit_price") == ("Precio unitario", "$ 1.977")
+        assert _row(user, "unit_price") == ("Precio unitario", "$ 2.000")
     else:
         assert _row(user, "discount") == ("Descuento", "—")
-        assert _row(user, "subtotal") == ("Subtotal", "$ 1.977")
+        assert _row(user, "subtotal") == ("Subtotal", "$ 2.000")
 
 
 async def test_preview_empty_discount_and_custom_price(user: User, db, ana):
@@ -290,7 +290,7 @@ async def test_custom_price_left_behind_is_not_sent(user: User, db, ana, downloa
     _download(user)
     await _notified(user, messages.QUOTE_DOWNLOADED)
     ((content, _),) = downloads
-    assert "$ 1.977" in _pdf_text(content)
+    assert "$ 2.000" in _pdf_text(content)
     assert messages.UNIT_PRICE_NOT_ALLOWED not in user.notify.messages
 
 
@@ -518,7 +518,7 @@ def _e4(db) -> PrintJob:
         "status": "OK",
     }
     job = job_service.create_job(db, PrintJobCreate(**data))
-    assert job.price_3x == 2777
+    assert job.price_3x == 2800
     return job
 
 
@@ -590,13 +590,13 @@ async def test_notes_and_supplies_preview_and_request(user: User, db, ana, downl
     _check(user, "quote-include-supplies", True)
     _check(user, "quote-supply-0", False)
     assert _row(user, "supplies") == ("Insumos utilizados", "Caja")
-    assert _row(user, "total") == ("Total", "$ 9.998")  # prices unchanged
+    assert _row(user, "total") == ("Total", "$ 10.080")  # prices unchanged
     _download(user)
     await _notified(user, messages.QUOTE_DOWNLOADED)
     assert (requests[-1].notes, requests[-1].supply_line_ids) == ("Entrega en 5 días", [caja_id])
     text = _pdf_text(downloads[-1][0])
     assert "Notas" in text and "Entrega en 5 días" in text
-    assert "• Caja" in text and "Imán" not in text and "Total $ 9.998" in text
+    assert "• Caja" in text and "Imán" not in text and "Total $ 10.080" in text
 
     # Unchecking Incluir insumos hides both checkboxes and the row, and sends [].
     _check(user, "quote-include-supplies", False)

@@ -1,6 +1,6 @@
 """`/catalogs` under the `User` fixture (spec §5 `/catalogs`, §7 *UI tests*).
 
-AC-CAT-01 (table part), 02, 10, 11, 15, 17, 20-29; AC-PRS-02 (catalog part),
+AC-CAT-01 (table part), 02, 10, 11, 15, 17, 20-29, 39, 40; AC-PRS-02 (catalog part),
 04, 07; AC-ERR-02; AC-AUTH-16.
 
 Rows are plain elements: each row is a `display: contents` wrapper marked
@@ -29,9 +29,17 @@ pytestmark = pytest.mark.asyncio
 RETRIES = 50
 
 
-def _printer(db, name="Prusa MK4", watts=150, wear=100, active=True) -> Printer:
+def _printer(
+    db, name="Prusa MK4", watts=150, wear=100, active=True, spare=None, life=5000
+) -> Printer:
+    """A printer; "wear `w`" means spare parts `w × 5000` and useful life `5000` h (D30)."""
     printer = Printer(
-        name=name, power_watts=watts, wear_cost_per_hour=wear, is_active=active, created_at=clock.now()
+        name=name,
+        power_watts=watts,
+        spare_parts_cost=wear * 5000 if spare is None else spare,
+        useful_life_hours=life,
+        is_active=active,
+        created_at=clock.now(),
     )
     db.add(printer)
     db.commit()
@@ -157,12 +165,15 @@ async def test_tables_headers_cells_and_order(user: User, db, ana):
     _filament(db, "PLA", "Negro", "Grilon3", 20000)
     _filament(db, "ABS", "Rojo", "Printalot", 1500, active=False)
     await _open_catalogs(user)
-    for header in ("Nombre", "Potencia", "Desgaste", "Estado", "Acciones", "Material", "Color", "Marca", "Precio"):
+    for header in (
+        "Nombre", "Potencia", "Repuestos", "Vida útil", "Desgaste", "Estado", "Acciones",
+        "Material", "Color", "Marca", "Precio",
+    ):
         await user.should_see(kind=ui.label, content=header)
     assert _rows(user, "printer") == [
-        ["Ánade", "200 W", "$ 0/h", "activo", "Editar", "Desactivar"],
-        ["zeta", "1.500 W", "$ 100/h", "activo", "Editar", "Desactivar"],
-        ["Alfa", "150 W", "$ 2.500/h", "inactivo", "Editar", "Reactivar"],
+        ["Ánade", "200 W", "$ 0", "5.000 h", "$ 0/h", "activo", "Editar", "Desactivar"],
+        ["zeta", "1.500 W", "$ 500.000", "5.000 h", "$ 100/h", "activo", "Editar", "Desactivar"],
+        ["Alfa", "150 W", "$ 12.500.000", "5.000 h", "$ 2.500/h", "inactivo", "Editar", "Reactivar"],
     ]
     assert _rows(user, "filament") == [
         ["PLA", "Negro", "Grilon3", "$ 20.000/kg", "activo", "Editar", "Desactivar"],
@@ -178,15 +189,19 @@ async def test_create_printer_with_es_ar_values(user: User, db, ana):
     await user.should_see(kind=ui.label, content=messages.NEW_PRINTER)
     _type(user, "printer", "name", "Bambu Lab A1")
     _type(user, "printer", "power_watts", "1.500")
-    _type(user, "printer", "wear_cost_per_hour", "100")
+    _type(user, "printer", "spare_parts_cost", "500.000")
     await user.should_see("= 1.500 W")
-    await user.should_see("= $ 100")
+    await user.should_see("= $ 500.000")
+    await user.should_see("= 5.000 h")
+    await user.should_see("Desgaste: $ 100 por hora.")
     user.find(marker="printer-save").click()
     await _should_notify(user, messages.PRINTER_SAVED)
     assert not _dialog_open(user, "printer")
     (printer,) = _printers(db, active_only=True)
-    assert (printer.name, printer.power_watts, printer.wear_cost_per_hour) == ("Bambu Lab A1", 1500, 100)
-    assert _rows(user, "printer") == [["Bambu Lab A1", "1.500 W", "$ 100/h", "activo", "Editar", "Desactivar"]]
+    assert (printer.name, printer.power_watts, printer.spare_parts_cost, printer.useful_life_hours) == (
+        "Bambu Lab A1", 1500, 500000, 5000
+    )
+    assert _rows(user, "printer") == [["Bambu Lab A1", "1.500 W", "$ 500.000", "5.000 h", "$ 100/h", "activo", "Editar", "Desactivar"]]
 
 
 async def test_create_printer_ac_cat_01(user: User, db, ana):
@@ -195,10 +210,10 @@ async def test_create_printer_ac_cat_01(user: User, db, ana):
     user.find(marker="printer-new").click()
     _type(user, "printer", "name", "Bambu Lab A1")
     _type(user, "printer", "power_watts", "150")
-    _type(user, "printer", "wear_cost_per_hour", "100")
+    _type(user, "printer", "spare_parts_cost", "500.000")
     user.find(marker="printer-save").click()
     await _should_notify(user, messages.PRINTER_SAVED)
-    assert _rows(user, "printer") == [["Bambu Lab A1", "150 W", "$ 100/h", "activo", "Editar", "Desactivar"]]
+    assert _rows(user, "printer") == [["Bambu Lab A1", "150 W", "$ 500.000", "5.000 h", "$ 100/h", "activo", "Editar", "Desactivar"]]
     assert [p.name for p in _printers(db, active_only=True)] == ["Bambu Lab A1"]
 
 
@@ -208,12 +223,12 @@ async def test_create_printer_at_maximum_power(user: User, db, ana):
     user.find(marker="printer-new").click()
     _type(user, "printer", "name", "Industrial")
     _type(user, "printer", "power_watts", "10.000")
-    _type(user, "printer", "wear_cost_per_hour", "100")
+    _type(user, "printer", "spare_parts_cost", "500.000")
     await user.should_see("= 10.000 W")
     user.find(marker="printer-save").click()
     await _should_notify(user, messages.PRINTER_SAVED)
     assert [p.power_watts for p in _printers(db, active_only=True)] == [10000]
-    assert _rows(user, "printer") == [["Industrial", "10.000 W", "$ 100/h", "activo", "Editar", "Desactivar"]]
+    assert _rows(user, "printer") == [["Industrial", "10.000 W", "$ 500.000", "5.000 h", "$ 100/h", "activo", "Editar", "Desactivar"]]
 
 
 async def test_create_filament_price_with_thousands(user: User, db, ana):
@@ -252,12 +267,12 @@ async def test_inline_errors_all_at_once(user: User, db, ana):
     user.find(marker="printer-new").click()
     _type(user, "printer", "name", "   ")
     _type(user, "printer", "power_watts", "-5")
-    _type(user, "printer", "wear_cost_per_hour", "27.3")
+    _type(user, "printer", "spare_parts_cost", "27.3")
     user.find(marker="printer-save").click()
     await user.should_see(messages.REQUIRED)
     assert _error(user, "printer", "name") == "Completá este campo."
     assert _error(user, "printer", "power_watts") == "Tiene que ser al menos 1."
-    assert _error(user, "printer", "wear_cost_per_hour") == messages.DECIMAL_COMMA
+    assert _error(user, "printer", "spare_parts_cost") == messages.DECIMAL_COMMA
     assert _dialog_open(user, "printer")
     assert _value(user, "printer", "name") == "   "
     assert _printers(db) == []
@@ -265,11 +280,11 @@ async def test_inline_errors_all_at_once(user: User, db, ana):
 
     _type(user, "printer", "name", "Ender 3")
     _type(user, "printer", "power_watts", "10001")
-    _type(user, "printer", "wear_cost_per_hour", "100")
+    _type(user, "printer", "spare_parts_cost", "500.000")
     user.find(marker="printer-save").click()
     await user.should_see("El máximo es 10.000 W.")
     assert _error(user, "printer", "name") is None
-    assert _error(user, "printer", "wear_cost_per_hour") is None
+    assert _error(user, "printer", "spare_parts_cost") is None
     assert _printers(db) == []
 
 
@@ -280,7 +295,7 @@ async def test_empty_number_is_a_parse_error(user: User, db, ana):
     user.find(marker="printer-save").click()
     await user.should_see(messages.INVALID_NUMBER)
     assert _error(user, "printer", "power_watts") == messages.INVALID_NUMBER
-    assert _error(user, "printer", "wear_cost_per_hour") == messages.INVALID_NUMBER
+    assert _error(user, "printer", "spare_parts_cost") == messages.INVALID_NUMBER
     assert _error(user, "printer", "name") is None
 
 
@@ -299,9 +314,10 @@ async def test_cancel_writes_nothing_and_reopens_empty(user: User, db, ana):
 
     user.find(marker="printer-new").click()
     assert _dialog_open(user, "printer")
-    for field in ("name", "power_watts", "wear_cost_per_hour"):
+    for field in ("name", "power_watts", "spare_parts_cost"):
         assert _value(user, "printer", field) == ""
         assert _error(user, "printer", field) is None
+    assert _value(user, "printer", "useful_life_hours") == "5.000"  # D30: the opening text
 
 
 async def test_edit_opens_with_stored_values_and_no_change_is_a_no_op(user: User, db, ana):
@@ -311,7 +327,8 @@ async def test_edit_opens_with_stored_values_and_no_change_is_a_no_op(user: User
     await user.should_see(kind=ui.label, content=messages.EDIT_PRINTER)
     assert _value(user, "printer", "name") == "Prusa"
     assert _value(user, "printer", "power_watts") == "1.500"
-    assert _value(user, "printer", "wear_cost_per_hour") == "20.000"
+    assert _value(user, "printer", "spare_parts_cost") == "100.000.000"
+    assert _value(user, "printer", "useful_life_hours") == "5.000"
     assert not _save_enabled(user, "printer")  # D20
     user.find(marker="printer-save").click()  # ignored: the button is disabled
     await asyncio.sleep(0.1)
@@ -398,12 +415,12 @@ async def test_edit_inactive_printer_keeps_it_inactive(user: User, db, ana):
     inactive = _printer(db, "Apagada", wear=100, active=False)
     await _open_catalogs(user)
     user.find(marker=f"printer-{inactive.id}-edit").click()
-    _type(user, "printer", "wear_cost_per_hour", "250")
+    _type(user, "printer", "spare_parts_cost", "1.250.000")
     user.find(marker="printer-save").click()
     await _should_notify(user, messages.PRINTER_SAVED)
-    assert _rows(user, "printer")[-1] == ["Apagada", "150 W", "$ 250/h", "inactivo", "Editar", "Reactivar"]
+    assert _rows(user, "printer")[-1] == ["Apagada", "150 W", "$ 1.250.000", "5.000 h", "$ 250/h", "inactivo", "Editar", "Reactivar"]
     stored = [p for p in _printers(db) if p.id == inactive.id][0]
-    assert (stored.is_active, stored.wear_cost_per_hour) == (False, 250)
+    assert (stored.is_active, stored.spare_parts_cost) == (False, 1250000)
 
 
 async def test_deactivating_a_stale_row_still_notifies(user: User, db, ana):
@@ -451,7 +468,7 @@ async def test_unexpected_error_keeps_modal_open(user: User, db, ana, monkeypatc
     user.find(marker="printer-new").click()
     _type(user, "printer", "name", "Ender 3")
     _type(user, "printer", "power_watts", "200")
-    _type(user, "printer", "wear_cost_per_hour", "50")
+    _type(user, "printer", "spare_parts_cost", "250.000")
     user.find(marker="printer-save").click()
     await _should_notify(user, messages.UNEXPECTED_ERROR)
     assert _dialog_open(user, "printer")
@@ -628,7 +645,7 @@ async def test_saving_never_asks(user: User, db, ana):
     user.find(marker="printer-new").click()
     _type(user, "printer", "name", "Ender 3")
     _type(user, "printer", "power_watts", "200")
-    _type(user, "printer", "wear_cost_per_hour", "50")
+    _type(user, "printer", "spare_parts_cost", "250.000")
     user.find(marker="printer-save").click()
     await _should_notify(user, messages.PRINTER_SAVED)
     await _wait_closed(user, "printer")
@@ -689,7 +706,7 @@ async def test_discarding_works_with_an_expired_session(user: User, db, ana, mon
 async def test_edit_save_follows_changes_and_create_is_enabled(user: User, db, ana, key):
     item = _printer(db, "Prusa", 1500, 20000) if key == "printer" else _filament(db)
     fields = (
-        ("name", "power_watts", "wear_cost_per_hour")
+        ("name", "power_watts", "spare_parts_cost", "useful_life_hours")
         if key == "printer"
         else ("material", "color", "brand", "price_per_kg")
     )
@@ -812,3 +829,65 @@ async def test_reopening_resets_the_save_button(user: User, db, ana):
     await _should_notify(user, messages.NOT_FOUND)
     await _wait_closed(user, "printer")
     await check_reopen()
+
+
+# --- Spare parts, useful life and wear (D30): AC-CAT-39, AC-CAT-40 ---
+
+
+def _label_text(user: User, marker: str) -> str:
+    (label,) = user.find(marker=marker).elements
+    return label.text
+
+
+async def test_new_printer_useful_life_helpers_and_wear_hint(user: User, db, ana):  # AC-CAT-39
+    await _open_catalogs(user)
+    user.find(marker="printer-new").click()
+    await user.should_see(kind=ui.label, content=messages.NEW_PRINTER)
+    assert _value(user, "printer", "useful_life_hours") == "5.000"
+    assert _label_text(user, "printer-useful_life_hours-helper") == "= 5.000 h"
+    assert _label_text(user, "printer-hint") == ""  # no spare-parts price yet
+    _shake(user, "printer")  # Esc with nothing typed: the opening `5.000` is no change
+    assert not _dialog_open(user, "printer")
+    assert not _confirm_open(user, "printer")
+
+    user.find(marker="printer-new").click()
+    _type(user, "printer", "spare_parts_cost", "300.000")
+    assert _label_text(user, "printer-spare_parts_cost-helper") == "= $ 300.000"
+    await user.should_see("Desgaste: $ 60 por hora.")
+    _type(user, "printer", "useful_life_hours", "0")
+    assert _label_text(user, "printer-hint") == ""  # hidden while `L` is not valid
+    _type(user, "printer", "useful_life_hours", "5.000")
+    assert _label_text(user, "printer-hint") == "Desgaste: $ 60 por hora."
+    _shake(user, "printer")  # Esc with a change asks first (D17)
+    assert _dialog_open(user, "printer")
+    assert _confirm_open(user, "printer")
+    await user.should_see(messages.DISCARD_TITLE)
+    user.find(marker="printer-discard-discard").click()
+    assert not _dialog_open(user, "printer")
+    assert _printers(db) == []
+
+
+async def test_printer_table_spare_parts_life_and_wear(user: User, db, ana):  # AC-CAT-40
+    _printer(db, "A", spare=500000, life=5000)
+    _printer(db, "B", spare=100000, life=3000)
+    await _open_catalogs(user)
+    for header in (messages.HEADER_SPARE_PARTS, messages.HEADER_USEFUL_LIFE, messages.HEADER_WEAR):
+        await user.should_see(kind=ui.label, content=header)
+    assert _rows(user, "printer") == [
+        ["A", "150 W", "$ 500.000", "5.000 h", "$ 100/h", "activo", "Editar", "Desactivar"],
+        ["B", "150 W", "$ 100.000", "3.000 h", "$ 34/h", "activo", "Editar", "Desactivar"],
+    ]
+
+
+async def test_edit_printer_useful_life_saves(user: User, db, ana):  # D30
+    printer = _printer(db, "Prusa", spare=500000, life=5000)
+    await _open_catalogs(user)
+    user.find(marker=f"printer-{printer.id}-edit").click()
+    assert _label_text(user, "printer-hint") == "Desgaste: $ 100 por hora."
+    _type(user, "printer", "useful_life_hours", "2.500")
+    assert _label_text(user, "printer-hint") == "Desgaste: $ 200 por hora."
+    user.find(marker="printer-save").click()
+    await _should_notify(user, messages.PRINTER_SAVED)
+    (stored,) = _printers(db)
+    assert (stored.spare_parts_cost, stored.useful_life_hours) == (500000, 2500)
+    assert _row(user, "printer", printer.id)[2:5] == ["$ 500.000", "2.500 h", "$ 200/h"]

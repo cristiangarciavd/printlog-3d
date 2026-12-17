@@ -32,7 +32,7 @@ COSTS = ("production_cost", "price_2x", "price_3x", "price_4x")
 
 def _catalogs(db) -> tuple[Printer, Filament]:
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=20000)
@@ -41,7 +41,7 @@ def _catalogs(db) -> tuple[Printer, Filament]:
 
 
 def _create(db, printer, filament, **overrides) -> PrintJob:
-    """The official example job (§4.3: `659` / `1318` / `1977` / `2636`)."""
+    """The official example job (§4.3: `659` / `1400` / `2000` / `2700` / `3300` at margin 0)."""
     data = {
         "part_name": "Engranaje",
         "printer_id": printer.id,
@@ -115,7 +115,7 @@ async def _closed(user: User) -> None:
 async def test_official_example_recalculated(user: User, db, ana):
     printer, filament = _catalogs(db)
     job = _create(db, printer, filament)
-    assert _costs(db)[job.id] == (659, 1318, 1977, 2636)
+    assert _costs(db)[job.id] == (659, 1400, 2000, 2700)
     _raise_price(db, filament)
     await _open(user)
     assert format_ars(659) in _row_texts(user, job.id)
@@ -126,9 +126,9 @@ async def test_official_example_recalculated(user: User, db, ana):
     await _notified(user, "Se recalculó 1 trabajo.")
     assert not _confirm_open(user)
     # 27.2 g at $ 30.000/kg = 816; + 21 + 93.33 = 930.33 -> 931
-    assert _costs(db)[job.id] == (931, 1862, 2793, 3724)
+    assert _costs(db)[job.id] == (931, 1900, 2800, 3800)
     texts = _row_texts(user, job.id)
-    for value in (931, 1862, 2793, 3724):
+    for value in (931, 1900, 2800, 3800):
         assert format_ars(value) in texts
     assert format_ars(659) not in texts
 
