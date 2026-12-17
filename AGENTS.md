@@ -27,6 +27,7 @@ Checked against the installed 3.19.0 in M1.1c; 2.x names differ.
 - `User` test traps: `.click()` on a disabled button does nothing (no handler runs); `InFlightGuard` re-enables its button in `finally`, so a modal must re-sync **Guardar** (D20) after a guarded call; a `ui.select` placeholder shows only with `display-value` and `stack-label` set
 - `.mark("job-grams-1")` **replaces** the element's markers in 3.19: when rows are removed and the rest re-indexed, call it again on every row (`ui/job_modal.py`)
 - `User` race trap: after a redirect (`ui.navigate.to`), `should_see` the new page's content before `.click()`; `tests/helpers.log_in` already does (#113)
+- `User` tests share NiceGUI globals (`Slot.stacks`) with any other NiceGUI loop: never keep a `TestClient` open into `tests/ui` (its portal loop's `Slot.prune_stacks` empties the tests' slot stacks); `client` is package-scoped in `tests/integration/`, and the `user` fixture fails if another loop runs (#118)
 - `User` tests: the `user` fixture of `tests/ui/conftest.py` (built on `nicegui.testing.user_simulation.user_simulation()`); `await user.open(path)`, `await user.should_see(text)`, `await user.should_not_see(text)`, `user.find(text_or_element_type).click()`, `user.find(ui.upload).elements`, `await upload.handle_uploads([SmallFileUpload(name, content_type, data)])` (from `nicegui.elements.upload_files`), `await user.download.next()` -> `httpx.Response`
 
 # Documents

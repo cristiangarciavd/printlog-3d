@@ -11,7 +11,6 @@ os.environ["SECRET_KEY"] = "test-secret-key-0123456789abcdefghij"
 os.environ["STORAGE_SECRET"] = "test-storage-secret-0123456789abcdef"
 
 import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
@@ -53,11 +52,3 @@ def db(engine):
         yield session
     Base.metadata.drop_all(engine)
 
-
-@pytest.fixture(scope="session")
-def client():
-    """One `TestClient` on the module-level app, entered once (NiceGUI starts once)."""
-    from printlog.main import app
-
-    with TestClient(app) as test_client:
-        yield test_client

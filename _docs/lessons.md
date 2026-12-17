@@ -103,14 +103,27 @@
 - **Re-check on upgrade:** both behaviours are version-specific; the
   AC-LOG-04 / -05 tests fail if either changes.
 
-## Click right after a login redirect (#113, 2026-12-16)
+## Slot stack emptied in the first UI test (#113, #118, 2026-12-17)
 
-- **Symptom:** `test_header_links_to_account` failed once on CI with "slot
-  stack is empty"; a rerun passed. `test_page_layout_and_empty_catalogs` had
-  the same one-off failure earlier.
-- **Cause:** `login.py` ends with `ui.navigate.to("/")`, which the `User`
-  simulation completes in the background. A click right after the header
-  showed up could run while the redirect was still settling.
-- **Fix:** `tests/helpers.log_in` now also waits for the home content
-  (`NEW_JOB`). After any navigation, wait for the target page's own content
-  before `.click()`.
+- **Symptom:** the first `User` test of a full run (`test_header_links_to_account`,
+  once `test_page_layout_and_empty_catalogs`) failed now and then on CI with
+  "slot stack is empty" from `ui.navigate.to` in `login.py`, so `Salir` never
+  showed; a rerun passed. Running the test alone never failed (100/100).
+- **Wrong first fix (#113):** blamed a click racing the login redirect and made
+  `tests/helpers.log_in` also wait for `NEW_JOB`. It did not touch the cause.
+- **Cause (#118):** the session-scoped `client` fixture kept a `TestClient` open
+  until the end of the run. Entering it starts NiceGUI on its own event loop in
+  an `asyncio-portal` thread, whose app timers kept running into `tests/ui`.
+  Every 10 s its `Slot.prune_stacks` deletes every entry of the global
+  `Slot.stacks` whose task is not on *its* loop, i.e. all the `User` test's.
+  When the tick fell while `login.submit` awaited argon2 in `run.io_bound`, the
+  handler came back with no slot. The first `User` test stops the app, which
+  ends the leaked timer, so only that test was exposed.
+- **Fix:** `client` is package-scoped in `tests/integration/conftest.py`
+  (`tests/integration/__init__.py` makes it a package; without it pytest 9
+  tears the fixture down only at session end), so the `TestClient` closes
+  before `tests/ui`. The `user` fixture fails fast if another NiceGUI loop is
+  still running. Not an app bug: production runs one loop.
+- **Rule:** never leave a `TestClient` (or anything that starts NiceGUI's
+  lifespan) open past its package. A flake only in a full run, never alone,
+  points at state leaked from earlier tests: compare the test order on CI.
