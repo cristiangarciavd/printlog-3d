@@ -4,9 +4,10 @@ A local web app for a solo 3D-print seller: log each print job against
 printer and filament catalogs, see what it really cost, get suggested
 prices, and turn a job into a quote PDF in ARS.
 
-Official example (spec §4.3): a job with a production cost of `$ 659`
-gets suggested prices of `$ 1.318 / $ 1.977 / $ 2.636`, and its quote PDF
-totals `$ 7.118`.
+Official example (spec §4.3): a job with a production cost of `$ 758`
+(filament, energy and printer wear, plus the 15 % error margin) gets
+suggested prices of `$ 1.600 / $ 2.300 / $ 3.100 / $ 3.800`, and a quote
+of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
 
 ## Features (MVP)
 
