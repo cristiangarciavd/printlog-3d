@@ -1,4 +1,6 @@
-"""The `/catalogs` page: printers, filaments and supplies (spec §5 `/catalogs`, §3.2; D27).
+"""The `/catalogs` page, *Catálogos y variables*: the Variables section
+(`ui/variables_section.py`), then printers, filaments and supplies
+(spec §5 `/catalogs`, §3.2; D27, D30).
 
 One section per catalog, each with a table and one modal for create and
 edit. Tables are built from plain elements (a CSS grid, one `display:
@@ -60,6 +62,7 @@ from printlog.ui.parsing import (
     parse_int,
     watts_helper,
 )
+from printlog.ui.variables_section import VariablesSection
 
 logger = logging.getLogger(__name__)
 
@@ -559,7 +562,8 @@ class CatalogSection:
 def catalogs_page() -> None:
     layout.header()
     with ui.column().classes("w-full max-w-screen-xl mx-auto q-pa-md gap-4"):
-        ui.label(messages.CATALOGS_TITLE).classes("text-h5")
+        ui.label(messages.CATALOGS_AND_VARIABLES).classes("text-h5")
+        VariablesSection()
         ui.label(messages.CATALOGS_HINT).classes("text-grey-8")
         for catalog in CATALOGS:
             CatalogSection(catalog)
