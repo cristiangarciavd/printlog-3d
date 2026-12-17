@@ -4,7 +4,7 @@ import pytest
 
 from printlog.ui import column_prefs as cp
 
-HIDEABLE = ["date", "printer", "filament", "grams", "duration", "status", "supplies", "cost", "x2", "x3", "x4"]
+HIDEABLE = ["date", "printer", "filament", "grams", "duration", "status", "supplies", "cost", "x2", "x3", "x4", "x5"]
 
 
 def test_columns():
@@ -17,14 +17,15 @@ def test_columns():
         "x2",
         "x3",
         "x4",
+        "x5",
         "actions",
     ]
     assert [c.key for c in cp.HIDEABLE] == HIDEABLE
     assert [c.header for c in cp.HIDEABLE] == [
-        "Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos", "Costo", "2x", "3x", "4x"
+        "Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos", "Costo", "2x", "3x", "4x", "5x"
     ]
     numeric = {c.key for c in cp.COLUMNS if c.numeric}
-    assert numeric == {"grams", "duration", "supplies", "cost", "x2", "x3", "x4"}
+    assert numeric == {"grams", "duration", "supplies", "cost", "x2", "x3", "x4", "x5"}
 
 
 def _track(key: str, track: str) -> str:
@@ -49,6 +50,7 @@ def test_full_grid_template():
             _track("x2", "auto"),
             _track("x3", "auto"),
             _track("x4", "auto"),
+            _track("x5", "auto"),
             "auto",
         ]
     )
@@ -69,7 +71,7 @@ def test_resizable_columns():
 
 def test_grid_template_with_widths():
     """#76: stored widths replace the default track; clamped; others keep the default."""
-    columns = cp.visible_columns(["date", "grams", "duration", "status", "supplies", "cost", "x2", "x3", "x4"])
+    columns = cp.visible_columns(["date", "grams", "duration", "status", "supplies", "cost", "x2", "x3", "x4", "x5"])
     widths = {"part": 250.4, "printer": 10, "filament": 9999, "actions": 300, "date": 120}
     assert cp.grid_template(columns, widths) == " ".join(
         [
@@ -101,11 +103,13 @@ def test_grid_template_with_widths():
         ({"widths": {"part": 200, "x2": 70.6}}, {"part": 200, "x2": 71}),
         ({"widths": {"part": 5, "filament": 601, "date": 1e9}}, {"part": 80, "filament": 600, "date": 600}),
         (
-            {"widths": {"image": 100, "actions": 100, "bogus": 100, "x3": "90", "x4": None}},
+            {"widths": {"image": 100, "actions": 100, "bogus": 100, "x3": "90", "x4": None, "x5": "70"}},
             {},
         ),
         ({"widths": {"part": -1, "printer": 0, "x2": True, "x3": float("nan")}}, {}),
         ({"widths": {"x3": float("inf")}}, {}),
+        ({"widths": {"x5": 10, "x4": 90}}, {"x5": 40, "x4": 90}),  # AC-DSH-72
+        ({"widths": {"x5": 9999}}, {"x5": 600}),
     ],
 )
 def test_stored_widths(entry, widths):
@@ -177,9 +181,20 @@ def test_visible_columns_keep_order_and_fixed_columns():
         "cost",
         "x3",
         "x4",
+        "x5",
         "actions",
     ]
     assert [c.key for c in cp.visible_columns(HIDEABLE)] == ["image", "part", "actions"]
+
+
+def test_entry_from_before_5x():
+    """AC-DSH-71: an entry stored before `5x` existed keeps its choices and shows `5x`."""
+    entry = {"hidden": ["x2"], "widths": {"x4": 90}}
+    hidden = cp.hidden_columns(entry)
+    assert hidden == {"x2"}
+    assert [c.key for c in cp.visible_columns(hidden)][-3:] == ["x4", "x5", "actions"]
+    assert cp.stored_widths(entry) == {"x4": 90}
+    assert cp.RESIZABLE["x5"].width_var == "--jl-w-x5"
 
 
 def test_updated_entry():

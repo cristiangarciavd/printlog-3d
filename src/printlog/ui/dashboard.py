@@ -113,7 +113,7 @@ ALL = "ALL"
 FILTER_OPTIONS = {ALL: messages.FILTER_ALL, "OK": "OK", "FAILED": "FAILED"}
 
 NO_PRICE = "—"
-"""`2x` / `3x` / `4x` cell of a `FAILED` job; `Insumos` cell of a job without supply lines."""
+"""`2x` to `5x` cell of a `FAILED` job; `Insumos` cell of a job without supply lines."""
 
 _PLACEHOLDER_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">'
@@ -413,7 +413,7 @@ class Dashboard:
             "max-w-md"
         ):
             self.recalculate_heading = ui.label().classes("text-h6").mark("recalculate-title")
-            ui.label(messages.RECALCULATE_TEXT)
+            ui.label(messages.RECALCULATE_TEXT).mark("recalculate-text")
             with ui.row().classes("w-full justify-end"):
                 ui.button(messages.CANCEL, on_click=self.recalculate_dialog.close).props(
                     "flat"
@@ -785,8 +785,8 @@ class Dashboard:
                 ui.label(NO_PRICE).classes(_NUMBER)
             case "cost":
                 ui.label(format_ars(job.total_cost)).classes(_NUMBER)
-            case "x2" | "x3" | "x4":
-                price = {"x2": job.price_2x, "x3": job.price_3x, "x4": job.price_4x}[column]
+            case "x2" | "x3" | "x4" | "x5":
+                price = getattr(job, f"price_{column[1:]}x")
                 text = NO_PRICE if failed or price is None else format_ars(price)
                 ui.label(text).classes(_NUMBER)
             case "actions":

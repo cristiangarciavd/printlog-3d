@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 CUSTOM: Tier = "custom"
 DEFAULT_TIER: Tier = "3x"
-PRICE_TIERS: tuple[Tier, ...] = ("2x", "3x", "4x")
+PRICE_TIERS: tuple[Tier, ...] = ("2x", "3x", "4x", "5x")
 DEFAULT_QUANTITY = "1"
 DEFAULT_DISCOUNT = "0"
 MINUS = "−"
@@ -90,7 +90,12 @@ class QuoteJob:
             id=job.id,
             part_name=job.part_name,
             filament_label=material_types(job.filament_lines),
-            prices={"2x": job.price_2x, "3x": job.price_3x, "4x": job.price_4x},
+            prices={
+                "2x": job.price_2x,
+                "3x": job.price_3x,
+                "4x": job.price_4x,
+                "5x": job.price_5x,
+            },
             supplies=tuple((line.id, line.name_snapshot) for line in job.supply_lines),
         )
 
@@ -215,7 +220,7 @@ def preview_rows(job: QuoteJob, form: QuoteForm) -> dict[str, PreviewRow]:
 
 
 def tier_options(job: QuoteJob) -> dict[str, str]:
-    """Tier button labels: `2x $ 1.600`, `3x $ 2.300`, `4x $ 3.100`, `Otro precio`."""
+    """Tier button labels: `2x $ 1.600` to `5x $ 3.300` (`—` when unset), then `Otro precio`."""
     options: dict[str, str] = {}
     for tier in PRICE_TIERS:
         price = job.prices.get(tier)

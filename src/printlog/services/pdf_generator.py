@@ -114,7 +114,7 @@ def generate_quote_pdf(db: Session, job_id: int, request: QuoteRequest) -> Quote
 
     Raises `NotFoundError` (no such job), `DomainError(FAILED_JOB_QUOTE)` (the
     job is `FAILED`, any tier) and `DomainError(ZERO_UNIT_PRICE)` (the resolved
-    unit price is `0`), in that order. Tiers `2x`/`3x`/`4x` use the job's stored
+    unit price is `0`), in that order. Tiers `2x`-`5x` use the job's stored
     price; only `custom` uses `request.unit_price`. The job is never modified.
     """
     job = get_job(db, job_id)

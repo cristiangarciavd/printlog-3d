@@ -104,6 +104,7 @@ def _job(printer: Printer, filament: Filament, lines=None, **values) -> PrintJob
         "price_2x": None if failed else 1000,
         "price_3x": None if failed else 1500,
         "price_4x": None if failed else 2000,
+        "price_5x": None if failed else 2500,
         "supplies_cost": 0,
         "labour_cost": 0,
         "created_at": clock.now(),
@@ -111,7 +112,8 @@ def _job(printer: Printer, filament: Filament, lines=None, **values) -> PrintJob
     }
     job_values = defaults | values
     job_values.setdefault(
-        "total_cost", job_values["production_cost"] + job_values["supplies_cost"]
+        "total_cost",
+        job_values["production_cost"] + job_values["supplies_cost"] + job_values["labour_cost"],
     )
     job = PrintJob(**job_values)
     job.filament_lines = lines if lines is not None else [_line(filament, **line_values)]
@@ -320,9 +322,9 @@ async def test_failed_row_prices(user: User, db, ana):
     await _open(user)
     failed_row = _row(user, failed.id)
     assert "$ 750" in failed_row
-    assert failed_row.count("—") == 4  # the three tiers and `Insumos` (no supply line, D27)
+    assert failed_row.count("—") == 5  # the four tiers and `Insumos` (no supply line, D27)
     ok_row = _row(user, ok.id)
-    assert ["$ 500", "$ 1.000", "$ 1.500", "$ 2.000"] == [t for t in ok_row if t.startswith("$")]
+    assert ["$ 500", "$ 1.000", "$ 1.500", "$ 2.000", "$ 2.500"] == [t for t in ok_row if t.startswith("$")]
     assert not _one(user, f"job-{failed.id}-quote").enabled
     assert _one(user, f"job-{ok.id}-quote").enabled
     assert dashboard.quote_enabled(ok) and not dashboard.quote_enabled(failed)
@@ -429,9 +431,10 @@ HEADERS = [
     "2x",
     "3x",
     "4x",
+    "5x",
     "Acciones",
 ]
-NUMERIC = {"Gramos", "Duración", "Insumos", "Costo", "2x", "3x", "4x"}
+NUMERIC = {"Gramos", "Duración", "Insumos", "Costo", "2x", "3x", "4x", "5x"}
 # Cell index (0 = thumbnail) of each column, as in `HEADERS` + 1.
 COLUMN = {name: i + 1 for i, name in enumerate(HEADERS)}
 OUT_OF_FLOW = ("sr-only", "absolute", "fixed")
@@ -466,13 +469,13 @@ def _wraps_anywhere(element: ui.element) -> bool:
 
 
 async def test_headers(user: User, db, ana):
-    """AC-DSH-24: 14 in-flow header cells; the thumbnail's is empty with sr-only `Imagen`."""
+    """AC-DSH-24: 15 in-flow header cells; the thumbnail's is empty with sr-only `Imagen`."""
     printer, filament = _catalogs(db)
     _seed(db, _job(printer, filament))
 
     await _open(user)
     header = _header_cells(user)
-    assert len(header) == 14
+    assert len(header) == 15
     assert all(_in_flow(cell) for cell in header)
     assert [cell.text for cell in header[1:]] == HEADERS
     image = header[0]
@@ -483,7 +486,7 @@ async def test_headers(user: User, db, ana):
 
 
 async def test_rows_line_up_with_headers(user: User, db, ana):
-    """AC-DSH-25: 14 cells per row wrapper, the thumbnail first, one wrapper per job."""
+    """AC-DSH-25: 15 cells per row wrapper, the thumbnail first, one wrapper per job."""
     printer, filament = _catalogs(db)
     first, second = _seed(
         db,
@@ -499,7 +502,7 @@ async def test_rows_line_up_with_headers(user: User, db, ana):
     ]
     for row, job in zip(rows, (first, second), strict=True):
         cells = _cells(row)
-        assert len(cells) == len(_header_cells(user)) == 14
+        assert len(cells) == len(_header_cells(user)) == 15
         assert cells[0] is _one(user, f"job-{job.id}-thumb")
         assert all(_in_flow(cell) for cell in cells)
         assert _one(user, f"job-{job.id}-status") in cells[COLUMN["Estado"]].descendants()
@@ -530,7 +533,7 @@ async def test_column_alignment_and_wrapping(user: User, db, ana):
             assert (right, left) == ((True, False) if name in NUMERIC else (False, True)), name
     # `—` of the FAILED row is right-aligned like the prices
     failed_cells = _cells(rows[0])
-    assert [failed_cells[COLUMN[n]].text for n in ("2x", "3x", "4x")] == ["—"] * 3
+    assert [failed_cells[COLUMN[n]].text for n in ("2x", "3x", "4x", "5x")] == ["—"] * 4
     reason = _one(user, f"job-{failed.id}-reason")
     text_cells = [reason] + [
         _cells(row)[COLUMN[n]] for row in rows for n in ("Pieza", "Impresora", "Filamento")
@@ -539,6 +542,30 @@ async def test_column_alignment_and_wrapping(user: User, db, ana):
         assert not _wraps_anywhere(cell)
         assert cell._style.get("overflow-wrap") == "break-word"
     assert all(not _wraps_anywhere(cell) for cell in header)
+
+
+async def test_5x_column_and_labour_cost(user: User, db, ana):
+    """AC-DSH-70: `5x` after `4x`, right-aligned; `—` when FAILED; `Costo` includes labour."""
+    printer, filament = _catalogs(db)
+    e1, e11, failed = _seed(
+        db,
+        _job(printer, filament, production_cost=659, price_2x=1400, price_3x=2000,
+             price_4x=2700, price_5x=3300),
+        _job(printer, filament, production_cost=758, labour_cost=5500, price_2x=7100,
+             price_3x=7800, price_4x=8600, price_5x=9300, printed_at=BASE - timedelta(days=1)),
+        _job(printer, filament, status="FAILED", printed_at=BASE - timedelta(days=2)),
+    )
+
+    await _open(user)
+    assert HEADERS.index("5x") == HEADERS.index("4x") + 1
+    header = _header_cells(user)
+    assert "text-right" in header[COLUMN["5x"]].classes
+    rows = {job.id: _cells(_one(user, f"job-{job.id}")) for job in (e1, e11, failed)}
+    assert rows[e1.id][COLUMN["5x"]].text == "$ 3.300"
+    assert "text-right" in rows[e1.id][COLUMN["5x"]].classes
+    assert rows[failed.id][COLUMN["5x"]].text == dashboard.NO_PRICE
+    assert rows[e11.id][COLUMN["Costo"]].text == "$ 6.258"
+    assert rows[e11.id][COLUMN["5x"]].text == "$ 9.300"
 
 
 async def test_printer_snapshot_after_rename(user: User, db, ana):

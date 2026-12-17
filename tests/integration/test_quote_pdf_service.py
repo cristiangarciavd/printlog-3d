@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 import pypdf
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from printlog import config
@@ -69,7 +70,7 @@ def official_job(db, monkeypatch) -> PrintJob:
     set_kwh(150)
     printer, filament = make_catalog(db)
     job = make_job(db, printer, filament)
-    assert (job.price_2x, job.price_3x, job.price_4x) == (1400, 2000, 2700)
+    assert (job.price_2x, job.price_3x, job.price_4x, job.price_5x) == (1400, 2000, 2700, 3300)
     return job
 
 
@@ -85,6 +86,7 @@ def test_not_found(db):
         {"selected_tier": "2x"},
         {"selected_tier": "3x"},
         {"selected_tier": "4x"},
+        {"selected_tier": "5x"},
         {"selected_tier": "custom", "unit_price": 5000},
     ],
 )
@@ -106,7 +108,7 @@ def test_failed_job_with_zero_cost_reports_failed_first(db, monkeypatch):
     assert exc.value.code == ErrorCode.FAILED_JOB_QUOTE
 
 
-@pytest.mark.parametrize("tier", ["2x", "3x", "4x"])
+@pytest.mark.parametrize("tier", ["2x", "3x", "4x", "5x"])
 def test_zero_unit_price(db, monkeypatch, tier):  # AC-QTE-11
     set_kwh(0)
     printer, filament = make_catalog(db, wear=0, price=0)
@@ -149,6 +151,34 @@ def test_stored_tier_is_read_now(db, engine, official_job):
     db.expire_all()
     lines = pdf_lines(generate_quote_pdf(db, official_job.id, quote(selected_tier="4x")).content)
     assert "Precio unitario $ 3.000" in lines
+
+
+def test_5x_tier(db, official_job):  # AC-QTE-42
+    lines = pdf_lines(
+        generate_quote_pdf(
+            db, official_job.id, quote(selected_tier="5x", quantity=2, discount_percent=0)
+        ).content
+    )
+    assert "Precio unitario $ 3.300" in lines
+    assert "Total $ 6.600" in lines
+    with pytest.raises(ValidationError) as exc:
+        quote(selected_tier="5x", unit_price=5000)
+    assert [e["type"] for e in exc.value.errors()] == ["unit_price_not_allowed"]
+
+
+def test_5x_tier_above_custom_cap(db, official_job):  # AC-QTE-44
+    """A stored tier has no cap (E9's `price_5x`); a typed custom price keeps it."""
+    official_job.price_5x = 1_683_608_000_000
+    db.commit()
+    request = quote(selected_tier="5x", quantity=1000, discount_percent=0)
+    lines = pdf_lines(generate_quote_pdf(db, official_job.id, request).content)
+    assert "Precio unitario $ 1.683.608.000.000" in lines
+    assert "Total $ 1.683.608.000.000.000" in lines
+    with pytest.raises(ValidationError) as exc:
+        quote(selected_tier="custom", unit_price=300_000_001)
+    assert [(e["type"], e["loc"]) for e in exc.value.errors()] == [
+        ("less_than_equal", ("unit_price",))
+    ]
 
 
 def test_custom_uses_request_price(db, official_job):

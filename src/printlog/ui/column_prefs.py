@@ -100,6 +100,7 @@ COLUMNS: tuple[Column, ...] = (
     Column("x2", messages.HEADER_2X, "auto", numeric=True),
     Column("x3", messages.HEADER_3X, "auto", numeric=True),
     Column("x4", messages.HEADER_4X, "auto", numeric=True),
+    Column("x5", messages.HEADER_5X, "auto", numeric=True),
     Column("actions", messages.HEADER_ACTIONS, "auto", hideable=False, min_width=None),
 )
 HIDEABLE: tuple[Column, ...] = tuple(c for c in COLUMNS if c.hideable)
