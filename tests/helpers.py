@@ -28,9 +28,14 @@ def assert_no_markers(caplog: pytest.LogCaptureFixture, markers: list[str]) -> N
 
 
 async def log_in(user: User, username: str, password: str) -> None:
-    """Fill `/login` and click **Ingresar**; ends on `/` with the header."""
+    """Fill `/login` and click **Ingresar**; ends on `/` with the header.
+
+    Waits for the home page content, not only the header, so a click right
+    after it cannot race the redirect started by `ui.navigate.to` (#113).
+    """
     await user.open("/login")
     user.find(messages.LOGIN_USERNAME).type(username)
     user.find(messages.LOGIN_PASSWORD).type(password)
     user.find(messages.LOGIN_BUTTON).click()
     await user.should_see(messages.NAV_LOGOUT, retries=50)
+    await user.should_see(messages.NEW_JOB, retries=50)

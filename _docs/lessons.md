@@ -102,3 +102,15 @@
   counts the distinct code points of the drawn text that are not keys.
 - **Re-check on upgrade:** both behaviours are version-specific; the
   AC-LOG-04 / -05 tests fail if either changes.
+
+## Click right after a login redirect (#113, 2026-12-16)
+
+- **Symptom:** `test_header_links_to_account` failed once on CI with "slot
+  stack is empty"; a rerun passed. `test_page_layout_and_empty_catalogs` had
+  the same one-off failure earlier.
+- **Cause:** `login.py` ends with `ui.navigate.to("/")`, which the `User`
+  simulation completes in the background. A click right after the header
+  showed up could run while the redirect was still settling.
+- **Fix:** `tests/helpers.log_in` now also waits for the home content
+  (`NEW_JOB`). After any navigation, wait for the target page's own content
+  before `.click()`.
