@@ -92,6 +92,25 @@ The manual UI checklist (spec §7).
     no secret is generated again, the printer is still listed at `/`, and
     the same browser session is still valid (it keeps its `app.storage.user`
     data and stays logged in).
+12. In a 1280 x 720 window, open the job modal and add 16 filament lines and
+    10 supply lines (#93, #97). Expected: the modal body scrolls and
+    **Cancelar** / **Guardar** stay visible at the bottom of the dialog.
+13. In a 1280 px wide window with every column shown, add a job with a
+    150-character part name, a 204-character filament label and a supply line
+    with a long name (#98). Expected: the `Insumos` column and its info icon
+    are fully visible, and the long job shows every column without
+    horizontal scroll (AC-DSH-68).
+14. Open the quote modal of a job with supply lines: type notes, check
+    **Incluir insumos** and uncheck one line, type more than 2000 characters,
+    then clear the notes and press Esc, and type notes and press Esc (#99).
+    Expected: the preview shows `Notas` and `Insumos utilizados`; over 2000
+    characters shows *"Máximo 2000 caracteres."* and **Descargar** does
+    nothing; with empty notes Esc closes at once, with notes it asks
+    *"¿Descartar los cambios?"*.
+15. Download a quote PDF that needs two pages (many distinct materials, 10
+    supply lines, long notes) and open it in a PDF viewer (#99). Expected:
+    it opens, the table, `Notas` and `Insumos utilizados` are complete and
+    nothing is cut.
 
 ### Run log
 
@@ -112,6 +131,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-16 | task-93 branch | Windows 11 | none | `uv run pytest` on the #93 branch (job modal filament lines): 1598 passed, 1 skipped (POSIX-only test); the 16-line 1280 x 720 layout (AC-JOB-57) is the owner's check | none | software-engineer agent |
 | 2026-12-16 | task-94 branch | Windows 11 | none | `uv run pytest` on the #94 branch (list filament info dialog): 1646 passed, 1 skipped (POSIX-only test); the 1280 px icon check (AC-DSH-62) is the owner's | none | software-engineer agent |
 | 2026-12-16 | task-98 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #98 branch (job list `Insumos` column and supplies dialog): 1751 passed, 1 skipped (POSIX-only test); the 1280 px check (AC-DSH-68) is the owner's | none | software-engineer agent |
+| 2026-12-16 | task-97 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #97 branch (job modal supply lines with **Otro**): 1813 passed, 1 skipped (POSIX-only test); the 16 + 10 line layout at 1280 x 720 (AC-JOB-66) is the owner's check | none | software-engineer agent |
 | 2026-12-16 | task-99 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #99 branch (quote notes, selected supplies, `Filamentos` row): 1788 passed, 1 skipped (POSIX-only test); the browser check of the quote modal (notes, **Incluir insumos**, discard guard) and a 2-page PDF is the owner's | none | software-engineer agent |
 
 ## Git rules

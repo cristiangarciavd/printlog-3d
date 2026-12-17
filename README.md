@@ -94,8 +94,9 @@ Stop the app and copy the database file (by default `data/printlog.db`)
 before you update. The next start applies the new migrations, and some of
 them (multi-filament jobs and job supplies, decisions D26 and D27) are
 one-way: the copy is the only way back to the old version. Migration `0002`
-(filament lines per job) is one-way and `0003` (the supplies catalog) can be
-reversed; the job supplies migration (`0004`, #96) will be one-way too.
+(filament lines per job) is one-way, `0003` (the supplies catalog) can be
+reversed, and `0004` (supply lines per job, `supplies_cost` and `total_cost`)
+is one-way too.
 
 ## Status
 
@@ -106,8 +107,10 @@ reversed; the job supplies migration (`0004`, #96) will be one-way too.
   the job list layout and column widths, the column picker, **Mi cuenta** and
   sign-up are merged, and so are the multi-filament jobs (D26: filament
   lines, the job modal **Filamentos** section, the list filament dialog) and
-  the supplies catalog (D27); what remains is supplies on jobs (#96 to #98),
-  the quote extras (D28) and the M4 closeout (#63)
+  the supplies catalog (D27); supplies on jobs (the job modal **Insumos**
+  section, the list **Insumos** column and dialog, and the job's `Costo total`)
+  and the quote extras (D28: notes, selected supplies and the **Filamentos**
+  row in the PDF) are merged too; what remains is the M4 closeout (#63)
 - Work is tracked on the
   [project board](https://github.com/users/cristiangarciavd/projects/1)
 - MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));
