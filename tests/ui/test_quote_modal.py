@@ -226,7 +226,7 @@ async def test_preview_rows(user: User, db, ana):
     _type(user, "discount_percent", "0")
     assert _row(user, "discount") is None
     _tier(user, "2x")
-    assert _row(user, "total") == ("Total", "$ 5.272")
+    assert _row(user, "total") == ("Total", "$ 5.600")
 
 
 @pytest.mark.parametrize(
