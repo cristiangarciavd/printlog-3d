@@ -127,3 +127,15 @@
 - **Rule:** never leave a `TestClient` (or anything that starts NiceGUI's
   lifespan) open past its package. A flake only in a full run, never alone,
   points at state leaked from earlier tests: compare the test order on CI.
+
+## Logger level leaked between tests (#127, 2026-12-17)
+
+- **Symptom:** `test_recalculate_log_line` failed when `tests/unit` ran first and
+  passed alone: `caplog` held extra `Created print job` INFO lines.
+- **Cause:** `test_pdf_generator` calls `configure_logging()`, which sets the
+  `printlog` logger to INFO and never undoes it. Later tests then emit INFO
+  records that the default WARNING level would drop. Not an app bug.
+- **Fix:** autouse `restore_logging` in `tests/conftest.py` restores level,
+  handlers, filters and propagate of `printlog`, `fpdf` and `uvicorn.access`.
+- **Rule:** a test that changes global state (loggers, env, caches) restores it
+  in a fixture; a failure only after other tests points at leaked state.

@@ -1,5 +1,6 @@
 """Test isolation (spec §7 *Test Database & Uploads Isolation*)."""
 
+import logging
 import os
 import tempfile
 
@@ -32,6 +33,28 @@ def settings(tmp_path, monkeypatch):
     yield config.get_settings()
     database.reset_engine()
     config.get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def restore_logging():
+    """Undo `configure_logging()` and any logger change a test made (#127).
+
+    `configure_logging()` sets the `printlog` logger to INFO for the rest of the
+    process; a later `caplog` test then sees INFO lines it would not see alone.
+    """
+    names = ("printlog", "fpdf", "uvicorn.access")
+    saved = {
+        n: (lg.level, list(lg.handlers), list(lg.filters), lg.propagate)
+        for n in names
+        for lg in (logging.getLogger(n),)
+    }
+    yield
+    for n, (level, handlers, filters, propagate) in saved.items():
+        lg = logging.getLogger(n)
+        lg.setLevel(level)
+        lg.handlers[:] = handlers
+        lg.filters[:] = filters
+        lg.propagate = propagate
 
 
 @pytest.fixture
