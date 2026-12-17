@@ -45,6 +45,7 @@ from printlog.services.pricing import (
     CostVariables,
     JobCosts,
     JobState,
+    LabourState,
     SupplyInput,
     compute_job_costs,
     filament_label,
@@ -79,7 +80,8 @@ class PrinterOption:
     id: int
     name: str
     power_watts: int
-    wear_cost_per_hour: int
+    spare_parts_cost: int
+    useful_life_hours: int
     is_active: bool
 
     @classmethod
@@ -170,11 +172,23 @@ class LoadedJob:
     printed_at: datetime
     printer_name_snapshot: str
     printer_power_watts_snapshot: int
-    printer_wear_per_hour_snapshot: int
+    printer_spare_parts_cost_snapshot: int
+    printer_useful_life_hours_snapshot: int
     kwh_cost_snapshot: int
+    error_margin_percent_snapshot: int
     filament_lines: tuple[LoadedLine, ...] = ()
     image_path: str | None = None
     supply_lines: tuple[LoadedSupplyLine, ...] = ()
+    # The labour items (D30): the modal sends none yet (#122), so the preview
+    # takes the stored ones and equals what the save keeps.
+    design_mode: str | None = None
+    design_amount: int | None = None
+    design_rate: int | None = None
+    design_minutes: int | None = None
+    postprocess_mode: str | None = None
+    postprocess_amount: int | None = None
+    postprocess_rate: int | None = None
+    postprocess_minutes: int | None = None
 
     @classmethod
     def from_model(cls, job: PrintJob) -> "LoadedJob":
@@ -183,6 +197,18 @@ class LoadedJob:
         lines = tuple(LoadedLine.from_model(line) for line in job.filament_lines)
         supplies = tuple(LoadedSupplyLine.from_model(line) for line in job.supply_lines)
         return cls(**values, filament_lines=lines, supply_lines=supplies)
+
+    def labour(self, item: str) -> LabourState | None:
+        """The stored labour item `design` or `postprocess` (`None`: **No**)."""
+        mode = getattr(self, f"{item}_mode")
+        if mode is None:
+            return None
+        return LabourState(
+            mode=mode,
+            amount=getattr(self, f"{item}_amount"),
+            rate=getattr(self, f"{item}_rate"),
+            minutes=getattr(self, f"{item}_minutes"),
+        )
 
     @property
     def supply_inputs(self) -> tuple[SupplyInput, ...]:
@@ -458,6 +484,9 @@ def preview_costs(
         status=form.status,  # type: ignore[arg-type]  # checked above
         printer_id=printer.id,
         supply_lines=supply_lines,
+        # The modal has no labour input yet (#122): a save keeps the stored items.
+        design=existing_job.labour("design") if existing_job is not None else None,
+        postprocess=existing_job.labour("postprocess") if existing_job is not None else None,
     )
     return compute_job_costs(state, existing_job, printer, catalog, supply_catalog, variables)  # type: ignore[arg-type]
 

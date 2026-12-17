@@ -26,6 +26,8 @@ INVALID_DATE = "Ingresá una fecha válida (dd/mm/aaaa)."
 UNIT_PRICE_NOT_ALLOWED = "El precio unitario solo se usa con Otro precio."
 # D27: a catalog supply line with a name or unit cost; the job modal never sends one
 OTRO_FIELD_NOT_ALLOWED = "Este dato solo se usa con Otro."
+# D30: a labour item field its mode does not take; the job modal never sends one
+LABOUR_FIELD_NOT_ALLOWED = "Este dato no se usa con esta forma de cobro."
 # `too_short` / `too_long` on a whole list, by its field (D26, D27; shown under the section title)
 LIST_TOO_SHORT: dict[str, str] = {"filaments": "Agregá al menos un filamento."}
 LIST_TOO_LONG: dict[str, str] = {
@@ -47,6 +49,7 @@ VALIDATION_MESSAGES: dict[str, str] = {
     "timezone_aware": INVALID_DATE,
     "unit_price_not_allowed": UNIT_PRICE_NOT_ALLOWED,
     "otro_field_not_allowed": OTRO_FIELD_NOT_ALLOWED,
+    "labour_field_not_allowed": LABOUR_FIELD_NOT_ALLOWED,
 }
 
 # `{le}` in `AT_MOST`, by field, already formatted for es-AR. A line field is
@@ -56,7 +59,20 @@ MAX_VALUES: dict[str | tuple[str, str], str] = {
     "grams_used": "5.000,0 g",
     "print_time_minutes": "20.160 min",
     "power_watts": "10.000 W",
-    "wear_cost_per_hour": "$ 100.000",
+    # Printer `R` and `L` (D30); `useful_life_hours` below 1 uses `AT_LEAST`.
+    "spare_parts_cost": "$ 500.000.000",
+    "useful_life_hours": "100.000 h",
+    # Variables (D30)
+    "kwh_cost": "$ 10.000",
+    "error_margin_percent": "100",
+    "labour_rate_per_hour": "$ 1.000.000",
+    # Labour items (D30); `minutes` below 1 uses `AT_LEAST`.
+    ("design", "amount"): "$ 10.000.000",
+    ("postprocess", "amount"): "$ 10.000.000",
+    ("design", "rate"): "$ 1.000.000",
+    ("postprocess", "rate"): "$ 1.000.000",
+    ("design", "minutes"): "20.160 min",
+    ("postprocess", "minutes"): "20.160 min",
     "price_per_kg": "$ 2.000.000",
     "unit_cost": "$ 1.000.000",
     "unit_price": "$ 300.000.000",
@@ -137,6 +153,8 @@ USER_CREATED = "Usuario creado."
 # --- Header (every authenticated page) ---
 NAV_JOBS = "Trabajos"
 NAV_CATALOGS = "Catálogos"
+# D30: the header link and the `/catalogs` title become this (#121 switches them)
+CATALOGS_AND_VARIABLES = "Catálogos y variables"
 NAV_ACCOUNT = "Mi cuenta"
 NAV_LOGOUT = "Salir"
 
@@ -168,6 +186,20 @@ PRINTERS_TITLE = "Impresoras"
 FILAMENTS_TITLE = "Filamentos"
 SUPPLIES_TITLE = "Insumos"
 CATALOGS_HINT = "Editar o desactivar un ítem no cambia los trabajos ya registrados."
+# Variables section (D30, #121): title, hint, labels, the margin helper, button
+# and notify (the kWh and rate helpers are the money helper `= $ 150`)
+VARIABLES_TITLE = "Variables"
+VARIABLES_HINT = (
+    "Los trabajos nuevos usan el kWh y el margen de error; los ya registrados "
+    "los toman con Recalcular con precios actuales. La tarifa de mano de obra "
+    "solo se propone al cargar un trabajo."
+)
+VARIABLES_KWH = "Precio del kWh ($)"
+VARIABLES_MARGIN = "Margen de error (%)"
+VARIABLES_LABOUR_RATE = "Tarifa de mano de obra ($/h)"
+PERCENT_HELPER = "= {n} %"
+SAVE_VARIABLES = "Guardar variables"
+VARIABLES_SAVED = "Variables guardadas."
 NEW_PRINTER = "Nueva impresora"
 NEW_FILAMENT = "Nuevo filamento"
 NEW_SUPPLY = "Nuevo insumo"
@@ -187,7 +219,10 @@ DISCARD = "Descartar"
 # Modal labels
 PRINTER_NAME = "Nombre"
 PRINTER_POWER = "Potencia (W)"
-PRINTER_WEAR = "Desgaste ($/h)"
+PRINTER_SPARE_PARTS = "Precio de repuestos ($)"
+PRINTER_USEFUL_LIFE = "Vida útil (h)"
+# The helper line below them while both are valid (D30); `{n}` is `ceil(R / L)`, es-AR
+PRINTER_WEAR_HINT = "Desgaste: $ {n} por hora."
 FILAMENT_MATERIAL = "Material"
 FILAMENT_COLOR = "Color"
 FILAMENT_BRAND = "Marca"
@@ -197,6 +232,8 @@ SUPPLY_UNIT_COST = "Costo unitario ($)"
 # Table headers
 HEADER_NAME = "Nombre"
 HEADER_POWER = "Potencia"
+HEADER_SPARE_PARTS = "Repuestos"
+HEADER_USEFUL_LIFE = "Vida útil"
 HEADER_WEAR = "Desgaste"
 HEADER_MATERIAL = "Material"
 HEADER_COLOR = "Color"
@@ -242,6 +279,7 @@ HEADER_COST = "Costo"
 HEADER_2X = "2x"
 HEADER_3X = "3x"
 HEADER_4X = "4x"
+HEADER_5X = "5x"  # D29: the job list column (key `x5`) and preview row (#122, #123)
 # Filament info dialog (D26): the icon's tooltip / `aria-label` and the close
 # button; the title is `FILAMENTS_TITLE`, the headers are `HEADER_MATERIAL`,
 # `HEADER_COLOR`, `HEADER_BRAND`, `HEADER_GRAMS` and `HEADER_COST`
@@ -271,7 +309,8 @@ RECALCULATE_TITLE = "¿Recalcular {n} trabajos con los precios actuales?"
 RECALCULATE_TITLE_ONE = "¿Recalcular 1 trabajo con los precios actuales?"
 RECALCULATE_TEXT = (
     "Se actualizan el costo y los precios sugeridos con los valores actuales "
-    "de los catálogos y el costo del kWh. No se puede deshacer."
+    "de los catálogos y de las variables (kWh y margen de error). La mano de "
+    "obra no cambia. No se puede deshacer."
 )
 JOBS_RECALCULATED = "Se recalcularon {n} trabajos."
 JOB_RECALCULATED_ONE = "Se recalculó 1 trabajo."
@@ -314,6 +353,21 @@ JOB_SUPPLY_QUANTITY = "Cantidad"
 PREVIEW_SUPPLIES = "Insumos"
 PREVIEW_TOTAL = "Costo total"
 PREVIEW_SUPPLIES_HINT = "Completá los datos de los insumos para ver el costo."
+# Labour (D30, #122): section title, item blocks, toggle options, labels, preview
+# row (the `5x` row is `HEADER_5X`), the margin line below `Costo de producción`
+# and the hint while only a labour input is missing or invalid
+JOB_LABOUR = "Mano de obra"
+LABOUR_DESIGN = "Diseño"
+LABOUR_POSTPROCESS = "Posprocesado"
+LABOUR_NO = "No"
+LABOUR_FIXED = "Monto fijo"
+LABOUR_HOURLY = "Por hora"
+LABOUR_AMOUNT = "Monto ($)"
+LABOUR_RATE = "Tarifa ($/h)"
+LABOUR_MINUTES = "Tiempo (min)"
+PREVIEW_LABOUR = "Mano de obra"
+PREVIEW_MARGIN = "Incluye {f} % de margen de error."
+PREVIEW_LABOUR_HINT = "Completá los datos de mano de obra para ver el costo."
 JOB_CREATED = "Impresión registrada."
 JOB_SAVED = "Cambios guardados."
 

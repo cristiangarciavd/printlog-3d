@@ -16,26 +16,38 @@ outside click, Esc or **Cancelar** asks before discarding typed changes;
 saving and `not_found` close it with `dialog.close()`, which never asks.
 In the edit modal **Guardar** is disabled while `is_dirty()` is false (D20,
 `_sync_save_button()`); the create modal keeps it enabled.
+
+The printer modal (D30) has `Precio de repuestos ($)` and `Vida útil (h)`
+(opening text `5.000` on create, so that text alone is not a change) and the
+line *"Desgaste: $ n por hora."* (`ceil(R / L)`) while both are valid; the
+printers table shows `Repuestos`, `Vida útil` and the display-only `Desgaste`.
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 from nicegui import run, ui
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from printlog.database import db_session
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
-from printlog.schemas.printer import PrinterCreate, PrinterUpdate
+from printlog.schemas.printer import (
+    USEFUL_LIFE_HOURS_DEFAULT,
+    PrinterCreate,
+    PrinterUpdate,
+    SparePartsCost,
+    UsefulLifeHours,
+)
 from printlog.schemas.supply import SupplyCreate, SupplyUpdate
 from printlog.services import filament as filament_service
 from printlog.services import printer as printer_service
 from printlog.services import supply as supply_service
 from printlog.services.errors import NotFoundError
+from printlog.services.pricing import wear_per_hour_display
 from printlog.ui import layout, messages
 from printlog.ui.auth_guard import require_user
 from printlog.ui.dialogs import guard_unsaved_changes, texts_changed
@@ -53,16 +65,22 @@ logger = logging.getLogger(__name__)
 
 CATALOGS_PATH = "/catalogs"
 
-TEXT, INT, MONEY = "text", "int", "money"
+TEXT, INT, HOURS, MONEY = "text", "int", "hours", "money"
+INT_KINDS = (INT, HOURS)
+
+_SPARE_PARTS = TypeAdapter(SparePartsCost)
+_USEFUL_LIFE = TypeAdapter(UsefulLifeHours)
 
 
 @dataclass(frozen=True)
 class FormField:
-    """One modal input: schema field name, label and kind (`text`, `int`, `money`)."""
+    """One modal input: schema field name, label, kind (`text`, `int`, `hours`,
+    `money`) and its opening text on create."""
 
     name: str
     label: str
     kind: str = TEXT
+    default: str = ""
 
 
 @dataclass(frozen=True)
@@ -100,6 +118,8 @@ class Catalog:
     update: Callable[[Session, int, Any], Any]
     deactivate: Callable[[Session, int], Any]
     reactivate: Callable[[Session, int], Any]
+    # The line below the inputs, from the texts (`""`: hidden); printers only (D30).
+    hint: Callable[[Mapping[str, str]], str] | None = None
 
     def load_rows(self) -> list[dict[str, Any]]:
         """Plain values of every item, in the service order (no re-sort)."""
@@ -125,12 +145,23 @@ PRINTERS = Catalog(
     fields=(
         FormField("name", messages.PRINTER_NAME),
         FormField("power_watts", messages.PRINTER_POWER, INT),
-        FormField("wear_cost_per_hour", messages.PRINTER_WEAR, MONEY),
+        FormField("spare_parts_cost", messages.PRINTER_SPARE_PARTS, MONEY),
+        FormField(
+            "useful_life_hours",
+            messages.PRINTER_USEFUL_LIFE,
+            HOURS,
+            default=format_int(USEFUL_LIFE_HOURS_DEFAULT),
+        ),
     ),
     columns=(
         Column(messages.HEADER_NAME, lambda r: r["name"], "minmax(0, 3fr)"),
         Column(messages.HEADER_POWER, lambda r: f"{format_int(r['power_watts'])} W"),
-        Column(messages.HEADER_WEAR, lambda r: f"{format_ars(r['wear_cost_per_hour'])}/h"),
+        Column(messages.HEADER_SPARE_PARTS, lambda r: format_ars(r["spare_parts_cost"])),
+        Column(messages.HEADER_USEFUL_LIFE, lambda r: f"{format_int(r['useful_life_hours'])} h"),
+        Column(
+            messages.HEADER_WEAR,
+            lambda r: f"{format_ars(wear_per_hour_display(r['spare_parts_cost'], r['useful_life_hours']))}/h",
+        ),
     ),
     create_schema=PrinterCreate,
     update_schema=PrinterUpdate,
@@ -139,6 +170,7 @@ PRINTERS = Catalog(
     update=printer_service.update_printer,
     deactivate=printer_service.deactivate_printer,
     reactivate=printer_service.reactivate_printer,
+    hint=lambda texts: wear_hint(texts.get("spare_parts_cost", ""), texts.get("useful_life_hours", "")),
 )
 
 FILAMENTS = Catalog(
@@ -215,7 +247,7 @@ def parse_field(field: FormField, text: str) -> Any:
 
     Text fields are sent as typed (the schema trims them), empty included.
     """
-    if field.kind == INT:
+    if field.kind in INT_KINDS:
         return parse_int(text)
     if field.kind == MONEY:
         return parse_decimal(text)
@@ -233,9 +265,32 @@ def helper_text(field: FormField, text: str) -> str:
     """The interpreted-value helper below a numeric input."""
     if field.kind == INT:
         return watts_helper(text)
+    if field.kind == HOURS:
+        return hours_helper(text)
     if field.kind == MONEY:
         return money_helper(text)
     return ""
+
+
+def hours_helper(text: str) -> str:
+    """`"= 5.000 h"` for the useful life input; `""` if not shown."""
+    try:
+        value = parse_int(text)
+    except NumberParseError:
+        return ""
+    return "" if value < 0 else f"= {format_int(value)} h"
+
+
+def wear_hint(spare_parts_text: str, useful_life_text: str) -> str:
+    """*"Desgaste: $ 60 por hora."* (`ceil(R / L)`) while both texts are valid, else `""` (D30)."""
+    try:
+        spare_parts = _SPARE_PARTS.validate_python(parse_decimal(spare_parts_text))
+        useful_life = _USEFUL_LIFE.validate_python(parse_int(useful_life_text))
+    except (NumberParseError, ValidationError):
+        return ""
+    return messages.PRINTER_WEAR_HINT.format(
+        n=format_int(wear_per_hour_display(spare_parts, useful_life))
+    )
 
 
 @dataclass
@@ -333,6 +388,11 @@ class CatalogSection:
                         ui.label().classes("text-caption text-grey-7").mark(f"{self.catalog.key}-{field.name}-helper")
                     )
                 field_input.on_value_change(lambda _, f=field: self._on_change(f))
+            self.hint = (
+                ui.label().classes("text-caption text-grey-8").mark(f"{self.catalog.key}-hint")
+                if self.catalog.hint is not None
+                else None
+            )
             with ui.row().classes("w-full justify-end"):
                 ui.button(messages.CANCEL, on_click=lambda: self.request_close()).props("flat").mark(
                     f"{self.catalog.key}-cancel"
@@ -357,6 +417,8 @@ class CatalogSection:
         field_input.error = None
         if field.name in self.helpers:
             self.helpers[field.name].text = helper_text(field, field_input.value or "")
+        if self.hint is not None and self.catalog.hint is not None:
+            self.hint.text = self.catalog.hint(self._texts())
         self._sync_save_button()
 
     def _sync_save_button(self) -> None:
@@ -375,7 +437,7 @@ class CatalogSection:
         self.editing = row
         self.dialog_title.text = self.catalog.new_title if row is None else self.catalog.edit_title
         for field in self.catalog.fields:
-            text = "" if row is None else initial_text(field, row[field.name])
+            text = field.default if row is None else initial_text(field, row[field.name])
             self.inputs[field.name].value = text
             self._on_change(field)
         self.opened_texts = self._texts()
