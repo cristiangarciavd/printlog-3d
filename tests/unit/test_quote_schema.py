@@ -97,14 +97,14 @@ def test_discount_rejected(value):
 # --- selected_tier and unit_price (AC-QTE-06 to 08) -------------------------------
 
 
-@pytest.mark.parametrize("tier", ["2x", "3x", "4x"])
+@pytest.mark.parametrize("tier", ["2x", "3x", "4x", "5x"])
 def test_stored_tiers_take_no_unit_price(tier):
     assert QuoteRequest(**{**VALID, "selected_tier": tier}).unit_price is None
     assert QuoteRequest(**{**VALID, "selected_tier": tier, "unit_price": None}).unit_price is None
 
 
 def test_invalid_tier_reports_only_the_tier():
-    error = single_error(selected_tier="5x", unit_price=5000)
+    error = single_error(selected_tier="6x", unit_price=5000)
     assert (error["type"], error["loc"]) == ("literal_error", ("selected_tier",))
 
 

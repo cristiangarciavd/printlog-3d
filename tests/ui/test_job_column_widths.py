@@ -21,7 +21,7 @@ from tests.ui.test_job_columns import BOB_PASSWORD, RETRIES, _check, _seed_examp
 pytestmark = pytest.mark.asyncio
 
 RESIZABLE = ["date", "part", "printer", "filament", "grams", "duration", "status"]
-RESIZABLE += ["supplies", "cost", "x2", "x3", "x4"]
+RESIZABLE += ["supplies", "cost", "x2", "x3", "x4", "x5"]
 
 
 def _template(user: User) -> str:
@@ -94,6 +94,20 @@ async def test_resize_clamps(user: User, db, ana):
     _drag(user, "x2", 5)
     _drag(user, "printer", 4000)
     assert _stored(ana.id)["widths"] == {"part": 80, "printer": 600, "x2": 40}
+
+
+async def test_resize_5x(user: User, db, ana):
+    """AC-DSH-72: the `5x` width is stored under `x5`, clamped to 40 / 600 px."""
+    _seed_example(db)
+
+    await _open(user)
+    _drag(user, "x5", 95)
+    assert _stored(ana.id)["widths"] == {"x5": 95}
+    assert "var(--jl-track-x5, minmax(min-content, 95px))" in _template(user)
+    _drag(user, "x5", 3)
+    assert _stored(ana.id)["widths"] == {"x5": 40}
+    _drag(user, "x5", 5000)
+    assert _stored(ana.id)["widths"] == {"x5": 600}
 
 
 @pytest.mark.parametrize(

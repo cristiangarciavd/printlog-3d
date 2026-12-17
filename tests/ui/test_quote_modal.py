@@ -67,7 +67,7 @@ def _official(db, **overrides) -> PrintJob:
     } | overrides
     job = job_service.create_job(db, PrintJobCreate(**data))
     if job.status == "OK":
-        assert (job.price_2x, job.price_3x, job.price_4x) == (1400, 2000, 2700)
+        assert (job.price_2x, job.price_3x, job.price_4x, job.price_5x) == (1400, 2000, 2700, 3300)
     return job
 
 
@@ -168,6 +168,7 @@ async def test_defaults_on_every_open(user: User, db, ana):
         "2x": "2x $ 1.400",
         "3x": "3x $ 2.000",
         "4x": "4x $ 2.700",
+        "5x": "5x $ 3.300",
         "custom": "Otro precio",
     }
     assert "persistent" not in _el(user, "quote-dialog").props
@@ -227,6 +228,25 @@ async def test_preview_rows(user: User, db, ana):
     assert _row(user, "discount") is None
     _tier(user, "2x")
     assert _row(user, "total") == ("Total", "$ 5.600")
+
+
+async def test_5x_tier(user: User, db, ana, downloads):
+    # AC-QTE-43 (buttons, default `3x`, `5x` preview); AC-QTE-42 through the modal
+    job = _official(db)
+    await _open_page(user)
+    await _open_quote(user, job.id)
+    tier = _el(user, "quote-tier")
+    assert list(tier.options) == ["2x", "3x", "4x", "5x", "custom"]
+    assert tier.value == "3x"
+    _tier(user, "5x")
+    assert _row(user, "unit_price") == ("Precio unitario", "$ 3.300")
+    _type(user, "quantity", "2")
+    assert _row(user, "total") == ("Total", "$ 6.600")
+    _download(user)
+    await user.download.next(timeout=10)
+    ((content, _filename),) = downloads
+    text = _pdf_text(content)
+    assert "$ 3.300" in text and "$ 6.600" in text
 
 
 @pytest.mark.parametrize(

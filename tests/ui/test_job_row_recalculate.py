@@ -183,7 +183,8 @@ async def test_failed_job(user: User, db, ana, monkeypatch):
     assert _job(db, job.id).failure_reason == "Se despegó"
     texts = _row_texts(user, job.id)
     assert format_ars(1059) in texts
-    assert texts.count(dashboard.NO_PRICE) == 4  # the three tiers and `Insumos` (no supply line, D27)
+    assert _job(db, job.id).price_5x is None
+    assert texts.count(dashboard.NO_PRICE) == 5  # the four tiers and `Insumos` (no supply line, D27)
 
 
 @pytest.mark.parametrize("inactive", ["printer", "filament"])

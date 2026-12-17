@@ -32,15 +32,15 @@ pytestmark = pytest.mark.asyncio
 
 RETRIES = 50
 BOB_PASSWORD = "secreto-de-bob"
-MENU = ["Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos", "Costo", "2x", "3x", "4x"]
+MENU = ["Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos", "Costo", "2x", "3x", "4x", "5x"]
 ALL_HEADERS = ["Fecha", "Pieza", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos"]
-ALL_HEADERS += ["Costo", "2x", "3x", "4x", "Acciones"]
+ALL_HEADERS += ["Costo", "2x", "3x", "4x", "5x", "Acciones"]
 
 
 def _seed_example(db):
     """AC-DSH-08's job: `2x` shows `$ 1.400`."""
     printer, filament = _catalogs(db)
-    (job,) = _seed(db, _job(printer, filament, price_2x=1400, price_3x=2000, price_4x=2700))
+    (job,) = _seed(db, _job(printer, filament, price_2x=1400, price_3x=2000, price_4x=2700, price_5x=3300))
     return job
 
 
@@ -113,20 +113,57 @@ async def test_hide_2x_and_back(user: User, db, ana):
     await user.should_not_see("$ 1.400")
     assert _headers(user) == [h for h in ALL_HEADERS if h != "2x"]
     header, cells = _header_cells(user), _row_cells(user, job.id)
-    assert len(header) == len(cells) == 13
+    assert len(header) == len(cells) == 14
     assert all(_in_flow(cell) for cell in header + cells)
     assert _row_text(user, job.id, "3x") == "$ 2.000"
     assert _row_text(user, job.id, "Costo") == "$ 500"
     template = _one(user, "job-list")._style["grid-template-columns"]
     expected = column_prefs.visible_columns(["x2"])
-    assert len(expected) == 13
+    assert len(expected) == 14
     assert template == column_prefs.grid_template(expected)
 
     _check(user, "x2").value = True
     await user.should_see("$ 1.400")
     assert _headers(user) == ALL_HEADERS
     assert _row_text(user, job.id, "2x") == "$ 1.400"
-    assert len(_row_cells(user, job.id)) == 14
+    assert len(_row_cells(user, job.id)) == 15
+
+
+async def test_hide_5x_and_old_entry(user: User, db, ana):
+    """AC-DSH-71: hiding `5x` drops header, cells and track, kept after reload; an entry
+    stored before `5x` keeps `2x` hidden and `4x` at 90 px and shows `5x`."""
+    job = _seed_example(db)
+
+    await _open(user)
+    await user.should_see("$ 3.300")
+    _check(user, "x5").value = False
+    await user.should_not_see("$ 3.300")
+    assert _headers(user) == [h for h in ALL_HEADERS if h != "5x"]
+    assert len(_header_cells(user)) == len(_row_cells(user, job.id)) == 14
+    template = _one(user, "job-list")._style["grid-template-columns"]
+    assert "--jl-track-x5" not in template
+    assert _stored(ana.id) == {"hidden": ["x5"]}
+
+    await user.open("/")
+    await user.should_see(marker="status-filter")
+    await user.should_not_see("$ 3.300")
+    assert _check(user, "x5").value is False
+
+    user.find(marker="job-columns-reset").click()
+    await user.should_see("$ 3.300")
+    assert _headers(user) == ALL_HEADERS
+
+    nicegui_app.storage.general[column_prefs.STORAGE_KEY] = {
+        str(ana.id): {"hidden": ["x2"], "widths": {"x4": 90}}
+    }
+    await user.open("/")
+    await user.should_see("$ 3.300")
+    assert _headers(user) == [h for h in ALL_HEADERS if h != "2x"]
+    assert _row_text(user, job.id, "5x") == "$ 3.300"
+    assert _check(user, "x5").value is True
+    template = _one(user, "job-list")._style["grid-template-columns"]
+    assert "var(--jl-track-x4, minmax(min-content, 90px))" in template
+    assert "var(--jl-track-x5, auto)" in template
 
 
 async def test_hide_every_column(user: User, db, ana):
@@ -208,7 +245,7 @@ async def test_reset_columns(user: User, db, ana):
     user.find(marker="job-columns-reset").click()
     await user.should_see("$ 1.400")
     assert _headers(user) == ALL_HEADERS
-    assert len(_row_cells(user, job.id)) == 14
+    assert len(_row_cells(user, job.id)) == 15
     assert all(_check(user, c.key).value is True for c in column_prefs.HIDEABLE)
     assert _stored(ana.id) is None
     assert _stored(999) == {"hidden": ["x4"]}  # other users keep theirs

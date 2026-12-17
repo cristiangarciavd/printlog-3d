@@ -27,7 +27,7 @@ UNIT_PRICE_MAX = 300_000_000
 NOTES_MAX_LENGTH = 2000
 SUPPLY_LINE_IDS_MAX_LENGTH = 10
 
-Tier = Literal["2x", "3x", "4x", "custom"]
+Tier = Literal["2x", "3x", "4x", "5x", "custom"]
 
 
 def _empty_to_none(value: str) -> str | None:

@@ -102,7 +102,7 @@ async def test_costo_shows_the_total_cost(user: User, db, ana, e4_catalog):
     failed_row = _row(user, failed.id)
     assert "$ 1.459" in failed_row
     assert "$ 659" not in failed_row
-    assert failed_row.count("—") == 3
+    assert failed_row.count("—") == 4  # the four tiers
 
 
 async def test_row_recalculation_with_supplies(user: User, db, ana, e4_catalog, monkeypatch):

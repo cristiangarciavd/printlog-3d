@@ -122,6 +122,11 @@ async def test_official_example_recalculated(user: User, db, ana):
     await _ask(user)
     assert _el(user, "recalculate-title").text == "¿Recalcular 1 trabajo con los precios actuales?"
     await user.should_see(messages.RECALCULATE_TEXT)
+    assert _el(user, "recalculate-text").text == (  # AC-DSH-74
+        "Se actualizan el costo y los precios sugeridos con los valores actuales de los "
+        "catálogos y de las variables (kWh y margen de error). La mano de obra no cambia. "
+        "No se puede deshacer."
+    )
     user.find(marker="recalculate-confirm").click()
     await _notified(user, "Se recalculó 1 trabajo.")
     assert not _confirm_open(user)
