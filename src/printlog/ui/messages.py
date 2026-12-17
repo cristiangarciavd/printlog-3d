@@ -13,7 +13,7 @@ from printlog.services.errors import ErrorCode
 REQUIRED = "Completá este campo."
 REQUIRED_CHOICE = "Elegí una opción."
 # Fields whose `missing` / `string_too_short` text is `REQUIRED_CHOICE`.
-CHOICE_FIELDS = frozenset({"printer_id", "filament_id"})
+CHOICE_FIELDS = frozenset({"printer_id", "filament_id", "supply_id"})
 MAX_LENGTH = "Máximo {max_length} caracteres."
 GREATER_THAN_ZERO = "Tiene que ser mayor que 0."
 NOT_NEGATIVE = "No puede ser negativo."
@@ -24,9 +24,14 @@ INVALID_NUMBER = "Ingresá un número válido."
 DECIMAL_COMMA = "Usá coma para los decimales (ej.: 27,32)."
 INVALID_DATE = "Ingresá una fecha válida (dd/mm/aaaa)."
 UNIT_PRICE_NOT_ALLOWED = "El precio unitario solo se usa con Otro precio."
-# `too_short` / `too_long` on a whole list, by its field (D26; shown under the section title)
+# D27: a catalog supply line with a name or unit cost; the job modal never sends one
+OTRO_FIELD_NOT_ALLOWED = "Este dato solo se usa con Otro."
+# `too_short` / `too_long` on a whole list, by its field (D26, D27; shown under the section title)
 LIST_TOO_SHORT: dict[str, str] = {"filaments": "Agregá al menos un filamento."}
-LIST_TOO_LONG: dict[str, str] = {"filaments": "Máximo 16 filamentos."}
+LIST_TOO_LONG: dict[str, str] = {
+    "filaments": "Máximo 16 filamentos.",
+    "supplies": "Máximo 10 insumos.",
+}
 
 VALIDATION_MESSAGES: dict[str, str] = {
     "missing": REQUIRED,
@@ -41,10 +46,13 @@ VALIDATION_MESSAGES: dict[str, str] = {
     "decimal_parsing": INVALID_NUMBER,
     "timezone_aware": INVALID_DATE,
     "unit_price_not_allowed": UNIT_PRICE_NOT_ALLOWED,
+    "otro_field_not_allowed": OTRO_FIELD_NOT_ALLOWED,
 }
 
-# `{le}` in `AT_MOST`, by field, already formatted for es-AR.
-MAX_VALUES: dict[str, str] = {
+# `{le}` in `AT_MOST`, by field, already formatted for es-AR. A line field is
+# looked up first by the tail of its `loc` (`("supplies", "quantity")`), so the
+# supply line's quantity and the quote's `quantity` stay separate.
+MAX_VALUES: dict[str | tuple[str, str], str] = {
     "grams_used": "5.000,0 g",
     "print_time_minutes": "20.160 min",
     "power_watts": "10.000 W",
@@ -53,6 +61,7 @@ MAX_VALUES: dict[str, str] = {
     "unit_cost": "$ 1.000.000",
     "unit_price": "$ 300.000.000",
     "quantity": "1.000",
+    ("supplies", "quantity"): "100",
     "discount_percent": "100",
 }
 
@@ -79,7 +88,8 @@ def validation_message(error: Mapping[str, Any]) -> str:
             ge = ctx["ge"]
             return NOT_NEGATIVE if ge == 0 else AT_LEAST.format(ge=ge)
         if error_type == "less_than_equal":
-            return AT_MOST.format(le=MAX_VALUES.get(field) or ctx["le"])
+            le = MAX_VALUES.get(tuple(names[-2:])) or MAX_VALUES.get(field) or ctx["le"]  # type: ignore[arg-type]
+            return AT_MOST.format(le=le)
         if error_type == "too_short":
             return LIST_TOO_SHORT[field]  # type: ignore[index]  # KeyError -> UNEXPECTED_ERROR
         if error_type == "too_long":
@@ -292,6 +302,18 @@ REMOVE_FILAMENT = "Quitar filamento"
 GRAMS_HINT = "¿Quisiste decir {suggestion}?"
 PREVIEW_COST = "Costo de producción"
 PREVIEW_HINT = "Completá impresora, filamento, gramos y minutos para ver el costo."
+# Supply lines (D27): section title, add button, remove icon tooltip / `aria-label`,
+# line labels (`Otro` adds `SUPPLY_NAME` / `SUPPLY_UNIT_COST`), preview rows and hint
+JOB_SUPPLIES = "Insumos"
+ADD_SUPPLY = "Agregar insumo"
+REMOVE_SUPPLY = "Quitar insumo"
+JOB_SUPPLY = "Insumo"
+CHOOSE_SUPPLY = "Elegí un insumo"
+SUPPLY_OTRO = "Otro"
+JOB_SUPPLY_QUANTITY = "Cantidad"
+PREVIEW_SUPPLIES = "Insumos"
+PREVIEW_TOTAL = "Costo total"
+PREVIEW_SUPPLIES_HINT = "Completá los datos de los insumos para ver el costo."
 JOB_CREATED = "Impresión registrada."
 JOB_SAVED = "Cambios guardados."
 

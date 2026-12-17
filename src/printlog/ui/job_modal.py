@@ -19,8 +19,12 @@ Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
 (per line `i`, 0-based: `job-filament_id-{i}`, `job-grams-{i}`,
 `job-grams-helper-{i}`, `job-grams-hint-{i}`, `job-filament-remove-{i}`;
 `job-filament-add`, and `job-filaments-error` for a list error under the
-`Filamentos` title), the preview
-(`job-preview-cost`, `job-preview-2x` / `3x` / `4x`, `job-preview-hint`),
+`Filamentos` title), the supply lines (per line `i`: `job-supply_id-{i}`,
+`job-supply-quantity-{i}`, `job-supply-name-{i}`, `job-supply-unit_cost-{i}`,
+`job-supply-total-{i}`, `job-supply-remove-{i}`; `job-supply-add`, and
+`job-supplies-error` under the `Insumos` title), the preview
+(`job-preview-cost`, `job-preview-supplies`, `job-preview-total`,
+`job-preview-2x` / `3x` / `4x`, `job-preview-hint`),
 `job-cancel`, `job-save`, the discard confirmation `job-discard`, the
 `job-image-slot` with the image input (`ui/image_input.py`, its own markers).
 
@@ -38,6 +42,12 @@ line is not mutating; a removed row is deleted and the rows after it are
 marked again with their new index. Each line offers the active filaments plus
 the filament it had when the modal opened (`_LineRow.own`); a line added
 later offers only the active ones.
+
+**Insumos** (D27): one `_SupplyRow` per supply line, 0 to 10, built the same
+way. The select offers the active supplies, the line's own supply from when
+the modal opened, then `Otro`; `Nombre` and `Costo unitario ($)` are shown
+only for `Otro` and keep their text while hidden (it is neither compared nor
+sent, `SupplyLineForm`).
 """
 
 import logging
@@ -54,7 +64,8 @@ from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
-from printlog.schemas.print_job import FILAMENT_LINES_MAX, PrintJobUpdate
+from printlog.services import supply as supply_service
+from printlog.schemas.print_job import FILAMENT_LINES_MAX, SUPPLY_LINES_MAX, PrintJobUpdate
 from printlog.services.errors import DomainError, NotFoundError
 from printlog.services.storage import ImageIntent
 from printlog.ui import messages
@@ -66,12 +77,16 @@ from printlog.ui.job_form import (
     FAILED,
     FILAMENTS,
     OK,
+    OTRO,
     STATUS_OPTIONS,
+    SUPPLIES,
     FilamentOption,
     JobForm,
     LineForm,
     LoadedJob,
     PrinterOption,
+    SupplyLineForm,
+    SupplyOption,
     error_key,
     line_key,
     build_job_input,
@@ -80,21 +95,27 @@ from printlog.ui.job_form import (
     new_form,
     option_labels,
     preview_costs,
+    preview_hint,
     preview_texts,
     selector_options,
+    supply_key,
+    supply_total_text,
 )
-from printlog.ui.parsing import grams_helper, grams_hint, minutes_helper
+from printlog.ui.parsing import grams_helper, grams_hint, minutes_helper, money_helper
 
 logger = logging.getLogger(__name__)
 
 _PREVIEW_MARKERS = {
     messages.PREVIEW_COST: "job-preview-cost",
+    messages.PREVIEW_SUPPLIES: "job-preview-supplies",
+    messages.PREVIEW_TOTAL: "job-preview-total",
     messages.HEADER_2X: "job-preview-2x",
     messages.HEADER_3X: "job-preview-3x",
     messages.HEADER_4X: "job-preview-4x",
 }
 _HELPER = "text-caption text-grey-7"
 _LINE_FIELDS = ("filament_id", "grams_used")
+_SUPPLY_FIELDS = ("supply_id", "quantity", "name", "unit_cost")
 
 
 def _save_job(
@@ -111,7 +132,41 @@ def _save_job(
             job_service.update_job(db, job_id, payload, image_intent, image_data)  # type: ignore[arg-type]
 
 
-def _read_options(
+@dataclass
+class _Options:
+    """What the modal's selectors offer, read when it opens."""
+
+    printers: list[PrinterOption]
+    filaments: list[FilamentOption]  # the active ones, in catalog order
+    owns: dict[int, FilamentOption]  # the edited job's line filaments
+    supplies: list[SupplyOption]  # the active ones, in catalog order
+    supply_owns: dict[int, SupplyOption]  # the edited job's catalog supplies
+
+
+def _read_options(loaded: LoadedJob | None = None) -> _Options:
+    """Active printers (plus the edited job's printer when inactive), active
+    filaments and supplies in catalog order, and the rows of the job's line
+    filaments and catalog supplies by id (active or not; a missing one is left out)."""
+    printers, filaments, owns = _read_printers_and_filaments(
+        None if loaded is None else loaded.printer_id,
+        () if loaded is None else loaded.filament_ids,
+    )
+    with db_session() as db:
+        supplies = [
+            SupplyOption.from_model(s) for s in supply_service.list_supplies(db, active_only=True)
+        ]
+        supply_owns: dict[int, SupplyOption] = {}
+        for supply_id in () if loaded is None else loaded.supply_ids:
+            try:
+                supply_owns[supply_id] = SupplyOption.from_model(
+                    supply_service.get_supply(db, supply_id)
+                )
+            except NotFoundError:
+                pass
+    return _Options(printers, filaments, owns, supplies, supply_owns)
+
+
+def _read_printers_and_filaments(
     current_printer_id: int | None = None,
     line_filament_ids: Sequence[int] = (),
 ) -> tuple[list[PrinterOption], list[FilamentOption], dict[int, FilamentOption]]:
@@ -168,6 +223,37 @@ class _LineRow:
         return LineForm(self.select.value, self.grams.value or "")
 
 
+@dataclass(eq=False)
+class _SupplyRow:
+    """One supply line's elements; `own` is the supply the line had when the modal opened."""
+
+    own: SupplyOption | None
+    container: ui.column
+    select: ui.select
+    quantity: ui.input
+    total: ui.label
+    otro: ui.row
+    name: ui.input
+    unit_cost: ui.input
+    unit_cost_helper: ui.label
+    remove: ui.button
+
+    def mark(self, index: int) -> None:
+        self.select.mark(f"job-supply_id-{index}")
+        self.quantity.mark(f"job-supply-quantity-{index}")
+        self.name.mark(f"job-supply-name-{index}")
+        self.unit_cost.mark(f"job-supply-unit_cost-{index}")
+        self.total.mark(f"job-supply-total-{index}")
+        self.remove.mark(f"job-supply-remove-{index}")
+
+    def value(self) -> SupplyLineForm:
+        """The line's values; name and unit cost only while `Otro` (the hidden text is not sent)."""
+        quantity = self.quantity.value or ""
+        if self.select.value != OTRO:
+            return SupplyLineForm(self.select.value, quantity)
+        return SupplyLineForm(OTRO, quantity, self.name.value or "", self.unit_cost.value or "")
+
+
 class JobModal:
     """The dialog, its inputs and handlers; `reload_list()` re-reads the list keeping the filter."""
 
@@ -178,7 +264,10 @@ class JobModal:
         self.printers: list[PrinterOption] = []
         self.filaments: list[FilamentOption] = []  # the active ones, in catalog order
         self.owns: dict[int, FilamentOption] = {}  # the edited job's line filaments
+        self.supplies: list[SupplyOption] = []  # the active ones, in catalog order
+        self.supply_owns: dict[int, SupplyOption] = {}  # the edited job's catalog supplies
         self.rows: list[_LineRow] = []
+        self.supply_rows: list[_SupplyRow] = []
         self._placeholders: dict[ui.select, str] = {}
         self._build()
 
@@ -213,6 +302,7 @@ class JobModal:
         self.part.on_value_change(lambda: self._on_change(self.part))
         self.printer = self._select(messages.HEADER_PRINTER, messages.CHOOSE_PRINTER, "job-printer_id")
         self._build_filaments()
+        self._build_supplies()
         with ui.row().classes("w-full no-wrap gap-4"):
             with ui.column().classes("col gap-0"):
                 self.minutes = ui.input(messages.JOB_MINUTES).classes("w-full").mark("job-minutes")
@@ -316,6 +406,103 @@ class JobModal:
         self._after_lines_change()
         self._on_change(None)
 
+    # --- Supply lines (D27) ---
+
+    def _build_supplies(self) -> None:
+        """**Insumos**: the title, a list error under it, the lines and **Agregar insumo**."""
+        with ui.column().classes("w-full gap-1").mark("job-supplies"):
+            ui.label(messages.JOB_SUPPLIES).classes("text-subtitle2")
+            self.supplies_error = ui.label().classes("text-caption text-negative").mark(
+                "job-supplies-error"
+            )
+            self.supplies_box = ui.column().classes("w-full gap-1")
+            self.add_supply_button = ui.button(
+                messages.ADD_SUPPLY, icon="add", on_click=self._on_add_supply
+            ).props("flat dense no-caps").mark("job-supply-add")
+
+    def _supply_labels(self, own: SupplyOption | None) -> dict[Any, str]:
+        """The active supplies (plus `own`) with their suffixes, then `Otro` last."""
+        labels: dict[Any, str] = option_labels(selector_options(self.supplies, own))  # type: ignore[arg-type]
+        labels[OTRO] = messages.SUPPLY_OTRO
+        return labels
+
+    def _add_supply_row(self, own: SupplyOption | None, line: SupplyLineForm) -> _SupplyRow:
+        """A supply line's elements at the end of the list (marked by the caller)."""
+        labels = self._supply_labels(own)
+        value = line.supply_id if line.supply_id in labels else None
+        with self.supplies_box, ui.column().classes("w-full gap-0") as container:
+            with ui.row().classes("w-full no-wrap items-start gap-4"):
+                with ui.column().classes("col gap-0"):
+                    select = self._select(
+                        messages.JOB_SUPPLY, messages.CHOOSE_SUPPLY, "", labels, value
+                    )
+                with ui.column().classes("gap-0").style("width: 9rem"):
+                    quantity = ui.input(
+                        messages.JOB_SUPPLY_QUANTITY, value=line.quantity
+                    ).classes("w-full")
+                    total = ui.label().classes(_HELPER)
+                remove = ui.button(icon="close").props(
+                    f'flat round dense aria-label="{messages.REMOVE_SUPPLY}"'
+                ).classes("q-mt-sm")
+                remove.tooltip(messages.REMOVE_SUPPLY)
+            with ui.row().classes("w-full no-wrap items-start gap-4") as otro:
+                name = ui.input(messages.SUPPLY_NAME, value=line.name).classes("col")
+                with ui.column().classes("col gap-0"):
+                    unit_cost = ui.input(
+                        messages.SUPPLY_UNIT_COST, value=line.unit_cost
+                    ).classes("w-full")
+                    unit_cost_helper = ui.label().classes(_HELPER)
+        row = _SupplyRow(
+            own, container, select, quantity, total, otro, name, unit_cost, unit_cost_helper, remove
+        )
+        for element in (quantity, name, unit_cost):
+            element.on_value_change(lambda _, element=element: self._on_change(element))
+        remove.on_click(lambda: self._on_remove_supply(row))
+        self.supply_rows.append(row)
+        return row
+
+    def _set_supply_lines(
+        self, lines: Sequence[SupplyLineForm], owns: Sequence[SupplyOption | None]
+    ) -> None:
+        """Replace every supply line row (on open)."""
+        for row in self.supply_rows:
+            self._placeholders.pop(row.select, None)
+        self.supply_rows = []
+        self.supplies_box.clear()
+        for line, own in zip(lines, owns):
+            self._add_supply_row(own, line)
+        self._after_supplies_change()
+
+    def _after_supplies_change(self) -> None:
+        """Markers by index, **Agregar insumo** below 10, the list error cleared."""
+        for index, row in enumerate(self.supply_rows):
+            row.mark(index)
+        self.add_supply_button.set_enabled(len(self.supply_rows) < SUPPLY_LINES_MAX)
+        self.supplies_error.text = ""
+        self.supplies_error.set_visibility(False)
+
+    def _on_add_supply(self) -> None:
+        """**Agregar insumo** (not mutating): an empty line with the active supplies and `Otro`."""
+        if len(self.supply_rows) >= SUPPLY_LINES_MAX:
+            return
+        self._add_supply_row(None, SupplyLineForm())
+        self._after_supplies_change()
+        self._on_change(None)
+
+    def _on_remove_supply(self, row: _SupplyRow) -> None:
+        """A supply line's remove icon (not mutating); every line can be removed."""
+        if row not in self.supply_rows:
+            return
+        self.supply_rows.remove(row)
+        self._placeholders.pop(row.select, None)
+        row.container.delete()
+        self._after_supplies_change()
+        self._on_change(None)
+
+    def _supply_catalog(self) -> list[SupplyOption]:
+        """Every supply row a line may name: the job's own ones and the active ones."""
+        return [*self.supply_owns.values(), *self.supplies]
+
     def _date_input(self) -> ui.input:
         """`Fecha de impresión`: `dd/mm/aaaa` text with a date picker (Quasar mask `DD/MM/YYYY`)."""
         with ui.input(messages.JOB_DATE).classes("col").mark("job-date") as field:
@@ -357,6 +544,7 @@ class JobModal:
             part_name=self.part.value or "",
             printer_id=self.printer.value,
             lines=tuple(row.value() for row in self.rows),
+            supplies=tuple(row.value() for row in self.supply_rows),
             minutes=self.minutes.value or "",
             date=self.date.value or "",
             status=self.status.value or OK,
@@ -365,17 +553,22 @@ class JobModal:
         )
 
     def is_dirty(self) -> bool:
-        """Any text, selector, status, the date or the filament lines (as a list of
-        filament and grams text) differ from their opening value, or an image is
-        pending, or **Quitar imagen** is pending (D17)."""
+        """Any text, selector, status, the date, the filament lines (as a list of
+        filament and grams text) or the supply lines (`SupplyLineForm`) differ
+        from their opening value, or an image is pending, or **Quitar imagen**
+        is pending (D17)."""
         return self.form() != self.opened or self.image.state.is_changed()
 
     def _set_options(self) -> None:
-        """Printer options, and each line's: the active filaments plus its own."""
-        pairs: list[tuple[ui.select, Sequence[Any]]] = [(self.printer, self.printers)]
-        pairs += [(row.select, selector_options(self.filaments, row.own)) for row in self.rows]  # type: ignore[arg-type]
-        for select, options in pairs:
-            labels = option_labels(options)
+        """Printer options, and each line's: the active filaments (supplies, then `Otro`)
+        plus its own."""
+        pairs: list[tuple[ui.select, dict[Any, str]]] = [(self.printer, option_labels(self.printers))]  # type: ignore[arg-type]
+        pairs += [
+            (row.select, option_labels(selector_options(self.filaments, row.own)))  # type: ignore[arg-type]
+            for row in self.rows
+        ]
+        pairs += [(row.select, self._supply_labels(row.own)) for row in self.supply_rows]
+        for select, labels in pairs:
             value = select.value if select.value in labels else None
             select.set_options(labels, value=value)
             self._update_placeholder(select)
@@ -405,7 +598,7 @@ class JobModal:
 
     def show_errors(self, errors: dict[str, str]) -> None:
         """Each message under its input (any `printed_at` error under the date input),
-        a line error under that line's field, a list error under `Filamentos`."""
+        a line error under that line's field, a list error under `Filamentos` / `Insumos`."""
         for key, element in self._error_inputs().items():
             element.error = errors.get(key)
         for index, row in enumerate(self.rows):
@@ -413,6 +606,13 @@ class JobModal:
             row.grams.error = errors.get(line_key(index, "grams_used"))
         self.filaments_error.text = errors.get(FILAMENTS, "")
         self.filaments_error.set_visibility(bool(self.filaments_error.text))
+        for index, row in enumerate(self.supply_rows):
+            row.select.error = errors.get(supply_key(index, "supply_id"))
+            row.quantity.error = errors.get(supply_key(index, "quantity"))
+            row.name.error = errors.get(supply_key(index, "name"))
+            row.unit_cost.error = errors.get(supply_key(index, "unit_cost"))
+        self.supplies_error.text = errors.get(SUPPLIES, "")
+        self.supplies_error.set_visibility(bool(self.supplies_error.text))
 
     # --- Change handlers (not mutating) ---
 
@@ -426,6 +626,10 @@ class JobModal:
             row.helper.text = grams_helper(row.grams.value or "")
             row.hint.text = grams_hint(row.grams.value or "")
         self.minutes_helper.text = minutes_helper(self.minutes.value or "")
+        for row in self.supply_rows:
+            row.otro.set_visibility(row.select.value == OTRO)
+            row.unit_cost_helper.text = money_helper(row.unit_cost.value or "")
+            row.total.text = supply_total_text(row.value(), self.loaded, self._supply_catalog())
         self.refresh_preview()
         self._sync_save_button()
 
@@ -449,10 +653,15 @@ class JobModal:
             self.printers,
             self._catalog(),
             get_settings().default_kwh_cost,
+            self._supply_catalog(),
         )
         for label, text in preview_texts(costs).items():
             self.preview_values[label].text = text
-        self.preview_hint.set_visibility(costs is None)
+        if costs is not None:
+            self.preview_hint.set_visibility(False)
+            return
+        self.preview_hint.text = preview_hint(self.form(), self.printers, self._catalog())
+        self.preview_hint.set_visibility(True)
 
     # --- Opening (not mutating) ---
 
@@ -465,6 +674,11 @@ class JobModal:
             self.owns.get(filament_id) for filament_id in loaded.filament_ids
         ]
         self._set_lines(form.lines, owns)
+        supply_owns = [
+            self.supply_owns.get(line.supply_id) if isinstance(line.supply_id, int) else None
+            for line in form.supplies
+        ]
+        self._set_supply_lines(form.supplies, supply_owns)
         self._fill(form)
         self.show_errors({})
         self._on_status_change()
@@ -480,7 +694,7 @@ class JobModal:
     def open_create(self) -> None:
         """**Nueva impresión**: defaults per §5 (single active item preselected, `OK`, now)."""
         try:
-            self.printers, self.filaments, self.owns = _read_options()
+            self._use_options(_read_options())
         except Exception:
             logger.exception("Reading the job modal options failed")
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
@@ -494,9 +708,7 @@ class JobModal:
             try:
                 with db_session() as db:
                     loaded = LoadedJob.from_model(job_service.get_job(db, job_id))
-                self.printers, self.filaments, self.owns = _read_options(
-                    loaded.printer_id, loaded.filament_ids
-                )
+                self._use_options(_read_options(loaded))
             except NotFoundError:
                 self._job_not_found()
                 return
@@ -505,6 +717,10 @@ class JobModal:
                 ui.notify(messages.UNEXPECTED_ERROR, type="negative")
                 return
             self._open(loaded, form_from_job(loaded, get_settings().timezone))
+
+    def _use_options(self, options: _Options) -> None:
+        self.printers, self.filaments, self.owns = options.printers, options.filaments, options.owns
+        self.supplies, self.supply_owns = options.supplies, options.supply_owns
 
     def _job_not_found(self) -> None:
         self.dialog.close()
@@ -563,6 +779,9 @@ class JobModal:
         """The error key of a service error's field (a line field needs its line index)."""
         if field in _LINE_FIELDS:
             return line_key(index, field) if index is not None and index < len(self.rows) else None
+        if field in _SUPPLY_FIELDS:
+            in_range = index is not None and index < len(self.supply_rows)
+            return supply_key(index, field) if in_range else None  # type: ignore[arg-type]
         return field if field in self._error_inputs() else None
 
     def _domain_error(self, exc: DomainError) -> None:
@@ -576,18 +795,14 @@ class JobModal:
             ui.notify(message, type="negative")
 
     def _not_found(self, exc: NotFoundError) -> None:
-        """A referenced printer or filament is gone: the message under it, the options re-read;
-        else the job itself is gone."""
+        """A referenced printer, filament or supply is gone: the message under it, the
+        options re-read; else the job itself is gone."""
         key = self._field_key(exc.loc, exc.index)
-        if exc.loc not in ("printer_id", "filament_id") or key is None:
+        if exc.loc not in ("printer_id", "filament_id", "supply_id") or key is None:
             self._job_not_found()
             return
-        loaded = self.loaded
         try:
-            self.printers, self.filaments, self.owns = _read_options(
-                None if loaded is None else loaded.printer_id,
-                () if loaded is None else loaded.filament_ids,
-            )
+            self._use_options(_read_options(self.loaded))
         except Exception:
             logger.exception("Reading the job modal options failed")
         self._set_options()

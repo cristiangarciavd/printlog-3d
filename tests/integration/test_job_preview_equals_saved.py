@@ -2,7 +2,8 @@
 
 The job modal's preview (`job_form.preview_costs()`) equals what `job_service`
 stores for the same form values, in the three snapshot scenarios, with the
-catalog price changed after the first save.
+catalog prices changed after the first save. The job has a catalog supply line
+and an **Otro** one (D27); the edit changes a quantity and adds a supply.
 """
 
 from datetime import UTC, datetime
@@ -10,16 +11,21 @@ from datetime import UTC, datetime
 import pytest
 
 from printlog.config import get_settings
-from printlog.models import Filament, Printer
+from printlog.models import Filament, Printer, Supply
 from printlog.schemas.filament import FilamentUpdate
+from printlog.schemas.supply import SupplyUpdate
 from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
+from printlog.services import supply as supply_service
 from printlog.ui.job_form import (
+    OTRO,
     FilamentOption,
     LineForm,
     LoadedJob,
     PrinterOption,
+    SupplyLineForm,
+    SupplyOption,
     build_job_input,
     diff_job_form,
     form_from_job,
@@ -44,58 +50,82 @@ def items(db):
         Filament(material="PETG", color="Rojo", brand="Printalot", price_per_kg=31234,
                  is_active=True, created_at=clock.now()),
     ]
-    db.add_all(printers + filaments)
+    supplies = [
+        Supply(name="Imán 10 mm", unit_cost=150, is_active=True, created_at=clock.now()),
+        Supply(name="Tornillo", unit_cost=30, is_active=True, created_at=clock.now()),
+    ]
+    db.add_all(printers + filaments + supplies)
     db.commit()
-    return printers, filaments
+    return printers, filaments, supplies
 
 
-def _options(db, printers, filaments):
+def _options(db, printers, filaments, supplies):
     db.expire_all()
     return (
         [PrinterOption.from_model(p) for p in printers],
         [FilamentOption.from_model(f) for f in filaments],
+        [SupplyOption.from_model(s) for s in supplies],
     )
 
 
 @pytest.mark.parametrize("scenario", ["create", "edit_same_items", "edit_changed_item"])
 def test_preview_equals_saved(db, items, scenario):
-    printers, filaments = items
+    printers, filaments, supplies = items
     kwh = get_settings().default_kwh_cost
     now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
-    p_opts, f_opts = _options(db, printers, filaments)
+    p_opts, f_opts, s_opts = _options(db, printers, filaments, supplies)
     form = new_form(p_opts, f_opts, now, TZ).with_values(
         part_name="Soporte", printer_id=printers[0].id,
         lines=(LineForm(filaments[0].id, "27,19"),), minutes="56", date="05/12/2026",
+        supplies=(
+            SupplyLineForm(supplies[0].id, "2"), SupplyLineForm(OTRO, "1", " Caja ", "499,5")
+        ),
     )
-    preview = preview_costs(form, None, p_opts, f_opts, kwh)
+    preview = preview_costs(form, None, p_opts, f_opts, kwh, s_opts)
     created = job_service.create_job(db, build_job_input(form, TZ).payload)
     if scenario == "create":
         saved = created
     else:
         # The catalog price changes after the first save.
         filament_service.update_filament(db, filaments[0].id, FilamentUpdate(price_per_kg=45000))
+        for supply in supplies:
+            supply_service.update_supply(db, supply.id, SupplyUpdate(unit_cost=supply.unit_cost * 2))
         loaded = LoadedJob.from_model(job_service.get_job(db, created.id))
-        p_opts, f_opts = _options(db, printers, filaments)
+        p_opts, f_opts, s_opts = _options(db, printers, filaments, supplies)
         opened = form_from_job(loaded, TZ)
         edited = opened.with_values(
             lines=(LineForm(filaments[0].id, "31,04"),), minutes="75", status="FAILED",
             failure_reason="x",
+            supplies=(
+                SupplyLineForm(supplies[0].id, "3"),
+                opened.supplies[1],
+                SupplyLineForm(supplies[1].id, "4"),
+            ),
         )
         if scenario == "edit_changed_item":
             edited = edited.with_values(printer_id=printers[1].id)
-        preview = preview_costs(edited, loaded, p_opts, f_opts, kwh)
+        preview = preview_costs(edited, loaded, p_opts, f_opts, kwh, s_opts)
         payload = diff_job_form(loaded, edited, opened, TZ).payload
         saved = job_service.update_job(db, created.id, payload)
     assert preview is not None
-    assert saved_values(saved) == (preview.job_values(), preview.line_values())
+    assert saved_values(saved) == (
+        preview.job_values(), preview.line_values(), preview.supply_values()
+    )
     if scenario == "edit_same_items":
         assert saved.filament_lines[0].filament_price_kg_snapshot == 20000
     if scenario == "edit_changed_item":
         assert saved.filament_lines[0].filament_price_kg_snapshot == 45000
+    if scenario == "create":
+        assert (saved.supplies_cost, saved.total_cost) == (800, 1459)  # E4
+    else:
+        # The kept Imán line keeps 150 (any printer change); the new Tornillo takes 60
+        assert [line.unit_cost_snapshot for line in saved.supply_lines] == [150, 500, 60]
+        assert saved.supplies_cost == 3 * 150 + 500 + 4 * 60
 
 
-def saved_values(saved) -> tuple[dict, list[dict]]:
-    """The saved job's cost columns and its lines, keyed like `JobCosts.job_values()` / `line_values()`."""
+def saved_values(saved) -> tuple[dict, list[dict], list[dict]]:
+    """The saved job's cost columns and its lines, keyed like `JobCosts.job_values()` /
+    `line_values()` / `supply_values()`."""
     names = (
         "printer_name_snapshot",
         "printer_power_watts_snapshot",
@@ -118,6 +148,10 @@ def saved_values(saved) -> tuple[dict, list[dict]]:
         "filament_brand_snapshot",
         "filament_price_kg_snapshot",
     )
+    supply_names = ("position", "supply_id", "quantity", "name_snapshot", "unit_cost_snapshot")
     job = {name: getattr(saved, name) for name in names}
     lines = [{name: getattr(item, name) for name in line_names} for item in saved.filament_lines]
-    return job, lines
+    supply_lines = [
+        {name: getattr(item, name) for name in supply_names} for item in saved.supply_lines
+    ]
+    return job, lines, supply_lines

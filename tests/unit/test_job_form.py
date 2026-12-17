@@ -1,8 +1,9 @@
 """Pure job modal logic (spec §5 *New / Edit Job Modal*, §4.2; `ui/job_form.py`).
 
 AC-JOB-28, 30, 34 (diff part), 35, 37, 38 (defaults), 40, 43, 56 (preview),
-58 (preview), 60 (diff), 61 (dirty), 70 (error mapping); AC-CAT-08, 09, 18
-(selector part); D22 (date only); D26 (filament lines).
+58 (preview), 60 (diff), 61 (dirty), 65 to 69, 70 (error mapping), 71;
+AC-CAT-08, 09, 18, 33 (selector part); D22 (date only); D26 (filament
+lines); D27 (supply lines).
 """
 
 from datetime import UTC, datetime
@@ -15,13 +16,18 @@ from printlog.ui import job_form as job_form_module
 from printlog.ui import messages
 from printlog.ui.job_form import (
     NO_VALUE,
+    OTRO,
+    SUPPLIES,
     FilamentOption,
     FILAMENTS,
     JobForm,
     LineForm,
     LoadedJob,
     LoadedLine,
+    LoadedSupplyLine,
     PrinterOption,
+    SupplyLineForm,
+    SupplyOption,
     build_job_input,
     diff_job_form,
     error_key,
@@ -30,8 +36,11 @@ from printlog.ui.job_form import (
     line_key,
     option_labels,
     preview_costs,
+    preview_hint,
     preview_texts,
     selector_options,
+    supply_key,
+    supply_total_text,
 )
 
 TZ = "America/Argentina/Mendoza"
@@ -41,6 +50,8 @@ PLA = FilamentOption(1, "PLA", "Negro", "Grilon3", 20000, True)
 PETG = FilamentOption(2, "PETG", "Rojo", "Printalot", 30000, True)
 GLOW = FilamentOption(3, "PLA", "Glow", "Grilon3", 35000, True)
 NOW = datetime(2026, 12, 5, 13, 30, tzinfo=UTC)  # 10:30 in Mendoza
+IMAN = SupplyOption(1, "Imán 10 mm", 150, True)
+TORNILLO = SupplyOption(2, "Tornillo", 30, True)
 
 
 def _form(**values) -> JobForm:
@@ -89,8 +100,11 @@ def _loaded(grams_used=Decimal("27.2"), lines=None, **values) -> LoadedJob:
     return LoadedJob(**(defaults | values))
 
 
-def _preview(form: JobForm, loaded=None, printers=(BAMBU, PRUSA), filaments=(PLA, PETG, GLOW)):
-    return preview_texts(preview_costs(form, loaded, printers, filaments, 150))
+def _preview(
+    form: JobForm, loaded=None, printers=(BAMBU, PRUSA), filaments=(PLA, PETG, GLOW),
+    supplies=(IMAN, TORNILLO),
+):
+    return preview_texts(preview_costs(form, loaded, printers, filaments, 150, supplies))
 
 
 # --- Selector options ---
@@ -162,8 +176,11 @@ def test_form_from_job_loads_every_line_in_order():
 
 
 def test_preview_official_example():
+    # AC-JOB-66: no supply line -> `Insumos $ 0`, `Costo total` = production cost
     assert _preview(_form()) == {
         messages.PREVIEW_COST: "$ 659",
+        messages.PREVIEW_SUPPLIES: "$ 0",
+        messages.PREVIEW_TOTAL: "$ 659",
         "2x": "$ 1.318",
         "3x": "$ 1.977",
         "4x": "$ 2.636",
@@ -204,6 +221,8 @@ def test_preview_failed_shows_only_the_cost():
     # AC-JOB-37
     assert _preview(_form(status="FAILED")) == {
         messages.PREVIEW_COST: "$ 659",
+        messages.PREVIEW_SUPPLIES: "$ 0",
+        messages.PREVIEW_TOTAL: "$ 659",
         "2x": NO_VALUE,
         "3x": NO_VALUE,
         "4x": NO_VALUE,
@@ -250,6 +269,7 @@ def test_build_job_input_create():
         "part_name": "Soporte",
         "printer_id": 1,
         "filaments": [{"filament_id": 1, "grams_used": Decimal("27.2")}],
+        "supplies": [],  # AC-JOB-66: no supply line
         "print_time_minutes": 56,
         "status": "OK",
         "printed_at": datetime(2026, 12, 5, 3, 0, tzinfo=UTC),  # D22: 05/12/2026 00:00 Mendoza
@@ -438,6 +458,8 @@ def test_preview_of_e2():
     form = _form(lines=(LineForm(PLA.id, "27,19"), LineForm(GLOW.id, "10,5")))
     assert _preview(form) == {
         messages.PREVIEW_COST: "$ 1.026",
+        messages.PREVIEW_SUPPLIES: "$ 0",
+        messages.PREVIEW_TOTAL: "$ 1.026",
         "2x": "$ 2.052",
         "3x": "$ 3.078",
         "4x": "$ 4.104",
@@ -558,3 +580,325 @@ def test_edit_errors_block_the_payload():
 def test_job_form_does_not_import_nicegui():
     with open(job_form_module.__file__, encoding="utf-8") as source:
         assert "nicegui" not in source.read()
+
+
+# --- Supply lines (D27) ---
+
+E4_SUPPLIES = (SupplyLineForm(IMAN.id, "2"), SupplyLineForm(OTRO, "1", "Caja", "500"))
+E4_STORED = (
+    LoadedSupplyLine(IMAN.id, 2, "Imán 10 mm", 150),
+    LoadedSupplyLine(None, 1, "Caja", 500),
+)
+
+
+def _e4_loaded(**values) -> LoadedJob:
+    return _loaded(supply_lines=E4_STORED, **values)
+
+
+def _rows(texts: dict[str, str]) -> list[str]:
+    labels = (messages.PREVIEW_COST, messages.PREVIEW_SUPPLIES, messages.PREVIEW_TOTAL, "2x", "3x", "4x")
+    return [texts[label] for label in labels]
+
+
+def test_preview_of_e4():
+    # AC-JOB-65: E1 + Imán 10 mm x 2 + Otro Caja x 1 at 500
+    assert _rows(_preview(_form(supplies=E4_SUPPLIES))) == [
+        "$ 659", "$ 800", "$ 1.459", "$ 2.118", "$ 2.777", "$ 3.436"
+    ]
+
+
+def test_preview_of_e4_failed():
+    # E6: the three cost rows, `—` in the tiers
+    texts = _preview(_form(supplies=E4_SUPPLIES, status="FAILED"))
+    assert _rows(texts) == ["$ 659", "$ 800", "$ 1.459", NO_VALUE, NO_VALUE, NO_VALUE]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        SupplyLineForm(IMAN.id, ""),
+        SupplyLineForm(IMAN.id, "0"),
+        SupplyLineForm(IMAN.id, "101"),
+        SupplyLineForm(IMAN.id, "1,5"),
+        SupplyLineForm(None, "1"),
+        SupplyLineForm(99, "1"),  # not a known supply
+        SupplyLineForm(OTRO, "1", "", "500"),
+        SupplyLineForm(OTRO, "1", "   ", "500"),
+        SupplyLineForm(OTRO, "1", "Caja", ""),
+        SupplyLineForm(OTRO, "1", "Caja", "abc"),
+        SupplyLineForm(OTRO, "1", "Caja", "1000001"),
+        SupplyLineForm(OTRO, "1", "x" * 101, "500"),
+        SupplyLineForm(TORNILLO.id, "2"),  # Tornillo on two lines
+    ],
+)
+def test_preview_dashes_while_a_supply_input_is_missing(line):
+    # AC-JOB-71 (first part): `—` everywhere and the supplies hint
+    form = _form(supplies=(SupplyLineForm(TORNILLO.id, "1"), line))
+    assert set(_preview(form).values()) == {NO_VALUE}
+    assert preview_hint(form, [BAMBU], [PLA]) == messages.PREVIEW_SUPPLIES_HINT
+
+
+def test_production_hint_wins_over_the_supplies_hint():
+    # AC-JOB-71 (second part)
+    form = _form(supplies=(SupplyLineForm(IMAN.id, ""),), lines=_one(grams=""))
+    assert preview_hint(form, [BAMBU], [PLA]) == messages.PREVIEW_HINT
+    assert preview_hint(_form(lines=_one(grams="")), [BAMBU], [PLA]) == messages.PREVIEW_HINT
+    assert messages.PREVIEW_SUPPLIES_HINT == "Completá los datos de los insumos para ver el costo."
+
+
+def test_two_otro_lines_with_the_same_name_are_fine():
+    # AC-JOB-68
+    lines = (SupplyLineForm(OTRO, "1", "Caja", "500"), SupplyLineForm(OTRO, "2", "Caja", "100"))
+    assert _preview(_form(supplies=lines))[messages.PREVIEW_SUPPLIES] == "$ 700"
+    result = build_job_input(_form(supplies=lines), TZ)
+    assert result.errors == {}
+    assert [line.name for line in result.payload.supplies] == ["Caja", "Caja"]
+
+
+def test_otro_unit_cost_rounds_up_like_the_schema():
+    lines = (SupplyLineForm(OTRO, "3", " Caja ", "100,01"),)
+    assert _preview(_form(supplies=lines))[messages.PREVIEW_SUPPLIES] == "$ 303"
+    (sent,) = build_job_input(_form(supplies=lines), TZ).payload.supplies
+    assert (sent.name, sent.quantity, sent.unit_cost) == ("Caja", 3, 101)
+
+
+def test_preview_edit_keeps_the_supply_snapshot():
+    # AC-JOB-69: the catalog price changed to 200; the stored line keeps 150
+    pricier = SupplyOption(IMAN.id, "Imán 10 mm", 200, False)
+    loaded = _e4_loaded()
+    form = form_from_job(loaded, TZ)
+    assert _preview(form, loaded, supplies=(pricier,))[messages.PREVIEW_SUPPLIES] == "$ 800"
+    # Without the catalog row too (the stored line is enough)
+    assert _preview(form, loaded, supplies=())[messages.PREVIEW_SUPPLIES] == "$ 800"
+    # A supply added later takes the current catalog cost: 800 + 2 x 30
+    added = form.with_values(supplies=(*form.supplies, SupplyLineForm(TORNILLO.id, "2")))
+    assert _preview(added, loaded)[messages.PREVIEW_SUPPLIES] == "$ 860"
+
+
+def test_supply_line_total_helper():
+    assert supply_total_text(SupplyLineForm(IMAN.id, "2"), None, [IMAN]) == "= $ 300"
+    assert supply_total_text(SupplyLineForm(OTRO, "1", "Caja", "500"), None, []) == "= $ 500"
+    assert supply_total_text(SupplyLineForm(OTRO, "2", "", "1.500"), None, []) == "= $ 3.000"
+    for line in (
+        SupplyLineForm(IMAN.id, ""),
+        SupplyLineForm(IMAN.id, "0"),
+        SupplyLineForm(IMAN.id, "101"),
+        SupplyLineForm(None, "2"),
+        SupplyLineForm(OTRO, "2", "Caja", ""),
+        SupplyLineForm(99, "2"),
+    ):
+        assert supply_total_text(line, None, [IMAN]) == ""
+    # On edit, the stored snapshot while the job has the supply; else the catalog cost
+    pricier = SupplyOption(IMAN.id, "Imán 10 mm", 200, True)
+    loaded = _e4_loaded()
+    assert supply_total_text(SupplyLineForm(IMAN.id, "3"), loaded, [pricier]) == "= $ 450"
+    assert supply_total_text(SupplyLineForm(IMAN.id, "3"), None, [pricier]) == "= $ 600"
+    assert supply_total_text(SupplyLineForm(TORNILLO.id, "3"), loaded, [TORNILLO]) == "= $ 90"
+
+
+def test_form_from_job_loads_the_supply_lines():
+    loaded = _loaded(supply_lines=(*E4_STORED, LoadedSupplyLine(None, 12, "Bolsa", 1500)))
+    assert form_from_job(loaded, TZ).supplies == (
+        *E4_SUPPLIES,
+        SupplyLineForm(OTRO, "12", "Bolsa", "1.500"),
+    )
+    assert new_form([BAMBU], [PLA], NOW, TZ).supplies == ()  # no supply line on create
+
+
+def test_build_job_input_with_supplies():
+    # AC-JOB-65 (input)
+    result = build_job_input(_form(supplies=E4_SUPPLIES), TZ)
+    assert result.errors == {}
+    assert result.payload.model_dump(exclude_unset=True)["supplies"] == [
+        {"supply_id": IMAN.id, "quantity": 2},
+        {"supply_id": None, "quantity": 1, "name": "Caja", "unit_cost": 500},
+    ]
+
+
+def test_a_catalog_line_never_sends_otro_text():
+    # AC-JOB-67: text kept from `Otro` is not sent, so no `otro_field_not_allowed`
+    line = SupplyLineForm(IMAN.id, "2", "Caja", "500")
+    result = build_job_input(_form(supplies=(line,)), TZ)
+    assert result.errors == {}
+    assert result.payload.model_dump(exclude_unset=True)["supplies"] == [
+        {"supply_id": IMAN.id, "quantity": 2}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "errors"),
+    [
+        # AC-JOB-67: Otro with an empty unit cost
+        (SupplyLineForm(OTRO, "1", "Caja", ""), {"unit_cost": messages.REQUIRED}),
+        (SupplyLineForm(OTRO, "1", " ", "500"), {"name": messages.REQUIRED}),
+        (SupplyLineForm(OTRO, "1", "x" * 101, "500"), {"name": "Máximo 100 caracteres."}),
+        (SupplyLineForm(OTRO, "1", "Caja", "27.32"), {"unit_cost": messages.DECIMAL_COMMA}),
+        (SupplyLineForm(OTRO, "1", "Caja", "1000001"), {"unit_cost": "El máximo es $ 1.000.000."}),
+        (SupplyLineForm(OTRO, "1", "Caja", "-1"), {"unit_cost": messages.NOT_NEGATIVE}),
+        (SupplyLineForm(OTRO, "", "", ""), {
+            "quantity": messages.REQUIRED, "name": messages.REQUIRED, "unit_cost": messages.REQUIRED,
+        }),
+        # AC-JOB-68: quantity messages (the supply line's `{le}`, not the quote's 1.000)
+        (SupplyLineForm(IMAN.id, "1,5"), {"quantity": messages.INVALID_NUMBER}),
+        (SupplyLineForm(IMAN.id, "0"), {"quantity": "Tiene que ser al menos 1."}),
+        (SupplyLineForm(IMAN.id, "101"), {"quantity": "El máximo es 100."}),
+        (SupplyLineForm(IMAN.id, ""), {"quantity": messages.REQUIRED}),
+        (SupplyLineForm(None, "2"), {"supply_id": messages.REQUIRED_CHOICE}),
+    ],
+)
+def test_supply_line_errors_under_their_line(line, errors):
+    first = SupplyLineForm(TORNILLO.id, "1")
+    result = build_job_input(_form(supplies=(first, line)), TZ)
+    assert result.payload is None
+    assert result.errors == {supply_key(1, field): message for field, message in errors.items()}
+
+
+def test_quantity_comma_is_the_parse_int_message():
+    # AC-JOB-68: `1,5` shows what `parse_int()` says about it
+    from printlog.ui.parsing import NumberParseError, parse_int
+
+    with pytest.raises(NumberParseError) as exc:
+        parse_int("1,5")
+    result = build_job_input(_form(supplies=(SupplyLineForm(IMAN.id, "1,5"),)), TZ)
+    assert result.errors == {supply_key(0, "quantity"): exc.value.message}
+
+
+def test_supply_list_limits():
+    # AC-JOB-66 / AC-JOB-70 (modal part): 10 lines save; 11 -> `too_long` under the title
+    ten = tuple(SupplyLineForm(OTRO, "1", "Caja", "1") for _ in range(10))
+    assert len(build_job_input(_form(supplies=ten), TZ).payload.supplies) == 10
+    eleven = (*ten, SupplyLineForm(OTRO, "1", "Caja", "1"))
+    result = build_job_input(_form(supplies=eleven), TZ)
+    assert result.errors == {SUPPLIES: "Máximo 10 insumos."}
+
+
+def test_unchanged_supplies_are_not_sent():
+    loaded = _e4_loaded()
+    opened = form_from_job(loaded, TZ)
+    assert _diff(opened, loaded).payload is None
+    # Same values in other texts: a trimmed name, a rounded cost, no change
+    same = opened.with_values(
+        supplies=(opened.supplies[0], SupplyLineForm(OTRO, "1", " Caja ", "499,5"))
+    )
+    assert _diff(same, loaded).payload is None
+    assert "supplies" not in _diff(opened.with_values(notes="n"), loaded).payload.model_fields_set
+
+
+@pytest.mark.parametrize(
+    ("supplies", "expected"),
+    [
+        # A quantity change sends every line
+        (
+            (SupplyLineForm(IMAN.id, "3"), SupplyLineForm(OTRO, "1", "Caja", "500")),
+            [(IMAN.id, 3, None, None), (None, 1, "Caja", 500)],
+        ),
+        # Otro name / unit cost
+        (
+            (SupplyLineForm(IMAN.id, "2"), SupplyLineForm(OTRO, "1", "Caja grande", "500")),
+            [(IMAN.id, 2, None, None), (None, 1, "Caja grande", 500)],
+        ),
+        (
+            (SupplyLineForm(IMAN.id, "2"), SupplyLineForm(OTRO, "1", "Caja", "600")),
+            [(IMAN.id, 2, None, None), (None, 1, "Caja", 600)],
+        ),
+        # Swapped order, a line removed, every line removed, a line added
+        (
+            (SupplyLineForm(OTRO, "1", "Caja", "500"), SupplyLineForm(IMAN.id, "2")),
+            [(None, 1, "Caja", 500), (IMAN.id, 2, None, None)],
+        ),
+        ((SupplyLineForm(IMAN.id, "2"),), [(IMAN.id, 2, None, None)]),
+        ((), []),
+        (
+            (*E4_SUPPLIES, SupplyLineForm(TORNILLO.id, "4")),
+            [(IMAN.id, 2, None, None), (None, 1, "Caja", 500), (TORNILLO.id, 4, None, None)],
+        ),
+        # Otro switched to a catalog supply
+        (
+            (SupplyLineForm(IMAN.id, "2"), SupplyLineForm(TORNILLO.id, "1")),
+            [(IMAN.id, 2, None, None), (TORNILLO.id, 1, None, None)],
+        ),
+    ],
+)
+def test_supplies_sent_only_when_the_parsed_list_differs(supplies, expected):
+    # AC-JOB-69 (diff part)
+    loaded = _e4_loaded()
+    result = _diff(form_from_job(loaded, TZ).with_values(supplies=supplies), loaded)
+    assert result.errors == {}
+    assert result.payload.model_fields_set == {"supplies"}
+    assert [
+        (line.supply_id, line.quantity, line.name, line.unit_cost) for line in result.payload.supplies
+    ] == expected
+
+
+def test_edit_supply_errors_use_the_line_index():
+    loaded = _e4_loaded()
+    opened = form_from_job(loaded, TZ)
+    added = _diff(opened.with_values(supplies=(*opened.supplies, SupplyLineForm())), loaded)
+    assert added.payload is None
+    assert added.errors == {
+        supply_key(2, "supply_id"): messages.REQUIRED_CHOICE,
+        supply_key(2, "quantity"): messages.REQUIRED,
+    }
+    otro = _diff(opened.with_values(supplies=(opened.supplies[0], SupplyLineForm(OTRO, "1", "Caja", ""))), loaded)
+    assert otro.errors == {supply_key(1, "unit_cost"): messages.REQUIRED}
+
+
+def test_dirty_compares_the_supply_line_texts():
+    # AC-JOB-69 (D17): adding a line is a change; adding an empty one and removing it is not
+    opened = form_from_job(_e4_loaded(), TZ)
+    added = opened.with_values(supplies=(*opened.supplies, SupplyLineForm()))
+    assert added != opened
+    assert added.with_values(supplies=added.supplies[:2]) == opened
+    assert opened.with_values(supplies=opened.supplies[:1]) != opened
+    assert opened.with_values(supplies=(opened.supplies[0], SupplyLineForm(OTRO, "1", "Caja", "500,0"))) != opened
+
+
+@pytest.mark.parametrize(
+    ("loc", "key"),
+    [
+        (("supplies", 0, "quantity"), "supplies.0.quantity"),
+        (("supplies", 2, "unit_cost"), "supplies.2.unit_cost"),
+        (("supplies", 1, "supply_id"), "supplies.1.supply_id"),
+        (("supplies",), SUPPLIES),
+    ],
+)
+def test_supply_error_key(loc, key):
+    assert error_key(loc) == key
+
+
+def test_supply_selector_labels():
+    # AC-CAT-33 (select half): `Caja`, `Iman (#1)`, `imán (#2)` in catalog order
+    supplies = [
+        SupplyOption(3, "Caja", 500, True),
+        SupplyOption(1, "Iman", 150, True),
+        SupplyOption(2, "imán", 150, True),
+    ]
+    assert list(option_labels(supplies).values()) == ["Caja", "Iman (#1)", "imán (#2)"]
+    # The edited line's inactive supply stays, marked
+    old = SupplyOption(4, "Caja", 100, False)
+    assert option_labels(selector_options(supplies[:1], old)) == {
+        3: "Caja (#3)", 4: "Caja (#4) (inactivo)"
+    }
+
+
+@pytest.mark.parametrize(
+    ("loc", "text"),
+    [
+        (("supplies", 0, "quantity"), "El máximo es 100."),
+        (("quantity",), "El máximo es 1.000."),
+        (("supplies", 0, "unit_cost"), "El máximo es $ 1.000.000."),
+    ],
+)
+def test_le_map_is_looked_up_by_the_loc_tail(loc, text):
+    error = {"type": "less_than_equal", "loc": loc, "ctx": {"le": 1}}
+    assert messages.validation_message(error) == text
+
+
+def test_supply_list_and_otro_messages():
+    assert messages.validation_message({"type": "too_long", "loc": ("supplies",)}) == "Máximo 10 insumos."
+    assert messages.validation_message(
+        {"type": "otro_field_not_allowed", "loc": ("supplies", 0, "name")}
+    ) == "Este dato solo se usa con Otro."
+    assert messages.validation_message(
+        {"type": "missing", "loc": ("supplies", 0, "supply_id")}
+    ) == messages.REQUIRED_CHOICE

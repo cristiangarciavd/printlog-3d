@@ -107,7 +107,7 @@ def test_texts_verbatim():
     )
     assert m.REQUIRED == "Completá este campo."
     assert m.REQUIRED_CHOICE == "Elegí una opción."
-    assert m.CHOICE_FIELDS == {"printer_id", "filament_id"}
+    assert m.CHOICE_FIELDS == {"printer_id", "filament_id", "supply_id"}
     assert m.MAX_LENGTH.format(max_length=100) == "Máximo 100 caracteres."
     assert m.AT_LEAST.format(ge=1) == "Tiene que ser al menos 1."
     assert m.NOT_NEGATIVE == "No puede ser negativo."
@@ -121,7 +121,7 @@ def test_validation_types():
     assert set(messages.VALIDATION_MESSAGES) == {
         "missing", "string_too_short", "string_too_long", "greater_than",
         "greater_than_equal", "less_than_equal", "int_type", "finite_number",
-        "decimal_parsing", "timezone_aware", "unit_price_not_allowed",
+        "decimal_parsing", "timezone_aware", "unit_price_not_allowed", "otro_field_not_allowed",
     }
     assert all(text.strip() for text in messages.VALIDATION_MESSAGES.values())
 
@@ -136,6 +136,7 @@ def test_max_values_map():
         "unit_cost": "$ 1.000.000",
         "unit_price": "$ 300.000.000",
         "quantity": "1.000",
+        ("supplies", "quantity"): "100",  # D27: a supply line's quantity, by the loc tail
         "discount_percent": "100",
     }
     assert messages.AT_MOST.format(le=messages.MAX_VALUES["grams_used"]) == (
