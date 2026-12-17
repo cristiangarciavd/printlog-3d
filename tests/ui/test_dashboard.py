@@ -317,7 +317,7 @@ async def test_failed_row_prices(user: User, db, ana):
     await _open(user)
     failed_row = _row(user, failed.id)
     assert "$ 750" in failed_row
-    assert failed_row.count("—") == 3
+    assert failed_row.count("—") == 4  # the three tiers and `Insumos` (no supply line, D27)
     ok_row = _row(user, ok.id)
     assert ["$ 500", "$ 1.000", "$ 1.500", "$ 2.000"] == [t for t in ok_row if t.startswith("$")]
     assert not _one(user, f"job-{failed.id}-quote").enabled
@@ -421,13 +421,14 @@ HEADERS = [
     "Gramos",
     "Duración",
     "Estado",
+    "Insumos",
     "Costo",
     "2x",
     "3x",
     "4x",
     "Acciones",
 ]
-NUMERIC = {"Gramos", "Duración", "Costo", "2x", "3x", "4x"}
+NUMERIC = {"Gramos", "Duración", "Insumos", "Costo", "2x", "3x", "4x"}
 # Cell index (0 = thumbnail) of each column, as in `HEADERS` + 1.
 COLUMN = {name: i + 1 for i, name in enumerate(HEADERS)}
 OUT_OF_FLOW = ("sr-only", "absolute", "fixed")
@@ -462,13 +463,13 @@ def _wraps_anywhere(element: ui.element) -> bool:
 
 
 async def test_headers(user: User, db, ana):
-    """AC-DSH-24: 13 in-flow header cells; the thumbnail's is empty with sr-only `Imagen`."""
+    """AC-DSH-24: 14 in-flow header cells; the thumbnail's is empty with sr-only `Imagen`."""
     printer, filament = _catalogs(db)
     _seed(db, _job(printer, filament))
 
     await _open(user)
     header = _header_cells(user)
-    assert len(header) == 13
+    assert len(header) == 14
     assert all(_in_flow(cell) for cell in header)
     assert [cell.text for cell in header[1:]] == HEADERS
     image = header[0]
@@ -479,7 +480,7 @@ async def test_headers(user: User, db, ana):
 
 
 async def test_rows_line_up_with_headers(user: User, db, ana):
-    """AC-DSH-25: 13 cells per row wrapper, the thumbnail first, one wrapper per job."""
+    """AC-DSH-25: 14 cells per row wrapper, the thumbnail first, one wrapper per job."""
     printer, filament = _catalogs(db)
     first, second = _seed(
         db,
@@ -495,7 +496,7 @@ async def test_rows_line_up_with_headers(user: User, db, ana):
     ]
     for row, job in zip(rows, (first, second), strict=True):
         cells = _cells(row)
-        assert len(cells) == len(_header_cells(user)) == 13
+        assert len(cells) == len(_header_cells(user)) == 14
         assert cells[0] is _one(user, f"job-{job.id}-thumb")
         assert all(_in_flow(cell) for cell in cells)
         assert _one(user, f"job-{job.id}-status") in cells[COLUMN["Estado"]].descendants()

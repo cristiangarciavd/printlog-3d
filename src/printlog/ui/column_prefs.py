@@ -95,6 +95,7 @@ COLUMNS: tuple[Column, ...] = (
     Column("grams", messages.HEADER_GRAMS, "auto", numeric=True),
     Column("duration", messages.HEADER_DURATION, "auto", numeric=True),
     Column("status", messages.HEADER_STATUS, _TEXT_TRACK.format(fr=1.5)),
+    Column("supplies", messages.HEADER_SUPPLIES, "auto", numeric=True),
     Column("cost", messages.HEADER_COST, "auto", numeric=True),
     Column("x2", messages.HEADER_2X, "auto", numeric=True),
     Column("x3", messages.HEADER_3X, "auto", numeric=True),

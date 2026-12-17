@@ -237,6 +237,14 @@ HEADER_4X = "4x"
 # `HEADER_COLOR`, `HEADER_BRAND`, `HEADER_GRAMS` and `HEADER_COST`
 VIEW_FILAMENTS = "Ver filamentos"
 CLOSE = "Cerrar"
+# Job list supplies column and info dialog (D27, #98): the header (also the
+# picker checkbox and the dialog title), the icon's tooltip / `aria-label`, and
+# the dialog's headers (`HEADER_UNIT_COST` too) and its last row; **Cerrar** is `CLOSE`
+HEADER_SUPPLIES = "Insumos"
+VIEW_SUPPLIES = "Ver insumos"
+HEADER_SUPPLY = "Insumo"
+HEADER_QUANTITY = "Cantidad"
+HEADER_TOTAL = "Total"
 # Column picker (D24): the gear's tooltip / `aria-label` and the reset button
 COLUMNS = "Columnas"
 RESET_COLUMNS = "Restablecer columnas"
