@@ -1,6 +1,6 @@
 """The migration chain matches the models (§7 *Migration Test*, §3.1 *Migrations*).
 
-AC-DB-01, AC-DB-02, AC-DB-10, AC-DB-11 and AC-DB-12. The only tests that use Alembic.
+AC-DB-01, AC-DB-02, AC-DB-10, AC-DB-11, AC-DB-12 and AC-DB-17 (`0005`). The only tests that use Alembic.
 They run on a temporary SQLite file, never in memory, and reset the engine so
 the file is not left locked on Windows.
 """
@@ -25,7 +25,7 @@ from printlog.models import Base, PrintJob
 
 VERSIONS = Path(database.__file__).resolve().parent / "migrations" / "versions"
 # The revision chain, oldest first (spec §3.1 *Migrations*).
-CHAIN = ["0001", "0002", "0003", "0004"]
+CHAIN = ["0001", "0002", "0003", "0004", "0005"]
 HEAD = CHAIN[-1]
 TABLES = {
     "alembic_version",
@@ -36,6 +36,7 @@ TABLES = {
     "print_job_filaments",
     "supplies",
     "print_job_supplies",
+    "cost_variables",
 }
 
 
@@ -339,7 +340,7 @@ def test_0004_adds_supply_costs_without_touching_the_jobs(tmp_path):  # AC-DB-11
         with engine.connect() as conn:
             assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
             assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
-            assert MigrationContext.configure(conn).get_current_revision() == "0004"
+            assert MigrationContext.configure(conn).get_current_revision() == HEAD
         with Session(engine) as db:
             job = db.get(PrintJob, 1)
             assert (job.supplies_cost, job.total_cost, job.supply_lines) == (0, 659, [])
@@ -374,3 +375,31 @@ def test_0004_downgrade_is_one_way():  # AC-DB-12
     assert (module.revision, module.down_revision) == ("0004", "0003")
     with pytest.raises(NotImplementedError):
         module.downgrade()
+
+
+# --- 0005: cost variables (D30) ----------------------------------------------------
+
+
+def test_0005_creates_cost_variables_empty(db_url):
+    # AC-DB-17 (`0005` part), spec §3.1 *Migrations*: the row is seeded at startup.
+    database.migrate()
+    diff, tables, revision = _diff_and_tables(db_url)
+    assert "cost_variables" in tables and diff == [] and revision == HEAD
+    con = sqlite3.connect(db_url.removeprefix("sqlite:///"))
+    try:
+        assert con.execute("SELECT COUNT(*) FROM cost_variables").fetchone() == (0,)
+    finally:
+        con.close()
+
+
+def test_0005_downgrade_drops_cost_variables(db_url):
+    # AC-DB-17: `0005` is reversible; its `downgrade()` drops `cost_variables` only.
+    cfg = _alembic_config(db_url)
+    command.upgrade(cfg, "0005")
+    command.downgrade(cfg, "-1")
+    _, tables, revision = _diff_and_tables(db_url)
+    assert tables == TABLES - {"cost_variables"}
+    assert revision == "0004"
+    command.upgrade(cfg, "0005")
+    diff, tables, _ = _diff_and_tables(db_url)
+    assert tables == TABLES and diff == []

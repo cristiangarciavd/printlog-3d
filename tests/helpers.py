@@ -5,6 +5,9 @@ import logging
 import pytest
 from nicegui.testing import User
 
+from printlog.database import db_session
+from printlog.schemas.cost_variables import CostVariablesUpdate
+from printlog.services.variables import CostVariables, get_variables, update_variables
 from printlog.ui import messages
 
 ANA_PASSWORD = "secreto-de-ana"
@@ -39,3 +42,20 @@ async def log_in(user: User, username: str, password: str) -> None:
     user.find(messages.LOGIN_BUTTON).click()
     await user.should_see(messages.NAV_LOGOUT, retries=50)
     await user.should_see(messages.NEW_JOB, retries=50)
+
+
+def set_kwh(value: int) -> None:
+    """Set the kWh variable (D30) and commit, in its own session.
+
+    `DEFAULT_KWH_COST` only seeds the variable, so a test that drives a job's
+    kWh sets the variable instead (acceptance-cases.md, *Cost inputs after
+    D29 / D30*).
+    """
+    with db_session() as db:
+        update_variables(db, CostVariablesUpdate(kwh_cost=value))
+
+
+def current_variables() -> CostVariables:
+    """The stored `cost_variables` row, read in its own session."""
+    with db_session() as db:
+        return get_variables(db)

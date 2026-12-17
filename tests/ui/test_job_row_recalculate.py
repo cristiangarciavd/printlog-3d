@@ -13,7 +13,6 @@ import pytest
 from nicegui import ui
 from nicegui.testing import User
 
-from printlog import config
 from printlog.models import Filament, Printer, PrintJob
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate
@@ -24,7 +23,7 @@ from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.ui import dashboard, messages
 from printlog.ui.formatting import format_ars
-from tests.helpers import ANA_PASSWORD, log_in
+from tests.helpers import ANA_PASSWORD, log_in, set_kwh
 
 pytestmark = pytest.mark.asyncio
 
@@ -176,8 +175,7 @@ async def test_failed_job(user: User, db, ana, monkeypatch):
         db, printer.id, PrinterUpdate(power_watts=300, wear_cost_per_hour=200)
     )
     _raise_price(db, filament)
-    monkeypatch.setenv("DEFAULT_KWH_COST", "200")
-    config.get_settings.cache_clear()
+    set_kwh(200)
     await _open(user)
     _click(user, job.id)
     await _notified(user, UPDATED)

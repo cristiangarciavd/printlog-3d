@@ -23,17 +23,14 @@ from printlog.services import printer as printer_service
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
 from printlog.services.pdf_generator import generate_quote_pdf
 
+from tests.helpers import set_kwh
+
 NOW = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
 def fixed_clock(monkeypatch):
     monkeypatch.setattr(clock, "now", lambda: NOW)
-
-
-def set_kwh(monkeypatch, value: int) -> None:
-    monkeypatch.setenv("DEFAULT_KWH_COST", str(value))
-    config.get_settings.cache_clear()
 
 
 def make_catalog(db, power_watts=150, wear=100, price=20000):
@@ -69,7 +66,7 @@ def quote(**data) -> QuoteRequest:
 
 @pytest.fixture
 def official_job(db, monkeypatch) -> PrintJob:
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, filament = make_catalog(db)
     job = make_job(db, printer, filament)
     assert (job.price_2x, job.price_3x, job.price_4x) == (1318, 1977, 2636)
@@ -92,7 +89,7 @@ def test_not_found(db):
     ],
 )
 def test_failed_job_quote(db, monkeypatch, request_data):  # AC-QTE-10
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, filament = make_catalog(db)
     job = make_job(db, printer, filament, status="FAILED", failure_reason="Warping")
     with pytest.raises(DomainError) as exc:
@@ -101,7 +98,7 @@ def test_failed_job_quote(db, monkeypatch, request_data):  # AC-QTE-10
 
 
 def test_failed_job_with_zero_cost_reports_failed_first(db, monkeypatch):
-    set_kwh(monkeypatch, 0)
+    set_kwh(0)
     printer, filament = make_catalog(db, wear=0, price=0)
     job = make_job(db, printer, filament, status="FAILED", failure_reason="Warping")
     with pytest.raises(DomainError) as exc:
@@ -111,7 +108,7 @@ def test_failed_job_with_zero_cost_reports_failed_first(db, monkeypatch):
 
 @pytest.mark.parametrize("tier", ["2x", "3x", "4x"])
 def test_zero_unit_price(db, monkeypatch, tier):  # AC-QTE-11
-    set_kwh(monkeypatch, 0)
+    set_kwh(0)
     printer, filament = make_catalog(db, wear=0, price=0)
     job = make_job(db, printer, filament)
     assert job.production_cost == 0
@@ -121,7 +118,7 @@ def test_zero_unit_price(db, monkeypatch, tier):  # AC-QTE-11
 
 
 def test_zero_cost_job_custom_price_works(db, monkeypatch):
-    set_kwh(monkeypatch, 0)
+    set_kwh(0)
     printer, filament = make_catalog(db, wear=0, price=0)
     job = make_job(db, printer, filament)
     result = generate_quote_pdf(
@@ -137,7 +134,7 @@ def test_stored_tier_after_catalog_change(db, monkeypatch, official_job):  # AC-
     filament_id = job.filament_lines[0].filament_id
     filament_service.update_filament(db, filament_id, FilamentUpdate(price_per_kg=90000))
     printer_service.update_printer(db, job.printer_id, PrinterUpdate(wear_cost_per_hour=5000))
-    set_kwh(monkeypatch, 900)
+    set_kwh(900)
     result = generate_quote_pdf(db, job.id, quote(discount_percent=10))
     lines = pdf_lines(result.content)
     assert "Precio unitario $ 1.977" in lines
@@ -165,7 +162,7 @@ def test_custom_uses_request_price(db, official_job):
 
 
 def test_filename_and_date_from_one_instant(db, monkeypatch):  # AC-QTE-13
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     monkeypatch.setenv("TIMEZONE", "America/Argentina/Mendoza")
     config.get_settings.cache_clear()
     printer, filament = make_catalog(db)
@@ -199,7 +196,7 @@ def test_settings_read_at_call_time(db, monkeypatch, official_job):
 
 
 def test_multi_line_job_shows_the_material_types(db, monkeypatch):  # AC-QTE-33, PLA + pla
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, filament = make_catalog(db)
     glow = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="pla", color="Glow", price_per_kg=35000)

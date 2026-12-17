@@ -11,6 +11,7 @@ class Base(DeclarativeBase):
     pass
 
 
+from printlog.models.cost_variables import CostVariablesRow  # noqa: E402
 from printlog.models.filament import Filament  # noqa: E402
 from printlog.models.print_job import PrintJob, PrintJobFilament, PrintJobSupply  # noqa: E402
 from printlog.models.printer import Printer  # noqa: E402
@@ -19,6 +20,7 @@ from printlog.models.user import User  # noqa: E402
 
 __all__ = [
     "Base",
+    "CostVariablesRow",
     "Filament",
     "PrintJob",
     "PrintJobFilament",

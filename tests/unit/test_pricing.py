@@ -27,6 +27,7 @@ from printlog.schemas.printer import POWER_WATTS_MAX, WEAR_COST_PER_HOUR_MAX
 from printlog.services import pricing
 from printlog.services.pricing import (
     MULTIFILAMENT,
+    CostVariables,
     FilamentLineCosts,
     JobCosts,
     JobState,
@@ -56,6 +57,11 @@ OFFICIAL_JOB = ("Bambu Lab A1", 150, 100, 150)
 OFFICIAL_LINE = ("PLA Negro (Grilon3)", "PLA", "Negro", "Grilon3", 20000)
 OFFICIAL_SNAPSHOTS = (OFFICIAL_JOB, (OFFICIAL_LINE,))
 
+
+
+def at_kwh(kwh_cost: int) -> CostVariables:
+    """The variables a case before D29 / D30 means by "kWh `x`": margin `0` (part 2 applies it)."""
+    return CostVariables(kwh_cost=kwh_cost, error_margin_percent=0, labour_rate_per_hour=5000)
 
 def make_printer(id=1, name="Bambu Lab A1", power_watts=150, wear=100, is_active=True):
     return Printer(
@@ -112,7 +118,7 @@ def make_supply(id=1, name="Imán 10 mm", unit_cost=150, is_active=True):
 
 
 def official_costs() -> JobCosts:
-    return compute_job_costs(official_state(), None, make_printer(), by_id(make_filament()), {}, 150)
+    return compute_job_costs(official_state(), None, make_printer(), by_id(make_filament()), {}, at_kwh(150))
 
 
 # --- Types and signatures ---------------------------------------------------
@@ -147,7 +153,7 @@ def test_ac_prc_05_keyword_state_gives_official_result():  # AC-PRC-05
         status="OK",
         printer_id=1,
     )
-    costs = compute_job_costs(state, None, make_printer(), {1: make_filament()}, {}, kwh_cost=150)
+    costs = compute_job_costs(state, None, make_printer(), {1: make_filament()}, {}, at_kwh(150))
     assert costs == official_costs()
     assert snapshots(costs) == OFFICIAL_SNAPSHOTS
     assert (costs.production_cost, *tiers(costs)) == (659, 1318, 1977, 2636)
@@ -188,7 +194,7 @@ def test_job_costs_fields_match_print_job_columns():
 def test_line_values_carry_position():
     state = official_state(filament_lines=((2, Decimal("1")), (1, Decimal("2"))))
     costs = compute_job_costs(
-        state, None, make_printer(), by_id(make_filament(), make_filament(id=2)), {}, 150
+        state, None, make_printer(), by_id(make_filament(), make_filament(id=2)), {}, at_kwh(150)
     )
     assert [(v["position"], v["filament_id"]) for v in costs.line_values()] == [(0, 2), (1, 1)]
 
@@ -241,7 +247,7 @@ def test_official_example_formatted():
 def test_e2_two_lines():  # AC-PRC-17
     glow = make_filament(id=2, color="Glow", price=35000)
     state = official_state(filament_lines=((1, Decimal("27.2")), (2, Decimal("10.5"))))
-    costs = compute_job_costs(state, None, make_printer(), by_id(make_filament(), glow), {}, 150)
+    costs = compute_job_costs(state, None, make_printer(), by_id(make_filament(), glow), {}, at_kwh(150))
     # N = 32.640.000 + 22.050.000 + 1.260.000 + 5.600.000 = 61.550.000 -> 1025,83... -> 1026
     assert costs.production_cost == 1026
     assert tiers(costs) == (2052, 3078, 4104)
@@ -254,21 +260,21 @@ def test_e2_two_lines():  # AC-PRC-17
 def test_e3_one_ceiling_over_the_sum():  # AC-PRC-18
     state = JobState(((1, Decimal("0.5")), (2, Decimal("0.5"))), 1, "OK", 1, ())
     filaments = by_id(make_filament(price=1000), make_filament(id=2, price=1000))
-    costs = compute_job_costs(state, None, make_printer(power_watts=1, wear=0), filaments, {}, 0)
+    costs = compute_job_costs(state, None, make_printer(power_watts=1, wear=0), filaments, {}, at_kwh(0))
     # N = 30.000 + 30.000 + 1*1*0 + 0 = 60.000 -> 1, not 2 (a ceiling per line)
     assert costs.production_cost == 1
 
 
 def test_whole_sum_is_not_rounded_up():
     state = official_state(filament_lines=((1, Decimal("50")),), print_time_minutes=60)
-    costs = compute_job_costs(state, None, make_printer(wear=0), by_id(make_filament()), {}, 0)
+    costs = compute_job_costs(state, None, make_printer(wear=0), by_id(make_filament()), {}, at_kwh(0))
     assert costs.production_cost == 1000
     assert tiers(costs) == (2000, 3000, 4000)
 
 
 def test_all_costs_zero():
     costs = compute_job_costs(
-        official_state(), None, make_printer(wear=0), by_id(make_filament(price=0)), {}, 0
+        official_state(), None, make_printer(wear=0), by_id(make_filament(price=0)), {}, at_kwh(0)
     )
     assert costs.production_cost == 0
     assert tiers(costs) == (0, 0, 0)
@@ -283,7 +289,7 @@ def test_maximum_bounds():  # AC-PRC-03, AC-PRC-24 (E9)
     printer = make_printer(power_watts=POWER_WATTS_MAX, wear=WEAR_COST_PER_HOUR_MAX)
     filaments = by_id(*(make_filament(id=i, price=PRICE_PER_KG_MAX) for i, _ in lines))
     supplies = by_id(*(make_supply(id=i, unit_cost=UNIT_COST_MAX) for i, *_ in supply_lines))
-    costs = compute_job_costs(state, None, printer, filaments, supplies, 10000)
+    costs = compute_job_costs(state, None, printer, filaments, supplies, at_kwh(10000))
     assert len(costs.filament_lines) == 16
     assert len(costs.supply_lines) == 10
     assert costs.production_cost == 227_200_000
@@ -294,13 +300,13 @@ def test_maximum_bounds():  # AC-PRC-03, AC-PRC-24 (E9)
 
 def test_failed_has_cost_but_no_tiers_and_back_to_ok_recalculates():
     failed = compute_job_costs(
-        official_state(status="FAILED"), None, make_printer(), by_id(make_filament()), {}, 150
+        official_state(status="FAILED"), None, make_printer(), by_id(make_filament()), {}, at_kwh(150)
     )
     assert failed.production_cost == 659
     assert tiers(failed) == (None, None, None)
 
     back = compute_job_costs(
-        official_state(status="OK"), saved_job(failed), make_printer(), by_id(make_filament()), {}, 150
+        official_state(status="OK"), saved_job(failed), make_printer(), by_id(make_filament()), {}, at_kwh(150)
     )
     assert back.production_cost == 659
     assert tiers(back) == (1318, 1977, 2636)
@@ -318,7 +324,7 @@ def changed_catalog():
 def test_create_captures_from_items():
     costs = compute_job_costs(
         official_state(), None, make_printer(name="X1", power_watts=200, wear=50),
-        by_id(make_filament(brand="B", material="M", color="C", price=1000)), {}, 99,
+        by_id(make_filament(brand="B", material="M", color="C", price=1000)), {}, at_kwh(99),
     )
     assert snapshots(costs) == (("X1", 200, 50, 99), (("M C (B)", "M", "C", "B", 1000),))
 
@@ -326,7 +332,7 @@ def test_create_captures_from_items():
 def test_edit_same_items_keeps_snapshots_despite_catalog_changes():
     existing = saved_job(official_costs())
     printer, filament = changed_catalog()
-    costs = compute_job_costs(official_state(), existing, printer, by_id(filament), {}, 200)
+    costs = compute_job_costs(official_state(), existing, printer, by_id(filament), {}, at_kwh(200))
     assert snapshots(costs) == OFFICIAL_SNAPSHOTS
     assert costs.production_cost == 659
     assert tiers(costs) == (1318, 1977, 2636)
@@ -337,7 +343,7 @@ def test_edit_same_items_grams_or_minutes_recomputes_from_preserved_snapshots():
     printer, filament = changed_catalog()
 
     more_grams = compute_job_costs(
-        official_state(filament_lines=((1, Decimal("50")),)), existing, printer, by_id(filament), {}, 200
+        official_state(filament_lines=((1, Decimal("50")),)), existing, printer, by_id(filament), {}, at_kwh(200)
     )
     # 1000 + 21 + 93.33... = 1114.33... -> 1115
     assert snapshots(more_grams) == OFFICIAL_SNAPSHOTS
@@ -345,7 +351,7 @@ def test_edit_same_items_grams_or_minutes_recomputes_from_preserved_snapshots():
     assert tiers(more_grams) == (2230, 3345, 4460)
 
     more_minutes = compute_job_costs(
-        official_state(print_time_minutes=120), existing, printer, by_id(filament), {}, 200
+        official_state(print_time_minutes=120), existing, printer, by_id(filament), {}, at_kwh(200)
     )
     # 544 + 0.15*2*150 (45) + 2*100 (200) = 789
     assert snapshots(more_minutes) == OFFICIAL_SNAPSHOTS
@@ -355,7 +361,7 @@ def test_edit_same_items_grams_or_minutes_recomputes_from_preserved_snapshots():
 def _e2_saved():
     glow = make_filament(id=2, color="Glow", price=35000)
     state = official_state(filament_lines=((1, Decimal("27.2")), (2, Decimal("10.5"))))
-    costs = compute_job_costs(state, None, make_printer(), by_id(make_filament(), glow), {}, 150)
+    costs = compute_job_costs(state, None, make_printer(), by_id(make_filament(), glow), {}, at_kwh(150))
     return saved_job(costs), costs
 
 
@@ -371,13 +377,13 @@ def test_reorder_and_grams_keep_the_production_group():  # AC-PRC-25
     existing, stored = _e2_saved()
     printer, filaments = _changed_e2_catalog()
     swapped = official_state(filament_lines=((2, Decimal("10.5")), (1, Decimal("27.2"))))
-    costs = compute_job_costs(swapped, existing, printer, filaments, {}, 200)
+    costs = compute_job_costs(swapped, existing, printer, filaments, {}, at_kwh(200))
     assert snapshots(costs)[0] == OFFICIAL_JOB
     assert snapshots(costs)[1] == tuple(reversed(snapshots(stored)[1]))
     assert costs.production_cost == 1026
 
     grams = official_state(filament_lines=((1, Decimal("27.2")), (2, Decimal("20"))))
-    costs = compute_job_costs(grams, existing, printer, filaments, {}, 200)
+    costs = compute_job_costs(grams, existing, printer, filaments, {}, at_kwh(200))
     assert snapshots(costs) == snapshots(stored)
     # 32.640.000 + 20*35000*60 (42.000.000) + 1.260.000 + 5.600.000 = 81.500.000 -> 1358,33 -> 1359
     assert costs.production_cost == 1359
@@ -395,7 +401,7 @@ def test_reorder_and_grams_keep_the_production_group():  # AC-PRC-25
 def test_changed_filament_set_recaptures_the_whole_group(lines):  # AC-PRC-26
     existing, _ = _e2_saved()
     printer, filaments = _changed_e2_catalog()
-    costs = compute_job_costs(official_state(filament_lines=lines), existing, printer, filaments, {}, 200)
+    costs = compute_job_costs(official_state(filament_lines=lines), existing, printer, filaments, {}, at_kwh(200))
     assert snapshots(costs)[0] == ("A1 mod", 300, 200, 200)
     expected = tuple(
         (pricing.filament_label(filaments[fid]), filaments[fid].material, filaments[fid].color,
@@ -412,7 +418,7 @@ def test_changed_printer_recaptures_every_line():  # AC-PRC-26
     state = official_state(
         printer_id=2, filament_lines=((1, Decimal("27.2")), (2, Decimal("10.5")))
     )
-    costs = compute_job_costs(state, existing, printer, filaments, {}, 200)
+    costs = compute_job_costs(state, existing, printer, filaments, {}, at_kwh(200))
     assert snapshots(costs)[0] == ("Prusa MK4", 300, 500, 200)
     assert [line.filament_price_kg_snapshot for line in costs.filament_lines] == [30000, 40000]
 
@@ -422,7 +428,7 @@ def test_edit_changed_filament_recaptures_the_group():
     printer = make_printer(name="A1 renamed", power_watts=300, wear=500)
     filament = make_filament(id=2, brand="Otra", material="PETG", color="Rojo", price=30000)
     state = official_state(filament_lines=((2, Decimal("27.2")),))
-    costs = compute_job_costs(state, existing, printer, by_id(filament), {}, 200)
+    costs = compute_job_costs(state, existing, printer, by_id(filament), {}, at_kwh(200))
     assert snapshots(costs) == (
         ("A1 renamed", 300, 500, 200),
         (("PETG Rojo (Otra)", "PETG", "Rojo", "Otra", 30000),),
@@ -435,7 +441,7 @@ def test_edit_changed_printer_recaptures_the_group():
     existing = saved_job(official_costs())
     printer = make_printer(id=2, name="Prusa MK4", power_watts=300, wear=500)
     filament = make_filament(brand="Otra", material="PETG", color="Rojo", price=30000)
-    costs = compute_job_costs(official_state(printer_id=2), existing, printer, by_id(filament), {}, 200)
+    costs = compute_job_costs(official_state(printer_id=2), existing, printer, by_id(filament), {}, at_kwh(200))
     assert snapshots(costs) == (
         ("Prusa MK4", 300, 500, 200),
         (("PETG Rojo (Otra)", "PETG", "Rojo", "Otra", 30000),),
@@ -448,7 +454,7 @@ def test_inactive_unchanged_printer_is_recaptured():
     printer = make_printer(name="A1 viejo", power_watts=180, is_active=False)
     filament = make_filament(id=2, price=20000)
     state = official_state(filament_lines=((2, Decimal("27.2")),))
-    costs = compute_job_costs(state, existing, printer, by_id(filament), {}, 150)
+    costs = compute_job_costs(state, existing, printer, by_id(filament), {}, at_kwh(150))
     assert snapshots(costs) == (("A1 viejo", 180, 100, 150), (OFFICIAL_LINE,))
 
 
@@ -457,14 +463,14 @@ def test_refresh_recaptures_inactive_lines_too():
     printer, filaments = _changed_e2_catalog()
     filaments[2].is_active = False  # `is_active` plays no part in the cost step
     state = official_state(filament_lines=((1, Decimal("27.2")), (2, Decimal("10.5"))))
-    costs = compute_job_costs(state, None, printer, filaments, {}, 200)
+    costs = compute_job_costs(state, None, printer, filaments, {}, at_kwh(200))
     assert [line.filament_price_kg_snapshot for line in costs.filament_lines] == [30000, 40000]
     assert existing.filament_lines[1].filament_price_kg_snapshot == 35000
 
 
 def test_mismatched_printer_id_raises():
     with pytest.raises(ValueError):
-        compute_job_costs(official_state(), None, make_printer(id=2), by_id(make_filament()), {}, 150)
+        compute_job_costs(official_state(), None, make_printer(id=2), by_id(make_filament()), {}, at_kwh(150))
 
 
 @pytest.mark.parametrize(
@@ -472,15 +478,15 @@ def test_mismatched_printer_id_raises():
 )
 def test_missing_filament_row_raises(filaments):
     with pytest.raises(ValueError):
-        compute_job_costs(official_state(), None, make_printer(), filaments, {}, 150)
+        compute_job_costs(official_state(), None, make_printer(), filaments, {}, at_kwh(150))
 
 
 def test_repeated_or_no_filament_line_raises():
     lines = ((1, Decimal("1")), (1, Decimal("2")))
     with pytest.raises(ValueError):
-        compute_job_costs(official_state(filament_lines=lines), None, make_printer(), by_id(make_filament()), {}, 150)
+        compute_job_costs(official_state(filament_lines=lines), None, make_printer(), by_id(make_filament()), {}, at_kwh(150))
     with pytest.raises(ValueError):
-        compute_job_costs(official_state(filament_lines=()), None, make_printer(), {}, {}, 150)
+        compute_job_costs(official_state(filament_lines=()), None, make_printer(), {}, {}, at_kwh(150))
 
 
 # --- Filamento summary (ui.md §5, AC-DSH-60) --------------------------------
@@ -611,7 +617,7 @@ def cost_of(grams, minutes, price_kg=0, watts=0, wear=0, kwh=0) -> int:
     state = JobState(((1, Decimal(grams)),), minutes, "OK", 1, ())
     printer = make_printer(power_watts=watts, wear=wear)
     filament = make_filament(price=price_kg)
-    return compute_job_costs(state, None, printer, by_id(filament), {}, kwh).production_cost
+    return compute_job_costs(state, None, printer, by_id(filament), {}, at_kwh(kwh)).production_cost
 
 
 @pytest.mark.parametrize(
@@ -646,7 +652,7 @@ def test_minute_sweep_matches_exact_arithmetic(watts, wear, kwh, price_kg, grams
         minutes
         for minutes in range(1, 20161)
         if compute_job_costs(
-            JobState(((1, grams_d),), minutes, "OK", 1, ()), None, printer, filaments, {}, kwh
+            JobState(((1, grams_d),), minutes, "OK", 1, ()), None, printer, filaments, {}, at_kwh(kwh)
         ).production_cost
         != exact_cost([(grams_d, price_kg)], minutes, watts, wear, kwh)
     ]
@@ -685,7 +691,7 @@ def test_random_multi_line_jobs_match_exact_arithmetic():  # AC-PRC-29
             make_printer(power_watts=watts, wear=wear),
             filaments,
             supplies,
-            kwh,
+            at_kwh(kwh),
         )
         expected = exact_cost([(g, prices[i]) for i, g in lines], minutes, watts, wear, kwh)
         supplies_cost = sum(
@@ -723,7 +729,7 @@ def e4_costs(status="OK", filament_lines=None) -> JobCosts:
     if filament_lines is not None:
         state = dataclasses.replace(state, filament_lines=filament_lines)
         filaments = by_id(make_filament(), make_filament(id=2, color="Glow", price=35000))
-    return compute_job_costs(state, None, make_printer(), filaments, by_id(IMAN), 150)
+    return compute_job_costs(state, None, make_printer(), filaments, by_id(IMAN), at_kwh(150))
 
 
 def supply_rows(costs: JobCosts) -> list[tuple]:
@@ -769,19 +775,19 @@ def test_e7_refresh_recaptures_catalog_lines_only():  # AC-PRC-22 (E7)
     saved = saved_job(e4_costs())
     state = official_state(supply_lines=E4_SUPPLIES)
     iman = make_supply(unit_cost=200)
-    costs = compute_job_costs(state, None, printer, by_id(filament), by_id(iman), 200)
+    costs = compute_job_costs(state, None, printer, by_id(filament), by_id(iman), at_kwh(200))
     assert (costs.production_cost, costs.supplies_cost, costs.total_cost) == (1059, 900, 1959)
     assert tiers(costs) == (3018, 4077, 5136)
     assert supply_rows(costs) == [("Imán 10 mm", 2, 200, 1), ("Caja", 1, 500, None)]
     # The same edit with the stored job keeps every snapshot (no refresh).
-    kept = compute_job_costs(state, saved, printer, by_id(filament), by_id(iman), 200)
+    kept = compute_job_costs(state, saved, printer, by_id(filament), by_id(iman), at_kwh(200))
     assert (kept.production_cost, kept.supplies_cost) == (659, 800)
 
 
 def test_e8_supplies_on_a_zero_production_cost():  # AC-PRC-23 (E8)
     state = official_state(supply_lines=((None, 1, "Caja", 100),))
     costs = compute_job_costs(
-        state, None, make_printer(power_watts=0, wear=0), by_id(make_filament(price=0)), {}, 0
+        state, None, make_printer(power_watts=0, wear=0), by_id(make_filament(price=0)), {}, at_kwh(0)
     )
     assert (costs.production_cost, costs.supplies_cost, costs.total_cost) == (0, 100, 100)
     assert tiers(costs) == (100, 100, 100)
@@ -792,7 +798,7 @@ def test_quantity_edit_keeps_the_unit_cost_snapshot():  # AC-PRC-27
     printer, filament = changed_catalog()
     iman = make_supply(unit_cost=200)
     state = official_state(supply_lines=((1, 3, None, None), (None, 1, "Caja", 500)))
-    costs = compute_job_costs(state, saved, printer, by_id(filament), by_id(iman), 200)
+    costs = compute_job_costs(state, saved, printer, by_id(filament), by_id(iman), at_kwh(200))
     assert supply_rows(costs) == [("Imán 10 mm", 3, 150, 1), ("Caja", 1, 500, None)]
     assert costs.supplies_cost == 950
     # The production group is not recaptured by a supply change.
@@ -805,7 +811,7 @@ def test_new_catalog_line_captures_the_current_cost():  # AC-PRC-27
     printer, filament = changed_catalog()
     tornillo = make_supply(id=2, name="Tornillo", unit_cost=30)
     state = official_state(supply_lines=(*E4_SUPPLIES, (2, 4, None, None)))
-    costs = compute_job_costs(state, saved, printer, by_id(filament), by_id(tornillo), 200)
+    costs = compute_job_costs(state, saved, printer, by_id(filament), by_id(tornillo), at_kwh(200))
     assert supply_rows(costs)[2] == ("Tornillo", 4, 30, 2)
     assert supply_rows(costs)[0] == ("Imán 10 mm", 2, 150, 1)
     assert costs.supplies_cost == 920
@@ -818,14 +824,14 @@ def test_production_recapture_keeps_the_supply_snapshots():  # §4.2 independent
     state = official_state(printer_id=2, supply_lines=E4_SUPPLIES)
     other_printer = make_printer(id=2, name="Otra", power_watts=300, wear=200)
     iman = make_supply(unit_cost=999)
-    costs = compute_job_costs(state, saved, other_printer, by_id(filament), by_id(iman), 200)
+    costs = compute_job_costs(state, saved, other_printer, by_id(filament), by_id(iman), at_kwh(200))
     assert costs.printer_name_snapshot == "Otra"
     assert supply_rows(costs)[0] == ("Imán 10 mm", 2, 150, 1)
 
 
 def test_otro_lines_may_repeat_and_are_never_recaptured():
     state = official_state(supply_lines=((None, 1, "Caja", 500), (None, 2, "Caja", 10)))
-    costs = compute_job_costs(state, None, make_printer(), by_id(make_filament()), {}, 150)
+    costs = compute_job_costs(state, None, make_printer(), by_id(make_filament()), {}, at_kwh(150))
     assert supply_rows(costs) == [("Caja", 1, 500, None), ("Caja", 2, 10, None)]
     assert costs.supplies_cost == 520
 
@@ -834,13 +840,13 @@ def test_bad_supply_inputs_raise():
     filaments = by_id(make_filament())
     repeated = official_state(supply_lines=((1, 1, None, None), (1, 2, None, None)))
     with pytest.raises(ValueError, match="repeats a supply"):
-        compute_job_costs(repeated, None, make_printer(), filaments, by_id(IMAN), 150)
+        compute_job_costs(repeated, None, make_printer(), filaments, by_id(IMAN), at_kwh(150))
     unknown = official_state(supply_lines=((7, 1, None, None),))
     with pytest.raises(ValueError, match="supplies do not include"):
-        compute_job_costs(unknown, None, make_printer(), filaments, by_id(IMAN), 150)
+        compute_job_costs(unknown, None, make_printer(), filaments, by_id(IMAN), at_kwh(150))
     incomplete = official_state(supply_lines=((None, 1, "Caja", None),))
     with pytest.raises(ValueError, match="Otro"):
-        compute_job_costs(incomplete, None, make_printer(), filaments, {}, 150)
+        compute_job_costs(incomplete, None, make_printer(), filaments, {}, at_kwh(150))
 
 
 @pytest.mark.parametrize(
@@ -867,7 +873,7 @@ def test_line_costs_may_add_up_to_more_than_production_cost():
         make_printer(power_watts=1, wear=0),
         filaments,
         {},
-        0,
+        at_kwh(0),
     )
     assert costs.production_cost == 1
     assert [

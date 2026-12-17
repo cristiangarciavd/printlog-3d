@@ -14,6 +14,7 @@ import pytest
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.ui import job_form as job_form_module
 from printlog.ui import messages
+from printlog.services.pricing import CostVariables
 from printlog.ui.job_form import (
     NO_VALUE,
     OTRO,
@@ -44,6 +45,7 @@ from printlog.ui.job_form import (
 )
 
 TZ = "America/Argentina/Mendoza"
+VARIABLES = CostVariables(kwh_cost=150, error_margin_percent=0, labour_rate_per_hour=5000)
 BAMBU = PrinterOption(1, "Bambu Lab A1", 150, 100, True)
 PRUSA = PrinterOption(2, "Prusa MK4", 200, 50, True)
 PLA = FilamentOption(1, "PLA", "Negro", "Grilon3", 20000, True)
@@ -104,7 +106,7 @@ def _preview(
     form: JobForm, loaded=None, printers=(BAMBU, PRUSA), filaments=(PLA, PETG, GLOW),
     supplies=(IMAN, TORNILLO),
 ):
-    return preview_texts(preview_costs(form, loaded, printers, filaments, 150, supplies))
+    return preview_texts(preview_costs(form, loaded, printers, filaments, VARIABLES, supplies))
 
 
 # --- Selector options ---
@@ -208,13 +210,13 @@ def test_preview_official_example():
 )
 def test_preview_dashes_while_an_input_is_missing(values):
     # AC-JOB-28 (out-of-range values too)
-    assert preview_costs(_form(**values), None, [BAMBU], [PLA], 150) is None
+    assert preview_costs(_form(**values), None, [BAMBU], [PLA], VARIABLES) is None
     assert set(_preview(_form(**values)).values()) == {NO_VALUE}
 
 
 def test_preview_at_the_limits():
     form = _form(lines=_one(grams="5000"), minutes="20160")
-    assert preview_costs(form, None, [BAMBU], [PLA], 150) is not None
+    assert preview_costs(form, None, [BAMBU], [PLA], VARIABLES) is not None
 
 
 def test_preview_failed_shows_only_the_cost():
