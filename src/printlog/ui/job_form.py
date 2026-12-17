@@ -15,12 +15,12 @@ text) in the form; errors on a line use the key `line_key(i, field)`
 (`"filaments.1.grams_used"`) and errors on the whole list the key
 `FILAMENTS` (spec §1.1 *Line-indexed errors*).
 
-The modal has no supply inputs yet (#97): on edit the preview uses the job's
-stored supply lines (`LoadedJob.supply_lines`), which a save without
-`supplies` keeps, so preview = saved (D27).
+The supply lines (D27) are a tuple of `SupplyLineForm` (the select's value,
+an id or `OTRO`, and the quantity, name and unit cost texts); their errors
+use `supply_key(i, field)` (`"supplies.0.quantity"`) and `SUPPLIES`.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from decimal import Decimal
@@ -30,16 +30,26 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from printlog.models import Filament, Printer, PrintJob, PrintJobFilament, PrintJobSupply
+from printlog.models import Supply
 from printlog.schemas.print_job import (
     GramsUsed,
     PrintJobCreate,
     PrintJobUpdate,
     PrintTimeMinutes,
+    SupplyQuantity,
 )
+from printlog.schemas.supply import Name as SupplyName
+from printlog.schemas.supply import UnitCost
 from printlog.schemas.types import Grams
-from printlog.services.pricing import JobCosts, JobState, compute_job_costs, filament_label
+from printlog.services.pricing import (
+    JobCosts,
+    JobState,
+    SupplyInput,
+    compute_job_costs,
+    filament_label,
+)
 from printlog.ui import messages
-from printlog.ui.formatting import format_ars, format_grams, selector_labels
+from printlog.ui.formatting import format_ars, format_grams, format_int, selector_labels
 from printlog.ui.parsing import (
     NumberParseError,
     PrintedAtParseError,
@@ -55,6 +65,9 @@ NO_VALUE = "—"
 _GRAMS = TypeAdapter(Grams)
 _GRAMS_USED = TypeAdapter(GramsUsed)
 _MINUTES = TypeAdapter(PrintTimeMinutes)
+_SUPPLY_QUANTITY = TypeAdapter(SupplyQuantity)
+_SUPPLY_NAME = TypeAdapter(SupplyName)
+_UNIT_COST = TypeAdapter(UnitCost)
 
 
 # --- Plain copies of the rows the modal uses ---
@@ -93,6 +106,22 @@ class FilamentOption:
     @property
     def label(self) -> str:
         return filament_label(self)  # type: ignore[arg-type]  # read by attribute name
+
+
+@dataclass(frozen=True)
+class SupplyOption:
+    id: int
+    name: str
+    unit_cost: int
+    is_active: bool
+
+    @classmethod
+    def from_model(cls, supply: Supply) -> "SupplyOption":
+        return cls(**{f.name: getattr(supply, f.name) for f in fields(cls)})
+
+    @property
+    def label(self) -> str:
+        return self.name
 
 
 @dataclass(frozen=True)
@@ -155,7 +184,7 @@ class LoadedJob:
         return cls(**values, filament_lines=lines, supply_lines=supplies)
 
     @property
-    def supply_inputs(self) -> tuple[tuple[int | None, int, str | None, int | None], ...]:
+    def supply_inputs(self) -> tuple[SupplyInput, ...]:
         """The stored supply lines as `JobState.supply_lines` (Otro: name and unit cost)."""
         return tuple(
             (line.supply_id, line.quantity, None, None)
@@ -165,12 +194,24 @@ class LoadedJob:
         )
 
     @property
+    def supply_ids(self) -> tuple[int, ...]:
+        """The catalog supplies of the stored supply lines, in `position` order."""
+        return tuple(line.supply_id for line in self.supply_lines if line.supply_id is not None)
+
+    def supply_snapshot(self, supply_id: int) -> int | None:
+        """The stored unit-cost snapshot of the catalog line with `supply_id`, if any (§4.2)."""
+        return next(
+            (line.unit_cost_snapshot for line in self.supply_lines if line.supply_id == supply_id),
+            None,
+        )
+
+    @property
     def filament_ids(self) -> tuple[int, ...]:
         """The lines' filaments in `position` order."""
         return tuple(line.filament_id for line in self.filament_lines)
 
 
-Option = PrinterOption | FilamentOption
+Option = PrinterOption | FilamentOption | SupplyOption
 
 
 def selector_options(active: Sequence[Option], current: Option | None = None) -> list[Option]:
@@ -195,9 +236,21 @@ FILAMENTS = "filaments"
 """Error key of an error on the whole filament list (`too_short`, `too_long`)."""
 
 
+SUPPLIES = "supplies"
+"""Error key of an error on the whole supply list (`too_long`)."""
+
+OTRO = "otro"
+"""The supply select's value for an **Otro** line (sent as `supply_id` `None`)."""
+
+
 def line_key(index: int, field: str) -> str:
     """Error key of `field` on filament line `index` (0-based): `"filaments.1.grams_used"`."""
     return f"{FILAMENTS}.{index}.{field}"
+
+
+def supply_key(index: int, field: str) -> str:
+    """Error key of `field` on supply line `index` (0-based): `"supplies.0.quantity"`."""
+    return f"{SUPPLIES}.{index}.{field}"
 
 
 @dataclass(frozen=True)
@@ -209,12 +262,31 @@ class LineForm:
 
 
 @dataclass(frozen=True)
+class SupplyLineForm:
+    """One supply line's values: the select's value (a supply id, `OTRO` or `None`) and its texts.
+
+    The modal fills `name` and `unit_cost` only while the line is `OTRO`, so
+    the text an input keeps after switching to a catalog supply is neither
+    compared (spec §5 *Unsaved changes*) nor sent.
+    """
+
+    supply_id: int | str | None = None
+    quantity: str = ""
+    name: str = ""
+    unit_cost: str = ""
+
+    @property
+    def is_otro(self) -> bool:
+        return self.supply_id == OTRO
+
+
+@dataclass(frozen=True)
 class JobForm:
     """The modal's values: input texts, selector ids, filament lines and status.
 
-    `lines` compares as a list of (filament, grams text), so adding a line or
-    removing one is a change and adding an empty line then removing it is not
-    (spec §5 *Unsaved changes*).
+    `lines` compares as a list of (filament, grams text), and `supplies` as a
+    list of supply line texts, so adding a line or removing one is a change
+    and adding an empty line then removing it is not (spec §5 *Unsaved changes*).
     """
 
     part_name: str = ""
@@ -225,6 +297,7 @@ class JobForm:
     status: str = OK
     failure_reason: str = ""
     notes: str = ""
+    supplies: tuple[SupplyLineForm, ...] = ()
 
     def with_values(self, **values: Any) -> "JobForm":
         return replace(self, **values)
@@ -247,7 +320,7 @@ def new_form(
     timezone: str,
 ) -> JobForm:
     """Create defaults: a selector starts on its only active item, else empty; one
-    filament line; status `OK`; today."""
+    filament line; no supply line; status `OK`; today."""
     return JobForm(
         printer_id=printers[0].id if len(printers) == 1 else None,
         lines=(LineForm(filaments[0].id if len(filaments) == 1 else None),),
@@ -257,7 +330,7 @@ def new_form(
 
 def form_from_job(job: LoadedJob, timezone: str) -> JobForm:
     """Edit defaults: every field shows the stored value (`None` -> empty); one
-    line per stored line, in `position` order."""
+    line per stored line (filaments and supplies), in `position` order."""
     return JobForm(
         part_name=job.part_name,
         printer_id=job.printer_id,
@@ -269,7 +342,15 @@ def form_from_job(job: LoadedJob, timezone: str) -> JobForm:
         status=job.status,
         failure_reason=job.failure_reason or "",
         notes=job.notes or "",
+        supplies=tuple(_supply_line_form(line) for line in job.supply_lines),
     )
+
+
+def _supply_line_form(line: LoadedSupplyLine) -> SupplyLineForm:
+    quantity = format_int(line.quantity)
+    if line.supply_id is not None:
+        return SupplyLineForm(line.supply_id, quantity)
+    return SupplyLineForm(OTRO, quantity, line.name_snapshot, format_int(line.unit_cost_snapshot))
 
 
 # --- Live preview ---
@@ -282,56 +363,145 @@ def _valid(adapter: TypeAdapter, value: Any) -> Any:
         return None
 
 
+def _parsed(adapter: TypeAdapter, parse: Callable[[str], Any], text: str) -> Any:
+    """`text` parsed and inside the schema range, else `None`."""
+    try:
+        return _valid(adapter, parse(text))
+    except NumberParseError:
+        return None
+
+
+def _production_inputs(
+    form: JobForm, printers: Sequence[PrinterOption], catalog: Mapping[int, FilamentOption]
+) -> tuple[PrinterOption, tuple[tuple[int, Decimal], ...], int] | None:
+    """The printer, the filament lines and the minutes, or `None` while one is missing.
+
+    Every line needs a known filament and grams inside the schema range; a
+    filament repeated on two lines gives `None` (the save reports
+    `duplicate_filament`).
+    """
+    printer = next((p for p in printers if p.id == form.printer_id), None)
+    if printer is None or form.status not in STATUS_OPTIONS or not form.lines:
+        return None
+    lines: list[tuple[int, Decimal]] = []
+    for line in form.lines:
+        grams = _parsed(_GRAMS_USED, parse_decimal, line.grams)
+        if line.filament_id not in catalog or grams is None:
+            return None
+        lines.append((line.filament_id, grams))
+    minutes = _parsed(_MINUTES, parse_int, form.minutes)
+    if minutes is None or len({filament_id for filament_id, _ in lines}) != len(lines):
+        return None
+    return printer, tuple(lines), minutes
+
+
+def _supply_input(line: SupplyLineForm, known: Set[int]) -> SupplyInput | None:
+    """One supply line as `JobState.supply_lines` input, or `None` while an input is missing.
+
+    `known` are the catalog supplies the line may name: the catalog rows
+    passed in and the edited job's stored ones (they keep their snapshots).
+    """
+    quantity = _parsed(_SUPPLY_QUANTITY, parse_int, line.quantity)
+    if quantity is None:
+        return None
+    if line.is_otro:
+        name = _valid(_SUPPLY_NAME, line.name)
+        unit_cost = _parsed(_UNIT_COST, parse_decimal, line.unit_cost)
+        if name is None or unit_cost is None:
+            return None
+        return None, quantity, name, unit_cost
+    if line.supply_id not in known:
+        return None
+    return line.supply_id, quantity, None, None  # type: ignore[return-value]  # an id here
+
+
+def _supply_inputs(form: JobForm, known: Set[int]) -> tuple[SupplyInput, ...] | None:
+    """Every supply line's input, or `None` while one is missing or a catalog supply repeats
+    (the save reports `duplicate_supply`)."""
+    inputs = []
+    for line in form.supplies:
+        item = _supply_input(line, known)
+        if item is None:
+            return None
+        inputs.append(item)
+    ids = [item[0] for item in inputs if item[0] is not None]
+    return tuple(inputs) if len(set(ids)) == len(ids) else None
+
+
 def preview_costs(
     form: JobForm,
     existing_job: LoadedJob | None,
     printers: Sequence[PrinterOption],
     filaments: Sequence[FilamentOption],
     kwh_cost: int,
+    supplies: Sequence[SupplyOption] = (),
 ) -> JobCosts | None:
     """The costs `compute_job_costs()` gives for the form, or `None` while an input is missing.
 
-    `filaments` are the catalog rows the lines may name (by id). Every line
-    needs a known filament and grams that parse inside the schema range, and
-    minutes likewise; grams are the value the schema stores, so the preview
-    equals what is saved. A filament repeated on two lines gives `None` (the
-    save reports `duplicate_filament`). On edit the job's stored supply lines
-    are part of the state (their catalog lines keep their snapshots), as a
-    save without `supplies` keeps them.
+    `filaments` and `supplies` are the catalog rows the lines may name (by
+    id). Every value is the one the schema stores (grams and unit costs after
+    rounding), so the preview equals what is saved: the production group and
+    the catalog supply lines keep `existing_job`'s snapshots by the §4.2 rules.
     """
-    printer = next((p for p in printers if p.id == form.printer_id), None)
-    if printer is None or form.status not in STATUS_OPTIONS or not form.lines:
-        return None
     catalog = {f.id: f for f in filaments}
-    lines: list[tuple[int, Decimal]] = []
-    try:
-        for line in form.lines:
-            grams = _valid(_GRAMS_USED, parse_decimal(line.grams))
-            if line.filament_id not in catalog or grams is None:
-                return None
-            lines.append((line.filament_id, grams))
-        minutes = _valid(_MINUTES, parse_int(form.minutes))
-    except NumberParseError:
+    production = _production_inputs(form, printers, catalog)
+    supply_catalog = {s.id: s for s in supplies}
+    stored = set(existing_job.supply_ids) if existing_job is not None else set()
+    supply_lines = _supply_inputs(form, stored | set(supply_catalog))
+    if production is None or supply_lines is None:
         return None
-    if minutes is None or len({filament_id for filament_id, _ in lines}) != len(lines):
-        return None
+    printer, lines, minutes = production
     state = JobState(
-        filament_lines=tuple(lines),
+        filament_lines=lines,
         print_time_minutes=minutes,
         status=form.status,  # type: ignore[arg-type]  # checked above
         printer_id=printer.id,
-        supply_lines=existing_job.supply_inputs if existing_job is not None else (),
+        supply_lines=supply_lines,
     )
-    return compute_job_costs(state, existing_job, printer, catalog, {}, kwh_cost)  # type: ignore[arg-type]
+    return compute_job_costs(state, existing_job, printer, catalog, supply_catalog, kwh_cost)  # type: ignore[arg-type]
+
+
+def preview_hint(
+    form: JobForm, printers: Sequence[PrinterOption], filaments: Sequence[FilamentOption]
+) -> str:
+    """The hint under a preview without costs: the production one while a production
+    input is missing, else the supplies one (AC-JOB-71)."""
+    if _production_inputs(form, printers, {f.id: f for f in filaments}) is None:
+        return messages.PREVIEW_HINT
+    return messages.PREVIEW_SUPPLIES_HINT
+
+
+def supply_total_text(
+    line: SupplyLineForm, existing_job: LoadedJob | None, supplies: Sequence[SupplyOption]
+) -> str:
+    """A line's `= $ 300` helper (quantity × unit cost), or `""` while either is not valid.
+
+    A catalog line's unit cost is the stored snapshot while the job has its
+    supply (§4.2), else the current catalog cost; **Otro** uses the typed one.
+    """
+    quantity = _parsed(_SUPPLY_QUANTITY, parse_int, line.quantity)
+    unit_cost: int | None = None
+    if line.is_otro:
+        unit_cost = _parsed(_UNIT_COST, parse_decimal, line.unit_cost)
+    elif isinstance(line.supply_id, int):
+        if existing_job is not None:
+            unit_cost = existing_job.supply_snapshot(line.supply_id)
+        if unit_cost is None:
+            unit_cost = next((s.unit_cost for s in supplies if s.id == line.supply_id), None)
+    if quantity is None or unit_cost is None:
+        return ""
+    return "= " + format_ars(quantity * unit_cost)
 
 
 def preview_texts(costs: JobCosts | None) -> dict[str, str]:
     """Preview label -> value text: `—` everywhere without costs, and in the tiers of a `FAILED` job."""
     tiers = (messages.HEADER_2X, messages.HEADER_3X, messages.HEADER_4X)
+    rows = (messages.PREVIEW_COST, messages.PREVIEW_SUPPLIES, messages.PREVIEW_TOTAL)
     if costs is None:
-        return {label: NO_VALUE for label in (messages.PREVIEW_COST, *tiers)}
+        return {label: NO_VALUE for label in (*rows, *tiers)}
     prices = (costs.price_2x, costs.price_3x, costs.price_4x)
-    texts = {messages.PREVIEW_COST: format_ars(costs.production_cost)}
+    values = (costs.production_cost, costs.supplies_cost, costs.total_cost)
+    texts = {label: format_ars(value) for label, value in zip(rows, values)}
     texts.update(
         {label: NO_VALUE if price is None else format_ars(price) for label, price in zip(tiers, prices)}
     )
@@ -349,13 +519,45 @@ class FormResult:
     payload: BaseModel | None = None
 
 
+def _parse_supplies(form: JobForm, errors: dict[str, str]) -> list[dict[str, Any]]:
+    """The supply line dicts; parse errors go to `errors`.
+
+    A line holds `supply_id` when chosen (`None` for `OTRO`) and `quantity`
+    when its text is not empty and parses; an `OTRO` line also holds `name`
+    and, likewise, `unit_cost`. A missing key fails the schema with `missing`
+    (*"Completá este campo."* / *"Elegí una opción."*). A catalog line never
+    holds `name` or `unit_cost`, so `otro_field_not_allowed` cannot come from
+    the UI.
+    """
+    supplies: list[dict[str, Any]] = []
+    for index, line in enumerate(form.supplies):
+        item: dict[str, Any] = {}
+        texts = {"quantity": (line.quantity, parse_int)}
+        if line.is_otro:
+            item["supply_id"] = None
+            item["name"] = line.name
+            texts["unit_cost"] = (line.unit_cost, parse_decimal)
+        elif line.supply_id is not None:
+            item["supply_id"] = line.supply_id
+        for field, (text, parse) in texts.items():
+            if not text.strip():
+                continue
+            try:
+                item[field] = parse(text)
+            except NumberParseError as exc:
+                errors[supply_key(index, field)] = exc.message
+        supplies.append(item)
+    return supplies
+
+
 def _parse(
     form: JobForm, timezone: str
-) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, str]]:
-    """Parsed minutes and `printed_at`, the filament lines and the parse errors (by error key).
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
+    """Parsed minutes and `printed_at`, the filament and supply lines and the parse errors
+    (by error key).
 
-    Each line dict holds `filament_id` when chosen and `grams_used` when its
-    text parses; a missing key then fails the schema with `missing`.
+    Each filament line dict holds `filament_id` when chosen and `grams_used`
+    when its text parses; a missing key then fails the schema with `missing`.
     """
     values: dict[str, Any] = {}
     errors: dict[str, str] = {}
@@ -377,21 +579,22 @@ def _parse(
         values["printed_at"] = parse_printed_date(form.date, timezone)
     except PrintedAtParseError as exc:
         errors["printed_at"] = exc.message
-    return values, lines, errors
+    return values, lines, _parse_supplies(form, errors), errors
 
 
 def error_key(loc: Sequence[int | str]) -> str | None:
     """The error key a Pydantic `loc` belongs to.
 
-    A filament line error (`("filaments", 1, "grams_used")`) goes to that
-    field of the line (`line_key(1, "grams_used")`); an error on the whole list
-    (`("filaments",)`, `too_short` / `too_long`) goes to `FILAMENTS`, shown
-    under the section title.
+    A line error (`("filaments", 1, "grams_used")`, `("supplies", 0,
+    "quantity")`) goes to that field of the line (`line_key(1, "grams_used")`,
+    `supply_key(0, "quantity")`); an error on the whole list (`("filaments",)`,
+    `too_short` / `too_long`) goes to `FILAMENTS` / `SUPPLIES`, shown under
+    the section title.
     """
-    if loc and loc[0] == FILAMENTS:
-        if len(loc) >= 3 and isinstance(loc[1], int) and isinstance(loc[-1], str):
-            return line_key(loc[1], loc[-1])
-        return FILAMENTS
+    if loc and loc[0] in (FILAMENTS, SUPPLIES):
+        if len(loc) >= 3 and isinstance(loc[1], int) and isinstance(loc[2], str):
+            return f"{loc[0]}.{loc[1]}.{loc[2]}"
+        return str(loc[0])
     return next((p for p in loc if isinstance(p, str)), None)
 
 
@@ -416,12 +619,13 @@ def build_job_input(form: JobForm, timezone: str) -> FormResult:
     `FAILED`; `printed_at` is always sent (a date parse error blocks
     the save even though an omitted `printed_at` would mean "now").
     """
-    values, lines, errors = _parse(form, timezone)
+    values, lines, supplies, errors = _parse(form, timezone)
     data: dict[str, Any] = {
         "part_name": form.part_name,
         "status": form.status,
         **values,
         "filaments": lines,
+        "supplies": supplies,
     }
     if form.printer_id is not None:
         data["printer_id"] = form.printer_id
@@ -446,6 +650,26 @@ def _lines_changed(lines: Sequence[dict[str, Any]], loaded: LoadedJob) -> bool:
     return parsed != stored
 
 
+def _supplies_changed(supplies: Sequence[dict[str, Any]], loaded: LoadedJob) -> bool:
+    """The parsed supply lines differ from the stored ones (ids, order, quantities, and for
+    **Otro** the trimmed name and the rounded unit cost).
+
+    An incomplete line (no supply or a missing value) counts as changed.
+    """
+    parsed = []
+    for line in supplies:
+        if "supply_id" not in line or "quantity" not in line:
+            return True
+        if line["supply_id"] is None:
+            if "unit_cost" not in line:
+                return True
+            name, unit_cost = line["name"].strip(), _valid(_UNIT_COST, line["unit_cost"])
+            parsed.append((None, line["quantity"], name, unit_cost))
+        else:
+            parsed.append((line["supply_id"], line["quantity"], None, None))
+    return parsed != list(loaded.supply_inputs)
+
+
 def diff_job_form(
     loaded: LoadedJob, form: JobForm, opened: JobForm, timezone: str
 ) -> FormResult:
@@ -454,12 +678,13 @@ def diff_job_form(
     `opened` is the form as it was when the modal opened. Texts compare
     trimmed; `filaments` (every line, a full replacement) only when the
     parsed list (ids, order, grams after `Grams` rounding) differs from the
-    loaded one, or a line is incomplete (so its error shows); `printed_at` is sent only when the
+    loaded one, or a line is incomplete (so its error shows); `supplies` likewise
+    (`_supplies_changed()`); `printed_at` is sent only when the
     date text differs from its opening text (an untouched date keeps the
     stored time, D22); `failure_reason` only while the form status is
     `FAILED`. No change -> `FormResult({})` (payload `None`).
     """
-    values, lines, errors = _parse(form, timezone)
+    values, lines, supplies, errors = _parse(form, timezone)
     data: dict[str, Any] = {}
     if form.part_name.strip() != loaded.part_name:
         data["part_name"] = form.part_name
@@ -468,6 +693,8 @@ def diff_job_form(
             data[name] = getattr(form, name)
     if _lines_changed(lines, loaded):
         data["filaments"] = lines
+    if _supplies_changed(supplies, loaded):
+        data["supplies"] = supplies
     minutes = values.get("print_time_minutes")
     if minutes is not None and minutes != loaded.print_time_minutes:
         data["print_time_minutes"] = minutes
