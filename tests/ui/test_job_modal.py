@@ -1,8 +1,9 @@
 """The job create / edit modal under the `User` fixture (spec §5, §7 *UI tests* 3 and 4).
 
 AC-UIT-04 (extended), AC-UIT-05; AC-JOB-15 (UI part), 26 (edit part), 29,
-30, 34, 36, 38, 40, 41, 43, 44, 50, 55 to 61, 70 (modal part); AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07
-(edit part); AC-DSH-13; AC-CAT-08 / 18 (selector part); D22 (date only).
+30, 34, 36, 38, 40, 41, 43, 44, 50, 55 to 61, 65 to 69, 70 (modal part), 71;
+AC-PRS-02 (grams); AC-ERR-02, 05, 06, 07 (edit part); AC-DSH-13; AC-CAT-08 /
+18 / 33 (selector part); D22 (date only); D27 (supply lines).
 
 Inputs are marked `job-{field}` (see `ui/job_modal.py`); selectors and the
 status toggle are set through their `value`, like a user's pick.
@@ -20,13 +21,15 @@ from nicegui import ui
 from nicegui.testing import User
 
 from printlog.config import get_settings
-from printlog.models import Filament, Printer, PrintJob
+from printlog.models import Filament, Printer, PrintJob, Supply
 from printlog.schemas.filament import FilamentUpdate
+from printlog.schemas.supply import SupplyUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
+from printlog.services import supply as supply_service
 from printlog.services.errors import DomainError, ErrorCode
 from printlog.ui import job_modal, messages
 from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in
@@ -1195,3 +1198,457 @@ async def test_line_service_errors_under_their_line(user: User, db, ana, monkeyp
     await user.should_see(messages.NOT_FOUND, retries=RETRIES)
     assert _el(user, "job-filament_id-1").error == messages.NOT_FOUND
     assert _dialog_open(user)
+
+
+# --- Supply lines (D27) ---
+
+
+def _supply(db, name="Imán 10 mm", unit_cost=150, active=True) -> Supply:
+    supply = Supply(name=name, unit_cost=unit_cost, is_active=active, created_at=clock.now())
+    db.add(supply)
+    db.commit()
+    return supply
+
+
+def _supply_count(user: User) -> int:
+    markers = {m for e in user.current_layout.descendants() for m in e._markers}
+    return len({m for m in markers if m.startswith("job-supply_id-")})
+
+
+def _add_supply(user: User) -> None:
+    user.find(marker="job-supply-add").click()
+
+
+def _remove_supply(user: User, index: int) -> None:
+    user.find(marker=f"job-supply-remove-{index}").click()
+
+
+def _shown(user: User, marker: str) -> bool:
+    """The element and every ancestor are visible."""
+    element = _el(user, marker)
+    while element is not None:
+        if not element.visible:
+            return False
+        slot = element.parent_slot
+        element = slot.parent if slot is not None else None
+    return True
+
+
+def _full_preview(user: User) -> list[str]:
+    keys = ("cost", "supplies", "total", "2x", "3x", "4x")
+    return [_el(user, f"job-preview-{k}").text for k in keys]
+
+
+def _hint(user: User) -> str | None:
+    hint = _el(user, "job-preview-hint")
+    return hint.text if hint.visible else None
+
+
+def _supply_line(user: User, index: int, supply_id, quantity: str, name=None, cost=None) -> None:
+    _set(user, f"supply_id-{index}", supply_id)
+    _type(user, f"supply-quantity-{index}", quantity)
+    if name is not None:
+        _type(user, f"supply-name-{index}", name)
+    if cost is not None:
+        _type(user, f"supply-unit_cost-{index}", cost)
+
+
+def _e4_job(db, printer, filament, iman) -> PrintJob:
+    data = PrintJobCreate(
+        part_name="Soporte con imanes",
+        printer_id=printer.id,
+        filaments=[{"filament_id": filament.id, "grams_used": 27.19}],
+        supplies=[
+            {"supply_id": iman.id, "quantity": 2},
+            {"supply_id": None, "quantity": 1, "name": "Caja", "unit_cost": 500},
+        ],
+        print_time_minutes=56,
+        status="OK",
+    )
+    return job_service.create_job(db, data)
+
+
+def _saved_supplies(db) -> list[tuple]:
+    (job,) = _jobs(db)
+    return [
+        (line.supply_id, line.quantity, line.name_snapshot, line.unit_cost_snapshot)
+        for line in job.supply_lines
+    ]
+
+
+async def test_e4_preview_equals_saved(user: User, db, ana):
+    # AC-JOB-65
+    _printer(db)
+    _filament(db)
+    iman = _supply(db)
+    await _open_page(user)
+    await _new(user)
+    await user.should_see(messages.JOB_SUPPLIES)
+    _fill(user)
+    _add_supply(user)
+    _supply_line(user, 0, iman.id, "2")
+    _add_supply(user)
+    _supply_line(user, 1, job_modal.OTRO, "1", "Caja", "500")
+    assert _el(user, "job-supply-total-0").text == "= $ 300"
+    assert _el(user, "job-supply-total-1").text == "= $ 500"
+    assert _full_preview(user) == ["$ 659", "$ 800", "$ 1.459", "$ 2.118", "$ 2.777", "$ 3.436"]
+    assert _hint(user) is None
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (job,) = _jobs(db)
+    assert (
+        job.production_cost, job.supplies_cost, job.total_cost, job.price_2x, job.price_3x,
+        job.price_4x,
+    ) == (659, 800, 1459, 2118, 2777, 3436)
+    assert _saved_supplies(db) == [(iman.id, 2, "Imán 10 mm", 150), (None, 1, "Caja", 500)]
+
+
+async def test_supply_lines_add_remove_and_limit(user: User, db, ana):
+    # AC-JOB-66
+    _printer(db)
+    _filament(db)
+    _supply(db)
+    await _open_page(user)
+    await _new(user)
+    assert _supply_count(user) == 0  # no line on create
+    _fill(user)
+    assert _full_preview(user)[:3] == ["$ 659", "$ 0", "$ 659"]
+    for _ in range(10):
+        _add_supply(user)
+    assert _supply_count(user) == 10
+    assert not _el(user, "job-supply-add").enabled
+    _add_supply(user)  # ignored: the button is disabled
+    assert _supply_count(user) == 10
+    remove = _el(user, "job-supply-remove-9")
+    assert remove.props["aria-label"] == messages.REMOVE_SUPPLY == "Quitar insumo"
+    assert _shown(user, "job-supply-remove-0")
+    _remove_supply(user, 9)
+    assert _el(user, "job-supply-add").enabled
+    for index in range(8, -1, -1):
+        _remove_supply(user, index)
+    assert _supply_count(user) == 0
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (job,) = _jobs(db)
+    assert (job.supplies_cost, job.total_cost, job.supply_lines) == (0, 659, [])
+
+
+async def test_full_modal_scrolls_with_the_buttons_outside(user: User, db, ana):
+    # 16 filament lines and 10 supply lines: the body scrolls, Cancelar / Guardar stay
+    # outside it (the 1280 x 720 look is the owner's manual check)
+    _printer(db)
+    _filament(db)
+    await _open_page(user)
+    await _new(user)
+    for _ in range(15):
+        _add_line(user)
+    for _ in range(10):
+        _add_supply(user)
+    body = _el(user, "job-body")
+    assert "overflow-y: auto" in str(body.style) or body.style.get("overflow-y") == "auto"
+    inside = {m for e in body.descendants() for m in e._markers}
+    assert {"job-filament_id-15", "job-supply_id-9", "job-preview-total"} <= inside
+    assert not inside & {"job-cancel", "job-save"}
+
+
+async def test_otro_fields(user: User, db, ana, monkeypatch):
+    # AC-JOB-67
+    _printer(db)
+    _filament(db)
+    iman = _supply(db)
+    await _open_page(user)
+    await _new(user)
+    _fill(user)
+    _add_supply(user)
+    assert not _shown(user, "job-supply-name-0")
+    _supply_line(user, 0, job_modal.OTRO, "1", "Caja")
+    assert _shown(user, "job-supply-name-0") and _shown(user, "job-supply-unit_cost-0")
+    assert _el(user, "job-supply-name-0").props["label"] == messages.SUPPLY_NAME
+    assert _el(user, "job-supply-unit_cost-0").props["label"] == "Costo unitario ($)"
+    assert _full_preview(user) == ["—"] * 6
+    assert _hint(user) == messages.PREVIEW_SUPPLIES_HINT
+    _save(user)
+    await user.should_see(messages.REQUIRED, retries=RETRIES)
+    assert _el(user, "job-supply-unit_cost-0").error == messages.REQUIRED
+    assert _jobs(db) == []
+    _type(user, "supply-unit_cost-0", "500")
+    await user.should_see("= $ 500")
+    assert _el(user, "job-supply-unit_cost-0").error is None
+    assert _full_preview(user)[1] == "$ 500"
+    # Switching to a catalog supply hides the Otro inputs and keeps their text
+    _set(user, "supply_id-0", iman.id)
+    assert not _shown(user, "job-supply-name-0")
+    assert _el(user, "job-supply-name-0").value == "Caja"
+    assert _full_preview(user)[1] == "$ 150"
+    sent = []
+    real_save = job_modal._save_job
+    monkeypatch.setattr(
+        job_modal, "_save_job", lambda *args: (sent.append(args[1]), real_save(*args))
+    )
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (payload,) = sent
+    (line,) = payload.supplies
+    assert line.model_fields_set == {"supply_id", "quantity"}
+    assert _saved_supplies(db) == [(iman.id, 1, "Imán 10 mm", 150)]
+
+
+async def test_duplicate_supply_and_quantity_messages(user: User, db, ana):
+    # AC-JOB-68
+    _printer(db)
+    _filament(db)
+    iman = _supply(db)
+    await _open_page(user)
+    await _new(user)
+    _fill(user)
+    _add_supply(user)
+    _supply_line(user, 0, iman.id, "1")
+    _add_supply(user)
+    _supply_line(user, 1, iman.id, "2")
+    assert _full_preview(user) == ["—"] * 6
+    _save(user)
+    message = "Ese insumo ya está en otra línea."
+    assert messages.ERROR_MESSAGES[ErrorCode.DUPLICATE_SUPPLY] == message
+    await user.should_see(message, retries=RETRIES)
+    assert _el(user, "job-supply_id-1").error == message
+    assert _el(user, "job-supply_id-0").error is None
+    assert _jobs(db) == []
+    _remove_supply(user, 1)
+    for text, expected in (
+        ("1,5", messages.INVALID_NUMBER),
+        ("0", "Tiene que ser al menos 1."),
+        ("101", "El máximo es 100."),
+    ):
+        _type(user, "supply-quantity-0", text)
+        _save(user)
+        await user.should_see(expected, retries=RETRIES)
+        assert _el(user, "job-supply-quantity-0").error == expected
+    # Two Otro lines with the same name save fine
+    _supply_line(user, 0, job_modal.OTRO, "1", "Caja", "500")
+    _add_supply(user)
+    _supply_line(user, 1, job_modal.OTRO, "2", "Caja", "100")
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    assert _saved_supplies(db) == [(None, 1, "Caja", 500), (None, 2, "Caja", 100)]
+
+
+async def test_edit_with_an_inactive_stored_supply(user: User, db, ana, monkeypatch):
+    # AC-JOB-69
+    printer = _printer(db)
+    filament = _filament(db)
+    iman = _supply(db)
+    spare = _supply(db, name="Tornillo", unit_cost=30)
+    job = _e4_job(db, printer, filament, iman)
+    supply_service.update_supply(db, iman.id, SupplyUpdate(unit_cost=200))
+    supply_service.deactivate_supply(db, iman.id)
+    await _open_page(user)
+    await _edit(user, job.id)
+    assert _supply_count(user) == 2
+    line0 = _el(user, "job-supply_id-0")
+    assert line0.value == iman.id
+    assert line0.options[iman.id] == "Imán 10 mm (inactivo)"
+    assert _el(user, "job-supply_id-1").value == job_modal.OTRO
+    assert [_el(user, f"job-supply-{f}-1").value for f in ("name", "unit_cost")] == ["Caja", "500"]
+    assert _el(user, "job-supply-total-0").text == "= $ 300"  # the snapshot, not 200
+    assert _full_preview(user)[:3] == ["$ 659", "$ 800", "$ 1.459"]
+    assert not _save_enabled(user)
+    # A line added later offers only active supplies and Otro
+    _add_supply(user)
+    assert list(_el(user, "job-supply_id-2").options) == [spare.id, job_modal.OTRO]
+    assert _save_enabled(user)
+    _remove_supply(user, 2)
+    assert not _save_enabled(user)
+    sent = []
+    real_save = job_modal._save_job
+    monkeypatch.setattr(
+        job_modal, "_save_job", lambda *args: (sent.append(args[1]), real_save(*args))
+    )
+    _type(user, "supply-quantity-0", "3")
+    assert _full_preview(user)[1] == "$ 950"
+    _save(user)
+    await _notified(user, messages.JOB_SAVED)
+    (payload,) = sent
+    assert payload.model_fields_set == {"supplies"}
+    assert _saved_supplies(db) == [(iman.id, 3, "Imán 10 mm", 150), (None, 1, "Caja", 500)]
+    (saved,) = _jobs(db)
+    assert (saved.supplies_cost, saved.total_cost) == (950, 1609)
+
+
+@pytest.mark.parametrize("close", ["shake", "cancel"])
+async def test_supply_lines_and_the_discard_guard(user: User, db, ana, close):
+    # AC-JOB-69 (D17): removing a stored line enables Guardar; Esc after adding a line asks
+    printer = _printer(db)
+    filament = _filament(db)
+    iman = _supply(db)
+    job = _e4_job(db, printer, filament, iman)
+
+    def attempt() -> None:
+        if close == "shake":
+            user.find(marker="job-dialog").trigger("shake")
+        else:
+            user.find(marker="job-cancel").click()
+
+    await _open_page(user)
+    await _edit(user, job.id)
+    _remove_supply(user, 1)
+    assert _save_enabled(user)
+    attempt()
+    await user.should_see(messages.DISCARD_TITLE)
+    user.find(marker="job-discard-discard").click()
+    await _closed(user)
+
+    await _edit(user, job.id)
+    assert _supply_count(user) == 2  # reopening shows the stored lines again
+    _add_supply(user)
+    attempt()
+    await user.should_see(messages.DISCARD_TITLE)
+    assert _dialog_open(user)
+    user.find(marker="job-discard-discard").click()
+    await _closed(user)
+
+    # An empty line added and removed is no change
+    await _edit(user, job.id)
+    _add_supply(user)
+    _remove_supply(user, 2)
+    attempt()
+    await _closed(user)
+
+
+async def test_hidden_otro_text_is_not_a_change(user: User, db, ana):
+    # §5 *Unsaved changes*: the text kept after leaving Otro is not compared
+    printer = _printer(db)
+    filament = _filament(db)
+    iman = _supply(db)
+    job = _e4_job(db, printer, filament, iman)
+    await _open_page(user)
+    await _edit(user, job.id)
+    _set(user, "supply_id-0", job_modal.OTRO)
+    assert _save_enabled(user)
+    _type(user, "supply-name-0", "Bolsa")
+    _set(user, "supply_id-0", iman.id)
+    assert not _save_enabled(user)
+    assert _el(user, "job-supply-name-0").value == "Bolsa"
+
+
+async def test_supply_and_production_hints(user: User, db, ana):
+    # AC-JOB-71
+    _printer(db)
+    _filament(db)
+    iman = _supply(db)
+    await _open_page(user)
+    await _new(user)
+    _fill(user)
+    assert _hint(user) is None
+    _add_supply(user)
+    _set(user, "supply_id-0", iman.id)
+    assert _full_preview(user) == ["—"] * 6
+    assert _hint(user) == "Completá los datos de los insumos para ver el costo."
+    _type(user, "grams-0", "")
+    assert _hint(user) == messages.PREVIEW_HINT
+    _type(user, "grams-0", "27,19")
+    _type(user, "supply-quantity-0", "2")
+    assert _hint(user) is None
+    _set(user, "status", "FAILED")
+    assert _full_preview(user) == ["$ 659", "$ 300", "$ 959", "—", "—", "—"]
+
+
+async def test_filament_errors_come_before_supply_errors(user: User, db, ana):
+    # AC-JOB-70 (modal part): a duplicate filament on line 1 and an inactive supply on line 0
+    _printer(db)
+    negro = _filament(db)
+    iman = _supply(db)
+    await _open_page(user)
+    await _new(user)
+    _set(user, "filament_id-0", negro.id)
+    _fill(user)
+    _add_line(user)
+    _set(user, "filament_id-1", negro.id)
+    _type(user, "grams-1", "10")
+    _add_supply(user)
+    _supply_line(user, 0, iman.id, "2")
+    supply_service.deactivate_supply(db, iman.id)
+    _save(user)
+    message = messages.ERROR_MESSAGES[ErrorCode.DUPLICATE_FILAMENT]
+    await user.should_see(message, retries=RETRIES)
+    assert _el(user, "job-filament_id-1").error == message
+    assert _el(user, "job-supply_id-0").error is None
+    # With the filament fixed, the supply error shows under its line
+    _set(user, "filament_id-1", None)
+    _remove_line(user, 1)
+    _save(user)
+    message = messages.ERROR_MESSAGES[ErrorCode.INACTIVE_SUPPLY]
+    await user.should_see(message, retries=RETRIES)
+    assert _el(user, "job-supply_id-0").error == message
+    assert _jobs(db) == []
+
+
+async def test_supply_list_error_shows_under_the_section_title(user: User, db, ana, monkeypatch):
+    # AC-JOB-70 (modal part): an 11-line `too_long` through the error mapping
+    _printer(db)
+    _filament(db)
+
+    def too_long(*args):
+        PrintJobCreate.model_validate({
+            "part_name": "x", "printer_id": 1, "print_time_minutes": 1, "status": "OK",
+            "filaments": [{"filament_id": 1, "grams_used": 1}],
+            "supplies": [
+                {"supply_id": None, "quantity": 1, "name": "Caja", "unit_cost": 1}
+                for _ in range(11)
+            ],
+        })
+
+    monkeypatch.setattr(job_modal, "_save_job", too_long)
+    await _open_page(user)
+    await _new(user)
+    assert not _el(user, "job-supplies-error").visible
+    _fill(user)
+    _save(user)
+    await user.should_see("Máximo 10 insumos.", retries=RETRIES)
+    error = _el(user, "job-supplies-error")
+    assert error.visible and error.text == "Máximo 10 insumos."
+    assert _dialog_open(user)
+    _add_supply(user)  # a line change clears the list error
+    assert not _el(user, "job-supplies-error").visible
+
+
+async def test_supply_not_found_under_its_line(user: User, db, ana, monkeypatch):
+    # §1.1 *Line-indexed errors*: `not_found` on a supply line
+    _printer(db)
+    _filament(db)
+    iman = _supply(db)
+    await _open_page(user)
+    await _new(user)
+    _fill(user)
+    _add_supply(user)
+    _supply_line(user, 0, iman.id, "1")
+
+    def gone(*args):
+        raise job_service.NotFoundError("supply", "supply_id", index=0)
+
+    monkeypatch.setattr(job_modal, "_save_job", gone)
+    _save(user)
+    await user.should_see(messages.NOT_FOUND, retries=RETRIES)
+    assert _el(user, "job-supply_id-0").error == messages.NOT_FOUND
+    assert _dialog_open(user)
+
+
+async def test_supply_select_options(user: User, db, ana):
+    # AC-CAT-33 (select half): duplicates get `(#id)`, `Otro` last, inactive ones left out
+    _printer(db)
+    _filament(db)
+    iman1 = _supply(db, name="Iman")
+    iman2 = _supply(db, name="imán")
+    caja = _supply(db, name="Caja")
+    _supply(db, name="Viejo", active=False)
+    await _open_page(user)
+    await _new(user)
+    _add_supply(user)
+    select = _el(user, "job-supply_id-0")
+    assert select.value is None
+    assert select.props["display-value"] == messages.CHOOSE_SUPPLY == "Elegí un insumo"
+    assert list(select.options.items()) == [
+        (caja.id, "Caja"),
+        (iman1.id, "Iman (#1)"),
+        (iman2.id, "imán (#2)"),
+        (job_modal.OTRO, "Otro"),
+    ]
