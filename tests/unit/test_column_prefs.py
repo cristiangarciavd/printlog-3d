@@ -4,7 +4,7 @@ import pytest
 
 from printlog.ui import column_prefs as cp
 
-HIDEABLE = ["date", "printer", "filament", "grams", "duration", "status", "cost", "x2", "x3", "x4"]
+HIDEABLE = ["date", "printer", "filament", "grams", "duration", "status", "supplies", "cost", "x2", "x3", "x4"]
 
 
 def test_columns():
@@ -12,6 +12,7 @@ def test_columns():
         "grams",
         "duration",
         "status",
+        "supplies",
         "cost",
         "x2",
         "x3",
@@ -20,10 +21,10 @@ def test_columns():
     ]
     assert [c.key for c in cp.HIDEABLE] == HIDEABLE
     assert [c.header for c in cp.HIDEABLE] == [
-        "Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Costo", "2x", "3x", "4x"
+        "Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos", "Costo", "2x", "3x", "4x"
     ]
     numeric = {c.key for c in cp.COLUMNS if c.numeric}
-    assert numeric == {"grams", "duration", "cost", "x2", "x3", "x4"}
+    assert numeric == {"grams", "duration", "supplies", "cost", "x2", "x3", "x4"}
 
 
 def _track(key: str, track: str) -> str:
@@ -43,6 +44,7 @@ def test_full_grid_template():
             _track("grams", "auto"),
             _track("duration", "auto"),
             _track("status", "minmax(min-content, 1.5fr)"),
+            _track("supplies", "auto"),
             _track("cost", "auto"),
             _track("x2", "auto"),
             _track("x3", "auto"),
@@ -67,7 +69,7 @@ def test_resizable_columns():
 
 def test_grid_template_with_widths():
     """#76: stored widths replace the default track; clamped; others keep the default."""
-    columns = cp.visible_columns(["date", "grams", "duration", "status", "cost", "x2", "x3", "x4"])
+    columns = cp.visible_columns(["date", "grams", "duration", "status", "supplies", "cost", "x2", "x3", "x4"])
     widths = {"part": 250.4, "printer": 10, "filament": 9999, "actions": 300, "date": 120}
     assert cp.grid_template(columns, widths) == " ".join(
         [
@@ -171,6 +173,7 @@ def test_hidden_columns(entry, hidden):
 def test_visible_columns_keep_order_and_fixed_columns():
     keys = [c.key for c in cp.visible_columns(["x2", "date", "part", "unknown"])]
     assert keys == ["image", "part", "printer", "filament", "grams", "duration", "status"] + [
+        "supplies",
         "cost",
         "x3",
         "x4",

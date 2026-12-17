@@ -32,9 +32,9 @@ pytestmark = pytest.mark.asyncio
 
 RETRIES = 50
 BOB_PASSWORD = "secreto-de-bob"
-MENU = ["Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Costo", "2x", "3x", "4x"]
-ALL_HEADERS = ["Fecha", "Pieza", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Costo"]
-ALL_HEADERS += ["2x", "3x", "4x", "Acciones"]
+MENU = ["Fecha", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos", "Costo", "2x", "3x", "4x"]
+ALL_HEADERS = ["Fecha", "Pieza", "Impresora", "Filamento", "Gramos", "Duración", "Estado", "Insumos"]
+ALL_HEADERS += ["Costo", "2x", "3x", "4x", "Acciones"]
 
 
 def _seed_example(db):
@@ -113,20 +113,20 @@ async def test_hide_2x_and_back(user: User, db, ana):
     await user.should_not_see("$ 1.318")
     assert _headers(user) == [h for h in ALL_HEADERS if h != "2x"]
     header, cells = _header_cells(user), _row_cells(user, job.id)
-    assert len(header) == len(cells) == 12
+    assert len(header) == len(cells) == 13
     assert all(_in_flow(cell) for cell in header + cells)
     assert _row_text(user, job.id, "3x") == "$ 1.977"
     assert _row_text(user, job.id, "Costo") == "$ 500"
     template = _one(user, "job-list")._style["grid-template-columns"]
     expected = column_prefs.visible_columns(["x2"])
-    assert len(expected) == 12
+    assert len(expected) == 13
     assert template == column_prefs.grid_template(expected)
 
     _check(user, "x2").value = True
     await user.should_see("$ 1.318")
     assert _headers(user) == ALL_HEADERS
     assert _row_text(user, job.id, "2x") == "$ 1.318"
-    assert len(_row_cells(user, job.id)) == 13
+    assert len(_row_cells(user, job.id)) == 14
 
 
 async def test_hide_every_column(user: User, db, ana):
@@ -208,7 +208,7 @@ async def test_reset_columns(user: User, db, ana):
     user.find(marker="job-columns-reset").click()
     await user.should_see("$ 1.318")
     assert _headers(user) == ALL_HEADERS
-    assert len(_row_cells(user, job.id)) == 13
+    assert len(_row_cells(user, job.id)) == 14
     assert all(_check(user, c.key).value is True for c in column_prefs.HIDEABLE)
     assert _stored(ana.id) is None
     assert _stored(999) == {"hidden": ["x4"]}  # other users keep theirs

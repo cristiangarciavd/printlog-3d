@@ -63,6 +63,12 @@ Esc or **Cerrar** close it; not guarded by D17). It shows the rows captured when
 rendered (`filament_dialog_rows()`), so it is not mutating and never reads
 the database; a job edited in another tab shows its old lines until the list
 reloads, like the other cells.
+
+The `Insumos` column (D27, #98) shows `supplies_cost` (`—` with no supply
+line). A job with one or more supply lines, `FAILED` too, ends that cell with
+an info icon (marker `job-supplies-info-{id}`) that opens the one supplies
+dialog, built and behaving like the filament dialog (`supply_dialog_rows()`:
+the lines as rendered, then a bold `Total` row with `supplies_cost`).
 """
 
 import base64
@@ -75,7 +81,7 @@ from nicegui import app as nicegui_app
 from nicegui import run, ui
 
 from printlog.database import db_session
-from printlog.models import PrintJob, PrintJobFilament
+from printlog.models import PrintJob, PrintJobFilament, PrintJobSupply
 from printlog.schemas.print_job import PrintJobUpdate
 from printlog.services import clock, storage
 from printlog.services import filament as filament_service
@@ -107,7 +113,7 @@ ALL = "ALL"
 FILTER_OPTIONS = {ALL: messages.FILTER_ALL, "OK": "OK", "FAILED": "FAILED"}
 
 NO_PRICE = "—"
-"""`2x` / `3x` / `4x` cell of a `FAILED` job."""
+"""`2x` / `3x` / `4x` cell of a `FAILED` job; `Insumos` cell of a job without supply lines."""
 
 _PLACEHOLDER_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">'
@@ -289,6 +295,31 @@ def filament_dialog_rows(lines: list[PrintJobFilament]) -> list[FilamentDialogRo
     ]
 
 
+SupplyDialogRow = tuple[str, str, str, str]
+"""Name, quantity, unit cost and line total of one supply line, as shown."""
+
+_SUPPLY_DIALOG_HEADERS = (
+    (messages.HEADER_SUPPLY, False),
+    (messages.HEADER_QUANTITY, True),
+    (messages.HEADER_UNIT_COST, True),
+    (messages.HEADER_TOTAL, True),
+)
+"""The supplies dialog's headers and whether the column is numeric."""
+
+
+def supply_dialog_rows(lines: list[PrintJobSupply]) -> list[SupplyDialogRow]:
+    """The supplies dialog's line rows, in `position` order, from the line snapshots (D27)."""
+    return [
+        (
+            line.name_snapshot,
+            format_int(line.quantity),
+            format_ars(line.unit_cost_snapshot),
+            format_ars(line.quantity * line.unit_cost_snapshot),
+        )
+        for line in sorted(lines, key=lambda line: line.position)
+    ]
+
+
 def quote_enabled(job: PrintJob) -> bool:
     """**Presupuesto PDF** only for `OK` jobs (AC-QTE-10)."""
     return job.status == "OK"
@@ -309,6 +340,7 @@ class Dashboard:
         self.row_recalculate_buttons: dict[int, ui.button] = {}
         self._build_recalculate_dialog()
         self._build_filaments_dialog()
+        self._build_supplies_dialog()
         session = parse_session(dict(nicegui_app.storage.user))
         self.user_id = None if session is None else session.user_id
         self.hidden = (
@@ -420,6 +452,41 @@ class Dashboard:
                         else:
                             ui.label(text).classes("text-left").style(_DIALOG_TEXT)
         self.filaments_dialog.open()
+
+    def _build_supplies_dialog(self) -> None:
+        with ui.dialog().mark("supplies-dialog") as self.supplies_dialog, ui.card().classes(
+            "max-w-2xl"
+        ):
+            ui.label(messages.HEADER_SUPPLIES).classes("text-h6")
+            self.supplies_part = ui.label().style(_DIALOG_TEXT).mark("supplies-part")
+            self.supplies_table = ui.element("div").classes("w-full gap-x-4 gap-y-1").style(
+                "display: grid; grid-template-columns: minmax(0, auto) auto auto auto"
+            ).mark("supplies-table")
+            with ui.row().classes("w-full justify-end"):
+                ui.button(messages.CLOSE, on_click=self.supplies_dialog.close).props("flat").mark(
+                    "supplies-close"
+                )
+
+    def open_supplies(self, part_name: str, rows: list[SupplyDialogRow], total: str) -> None:
+        """The row's `Insumos` icon: show the lines the list rendered (no database access)."""
+        self.supplies_part.set_text(part_name)
+        self.supplies_table.clear()
+        with self.supplies_table:
+            for header, numeric in _SUPPLY_DIALOG_HEADERS:
+                ui.label(header).classes(f"text-weight-bold {_NUMBER if numeric else _LEFT}")
+            for row in rows:
+                with ui.element("div").style("display: contents").mark("supplies-row"):
+                    for text, (_header, numeric) in zip(row, _SUPPLY_DIALOG_HEADERS, strict=True):
+                        if numeric:
+                            ui.label(text).classes(_NUMBER)
+                        else:
+                            ui.label(text).classes("text-left").style(_DIALOG_TEXT)
+            with ui.element("div").style("display: contents").mark("supplies-total"):
+                ui.label(messages.HEADER_TOTAL).classes("text-weight-bold text-left").style(
+                    "grid-column: 1 / 4"
+                )
+                ui.label(total).classes(f"text-weight-bold {_NUMBER}")
+        self.supplies_dialog.open()
 
     def open_recalculate(self) -> None:
         """**Recalcular con precios actuales**: ask for confirmation (not mutating)."""
@@ -712,6 +779,10 @@ class Dashboard:
                         ).style(_text_style(column_prefs.RESIZABLE["status"])).mark(
                             f"{key}-reason"
                         )
+            case "supplies" if job.supply_lines:
+                self._render_supplies(job, key)
+            case "supplies":
+                ui.label(NO_PRICE).classes(_NUMBER)
             case "cost":
                 ui.label(format_ars(job.total_cost)).classes(_NUMBER)
             case "x2" | "x3" | "x4":
@@ -744,6 +815,26 @@ class Dashboard:
                 messages.VIEW_FILAMENTS
             ).mark(f"job-filaments-info-{job.id}")
             button.props["aria-label"] = messages.VIEW_FILAMENTS
+
+    def _render_supplies(self, job: PrintJob, key: str) -> None:
+        """The `Insumos` amount of a job with supply lines, then its info icon (D27).
+
+        One no-wrap flex row, right-aligned like the other numeric cells; the
+        icon does not shrink, so the `auto` track always includes it.
+        """
+        rows = supply_dialog_rows(job.supply_lines)
+        total = format_ars(job.supplies_cost)
+        with ui.element("div").classes(
+            "row no-wrap items-center justify-end gap-1 text-right"
+        ).mark(f"{key}-supplies"):
+            ui.label(total).classes(_NUMBER)
+            button = ui.button(
+                icon="info",
+                on_click=lambda name=job.part_name, r=rows, t=total: self.open_supplies(name, r, t),
+            ).props("flat dense round size=sm").classes("shrink-0").tooltip(
+                messages.VIEW_SUPPLIES
+            ).mark(f"job-supplies-info-{job.id}")
+            button.props["aria-label"] = messages.VIEW_SUPPLIES
 
     def _render_actions(self, job: PrintJob, key: str) -> None:
         with ui.row().classes("no-wrap gap-1"):

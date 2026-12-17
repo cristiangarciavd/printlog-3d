@@ -111,6 +111,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-16 | task-95 branch (after merging #92) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #95 branch (supplies catalog, migration 0003): 1631 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
 | 2026-12-16 | task-93 branch | Windows 11 | none | `uv run pytest` on the #93 branch (job modal filament lines): 1598 passed, 1 skipped (POSIX-only test); the 16-line 1280 x 720 layout (AC-JOB-57) is the owner's check | none | software-engineer agent |
 | 2026-12-16 | task-94 branch | Windows 11 | none | `uv run pytest` on the #94 branch (list filament info dialog): 1646 passed, 1 skipped (POSIX-only test); the 1280 px icon check (AC-DSH-62) is the owner's | none | software-engineer agent |
+| 2026-12-16 | task-98 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #98 branch (job list `Insumos` column and supplies dialog): 1751 passed, 1 skipped (POSIX-only test); the 1280 px check (AC-DSH-68) is the owner's | none | software-engineer agent |
 
 ## Git rules
 

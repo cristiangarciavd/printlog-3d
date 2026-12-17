@@ -21,7 +21,7 @@ from tests.ui.test_job_columns import BOB_PASSWORD, RETRIES, _check, _seed_examp
 pytestmark = pytest.mark.asyncio
 
 RESIZABLE = ["date", "part", "printer", "filament", "grams", "duration", "status"]
-RESIZABLE += ["cost", "x2", "x3", "x4"]
+RESIZABLE += ["supplies", "cost", "x2", "x3", "x4"]
 
 
 def _template(user: User) -> str:
