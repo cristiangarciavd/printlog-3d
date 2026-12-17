@@ -205,7 +205,7 @@ async def test_hide_supplies_persists(user: User, db, ana, e4_catalog):
     assert "Insumos" not in _headers(user)
     assert not _marked(user, f"job-supplies-info-{job.id}")
     (row,) = user.find(marker=f"job-{job.id}").elements
-    assert len(_cells(row)) == len(_header_cells(user)) == 13
+    assert len(_cells(row)) == len(_header_cells(user)) == 14
     assert "$ 800" not in _texts(row)
     assert "--jl-track-supplies" not in _one(user, "job-list")._style["grid-template-columns"]
     assert _stored(ana.id) == {"hidden": ["supplies"]}
