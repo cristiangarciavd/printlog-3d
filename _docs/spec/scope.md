@@ -49,7 +49,9 @@
   * *A very short useful life:* `Vida útil` `1` h is allowed and gives a huge wear; the bounds keep every computed value in `BigInteger` (E9).
   * *Equal tiers:* with a small cost several tiers can round to the same hundred (E3, E8: `100 / 100 / 100 / 100`); `0` stays `0`, and a quote of a `0` tier is still `zero_unit_price`.
   * *Labour shown nowhere in the list:* `Costo` includes it, but there is no labour column or dialog; the edit modal shows it.
-  * *`DEFAULT_KWH_COST` edited after the first run:* ignored (it only seeds the variable); `.env.example` and the README say so.
+  * *`DEFAULT_KWH_COST` edited after the first run:* ignored (it only seeds the variable); `.env.example` and the README say so. If the `cost_variables` row is ever missing (deleted by hand, an old backup restored), the app shows the unexpected-error notify on the job pages until a restart seeds it again from the current `DEFAULT_KWH_COST` with margin `15` (§3.1).
+  * *Re-quoting a migrated job before any recalculation:* its stored tiers rose by up to `99` with no `updated_at` change, so a new PDF can differ from one issued before the update.
+  * *Labour rate variable set to `0`:* **Por hora** pre-fills `0`, and the item saves with `labour_cost 0` and no warning.
   * *Two tabs save the variables:* last write wins, with no conflict detection; each tab shows its own loaded values until reload.
   * *Custom price above the cap:* a typed custom price stays capped at `300.000.000`, while a tier quote uses the stored tier with no cap (§4.4).
 * `Dockerfile`, `docker-compose.yml` with PostgreSQL, CI/CD beyond the basic MVP test workflow, public deployment, observability, alerting, and on-call response: scorecard criteria 7–12, later course modules (decisions D1, D2; see *Production roadmap (after the MVP)*).
