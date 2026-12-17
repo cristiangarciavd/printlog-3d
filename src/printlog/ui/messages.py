@@ -306,7 +306,7 @@ DOWNLOAD = "Descargar"
 QUOTE_DOWNLOADED = "Presupuesto descargado."
 # Preview rows: the §4.4 PDF table labels
 QUOTE_ROW_PART = "Pieza"
-QUOTE_ROW_FILAMENT = "Filamento"
+QUOTE_ROW_FILAMENT = "Filamentos"
 QUOTE_ROW_QUANTITY = "Cantidad"
 QUOTE_ROW_UNIT_PRICE = "Precio unitario"
 QUOTE_ROW_SUBTOTAL = "Subtotal"
@@ -315,3 +315,9 @@ QUOTE_ROW_DISCOUNT_PERCENT = "Descuento ({n} %)"
 QUOTE_ROW_TOTAL = "Total"
 NO_VALUE = "—"
 """A preview value whose inputs are empty or invalid."""
+
+# --- Quote modal notes and supplies (D28) ---
+QUOTE_NOTES = "Notas (opcional)"
+QUOTE_INCLUDE_SUPPLIES = "Incluir insumos"
+QUOTE_ROW_NOTES = "Notas"
+QUOTE_ROW_SUPPLIES = "Insumos utilizados"

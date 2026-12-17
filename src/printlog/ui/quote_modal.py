@@ -2,8 +2,15 @@
 
 Opening is not mutating: the job is read on the loop, every input is reset to
 the defaults (client empty, quantity `1`, tier `3x`, discount `0`, custom
-price empty) and the dialog opens. It is not `persistent` (nothing is saved,
-D17 does not apply), so an outside click or Esc closes it.
+price empty, no notes, **Incluir insumos** unchecked) and the dialog opens.
+While `Notas (opcional)` is empty it is not `persistent`, so an outside click
+or Esc closes it; while the notes hold text (after trimming) the D17 guard
+asks *¿Descartar los cambios?* first (D28).
+
+**Notes and supplies (D28):** **Incluir insumos** is shown only for a job with
+supply lines; checking it shows one checkbox per line (`position` order, all
+checked again on every check). The request carries `notes` and the checked
+lines' ids (`[]` while **Incluir insumos** is unchecked); prices never change.
 
 The live preview shows the §4.4 table rows. Each numeric input is parsed with
 `parse_int()` / `parse_decimal()` and then validated by the `QuoteRequest`
@@ -20,7 +27,7 @@ notify (`failed_job_quote`, `zero_unit_price`, unexpected), or `not_found`
 """
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,9 +40,10 @@ from printlog.schemas.quote import QuoteRequest, Tier
 from printlog.services import pdf_generator
 from printlog.services import print_job as job_service
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
-from printlog.services.pricing import compute_quote, filament_summary
+from printlog.services.pricing import compute_quote, material_types
 from printlog.ui import messages
 from printlog.ui.auth_guard import require_user
+from printlog.ui.dialogs import guard_unsaved_changes
 from printlog.ui.formatting import format_ars, format_int
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.parsing import NumberParseError, parse_decimal, parse_int
@@ -50,7 +58,17 @@ DEFAULT_DISCOUNT = "0"
 MINUS = "−"
 
 # Preview row keys (marker `quote-row-{key}` on the value, `-label` on the label).
-ROW_KEYS = ("part", "filament", "quantity", "unit_price", "subtotal", "discount", "total")
+ROW_KEYS = (
+    "part",
+    "filament",
+    "quantity",
+    "unit_price",
+    "subtotal",
+    "discount",
+    "total",
+    "notes",
+    "supplies",
+)
 
 _TEXT = "overflow-wrap: anywhere"
 
@@ -63,15 +81,17 @@ class QuoteJob:
     part_name: str
     filament_label: str
     prices: Mapping[str, int | None]
+    supplies: tuple[tuple[int, str], ...] = ()
+    """`(id, name_snapshot)` of each supply line, in `position` order."""
 
     @classmethod
     def from_model(cls, job: PrintJob) -> "QuoteJob":
         return cls(
             id=job.id,
             part_name=job.part_name,
-            # Until #99 adds the D28 `Filamentos` row (`material_types()`).
-            filament_label=filament_summary(job.filament_lines),
+            filament_label=material_types(job.filament_lines),
             prices={"2x": job.price_2x, "3x": job.price_3x, "4x": job.price_4x},
+            supplies=tuple((line.id, line.name_snapshot) for line in job.supply_lines),
         )
 
 
@@ -102,15 +122,32 @@ def _first_error(exc: ValidationError) -> str:
     return messages.validation_message(exc.errors()[0])
 
 
+def _notes_error(text: str | None) -> str | None:
+    """The Spanish error of the notes text, or `None` when it is valid."""
+    try:
+        _validated("notes", text or "")
+    except ValidationError as exc:
+        return _first_error(exc)
+    return None
+
+
 def read_quote_form(
-    client: str, tier: Tier, quantity: str, discount: str, custom_price: str
+    client: str,
+    tier: Tier,
+    quantity: str,
+    discount: str,
+    custom_price: str,
+    notes: str = "",
+    supply_line_ids: Sequence[int] = (),
 ) -> QuoteForm:
     """Parse and validate each input on its own (an empty number is `Completá este campo.`)."""
     form = QuoteForm(tier=tier)
-    try:
-        form.values["client_name"] = _validated("client_name", client)
-    except ValidationError as exc:
-        form.errors["client_name"] = _first_error(exc)
+    for name, text in (("client_name", client), ("notes", notes)):
+        try:
+            form.values[name] = _validated(name, text)
+        except ValidationError as exc:
+            form.errors[name] = _first_error(exc)
+    form.values["supply_line_ids"] = list(supply_line_ids)
     numbers: list[tuple[str, str, Callable[[str], Any]]] = [
         ("quantity", quantity, parse_int),
         ("discount_percent", discount, parse_int),
@@ -148,6 +185,11 @@ def preview_rows(job: QuoteJob, form: QuoteForm) -> dict[str, PreviewRow]:
     base = None if quantity is None or unit_price is None else compute_quote(unit_price, quantity, 0)
     totals = None if base is None or discount is None else compute_quote(unit_price, quantity, discount)
 
+    # Only what the PDF will print: valid notes, and the checked lines (D28).
+    notes = form.values.get("notes")
+    wanted = set(form.values.get("supply_line_ids", ()))
+    supplies = [name for line_id, name in job.supplies if line_id in wanted]
+
     def show(value: Any, fmt: Callable[[Any], str]) -> str:
         return messages.NO_VALUE if value is None else fmt(value)
 
@@ -167,6 +209,8 @@ def preview_rows(job: QuoteJob, form: QuoteForm) -> dict[str, PreviewRow]:
         "subtotal": PreviewRow(messages.QUOTE_ROW_SUBTOTAL, show(base, lambda t: format_ars(t.subtotal))),
         "discount": discount_row,
         "total": PreviewRow(messages.QUOTE_ROW_TOTAL, show(totals, lambda t: format_ars(t.total))),
+        "notes": PreviewRow(messages.QUOTE_ROW_NOTES, notes or "", visible=notes is not None),
+        "supplies": PreviewRow(messages.QUOTE_ROW_SUPPLIES, ", ".join(supplies), visible=bool(supplies)),
     }
 
 
@@ -222,15 +266,32 @@ class QuoteModal:
                 self.discount = ui.input(messages.QUOTE_DISCOUNT).classes("col").mark(
                     "quote-discount_percent"
                 )
+            # The 2000-character limit shows at once, under the field (AC-QTE-39):
+            # NiceGUI re-validates after the change handlers, so it is the validation.
+            self.notes = ui.textarea(messages.QUOTE_NOTES, validation=_notes_error).classes(
+                "w-full"
+            ).props("autogrow").mark("quote-notes")
+            self.include_supplies = ui.checkbox(messages.QUOTE_INCLUDE_SUPPLIES).mark(
+                "quote-include-supplies"
+            )
+            self.supplies_box = ui.column().classes("q-pl-lg gap-0").mark("quote-supplies")
+            self.supply_checks: list[tuple[int, ui.checkbox]] = []
             self._build_preview()
             with ui.row().classes("w-full justify-end"):
                 self.download_button = ui.button(messages.DOWNLOAD, on_click=self._on_download).mark(
                     "quote-download"
                 )
         self.download_guard = InFlightGuard(self.download_button)
-        for element in self._error_inputs().values():
-            element.on_value_change(lambda _, e=element: self._on_change(e))
+        # D17 guard, active only while the notes hold text (D28): `_sync_guard()`
+        # drops `persistent` again while they are empty, so Esc closes at once.
+        guard_unsaved_changes(self.dialog, self.has_notes, marker="quote-discard")
+        self._sync_guard()
+        for name, element in self._error_inputs().items():
+            if name != "notes":
+                element.on_value_change(lambda _, e=element: self._on_change(e))
+        self.notes.on_value_change(self._on_notes_change)
         self.tier.on_value_change(self._on_tier_change)
+        self.include_supplies.on_value_change(self._on_include_change)
 
     def _build_preview(self) -> None:
         self.row_labels: dict[str, ui.label] = {}
@@ -241,7 +302,8 @@ class QuoteModal:
             for key in ROW_KEYS:
                 bold = " text-weight-bold" if key == "total" else ""
                 self.row_labels[key] = ui.label().classes(bold).mark(f"quote-row-{key}-label")
-                self.row_values[key] = ui.label().classes(bold).style(_TEXT).mark(f"quote-row-{key}")
+                style = _TEXT + ("; white-space: pre-line" if key == "notes" else "")
+                self.row_values[key] = ui.label().classes(bold).style(style).mark(f"quote-row-{key}")
 
     def _error_inputs(self) -> dict[str, ui.input]:
         return {
@@ -249,6 +311,7 @@ class QuoteModal:
             "quantity": self.quantity,
             "discount_percent": self.discount,
             "unit_price": self.custom_price,
+            "notes": self.notes,
         }
 
     # --- Form state (not mutating) ---
@@ -260,7 +323,24 @@ class QuoteModal:
             self.quantity.value or "",
             self.discount.value or "",
             self.custom_price.value or "",
+            self.notes.value or "",
+            self.selected_supply_ids(),
         )
+
+    def selected_supply_ids(self) -> list[int]:
+        """The checked lines' ids; `[]` while **Incluir insumos** is unchecked."""
+        if not self.include_supplies.value:
+            return []
+        return [line_id for line_id, check in self.supply_checks if check.value]
+
+    def has_notes(self) -> bool:
+        return bool((self.notes.value or "").strip())
+
+    def _sync_guard(self) -> None:
+        if self.has_notes():
+            self.dialog.props("persistent")
+        else:
+            self.dialog.props(remove="persistent")
 
     def show_errors(self, errors: Mapping[str, str]) -> None:
         for name, element in self._error_inputs().items():
@@ -278,6 +358,30 @@ class QuoteModal:
     def _on_change(self, element: ui.input) -> None:
         element.error = None
         self.refresh_preview()
+
+    def _on_notes_change(self) -> None:
+        self._sync_guard()
+        self.refresh_preview()
+
+    def _on_include_change(self) -> None:
+        included = bool(self.include_supplies.value)
+        if included:  # every check starts with all lines checked again
+            for _, check in self.supply_checks:
+                check.value = True
+        self.supplies_box.set_visibility(included)
+        self.refresh_preview()
+
+    def _set_supplies(self, supplies: Sequence[tuple[int, str]]) -> None:
+        self.supplies_box.clear()
+        self.supply_checks = []
+        with self.supplies_box:
+            for i, (line_id, name) in enumerate(supplies):
+                check = ui.checkbox(name, value=True).style(_TEXT).mark(f"quote-supply-{i}")
+                check.on_value_change(self.refresh_preview)
+                self.supply_checks.append((line_id, check))
+        self.include_supplies.value = False
+        self.include_supplies.set_visibility(bool(supplies))
+        self.supplies_box.set_visibility(False)
 
     def _on_tier_change(self) -> None:
         self.custom_price.set_visibility(self.tier.value == CUSTOM)
@@ -312,6 +416,9 @@ class QuoteModal:
             self.quantity.value = DEFAULT_QUANTITY
             self.discount.value = DEFAULT_DISCOUNT
             self.custom_price.value = ""
+            self.notes.value = ""
+            self._set_supplies(loaded.supplies)
+            self._sync_guard()
             self.tier.value = DEFAULT_TIER
             self._on_tier_change()
             self.show_errors({})
