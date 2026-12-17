@@ -22,9 +22,13 @@ Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
 `Filamentos` title), the supply lines (per line `i`: `job-supply_id-{i}`,
 `job-supply-quantity-{i}`, `job-supply-name-{i}`, `job-supply-unit_cost-{i}`,
 `job-supply-total-{i}`, `job-supply-remove-{i}`; `job-supply-add`, and
-`job-supplies-error` under the `Insumos` title), the preview
-(`job-preview-cost`, `job-preview-supplies`, `job-preview-total`,
-`job-preview-2x` / `3x` / `4x`, `job-preview-hint`),
+`job-supplies-error` under the `Insumos` title), the labour items (with
+`{item}` = `design` or `postprocess`: `job-{item}-mode`, `job-{item}-amount`,
+`job-{item}-amount-helper`, `job-{item}-rate`, `job-{item}-rate-helper`,
+`job-{item}-minutes`, `job-{item}-minutes-helper`, `job-{item}-total`), the
+preview (`job-preview-cost`, `job-preview-margin`, `job-preview-supplies`,
+`job-preview-labour`, `job-preview-total`, `job-preview-2x` / `3x` / `4x` /
+`5x`, `job-preview-hint`),
 `job-cancel`, `job-save`, the discard confirmation `job-discard`, the
 `job-image-slot` with the image input (`ui/image_input.py`, its own markers).
 
@@ -48,6 +52,12 @@ way. The select offers the active supplies, the line's own supply from when
 the modal opened, then `Otro`; `Nombre` and `Costo unitario ($)` are shown
 only for `Otro` and keep their text while hidden (it is neither compared nor
 sent, `SupplyLineForm`).
+
+**Mano de obra** (D30): one `_LabourBlock` per item, a toggle `No` /
+`Monto fijo` / `Por hora` and the inputs of each mode, shown only for that
+mode; hidden texts are kept and neither compared nor sent (`LabourForm`). The
+first switch to `Por hora` with an empty `Tarifa ($/h)` pre-fills it with the
+labour rate variable read when the modal opened.
 """
 
 import logging
@@ -78,19 +88,27 @@ from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_form import (
     FAILED,
     FILAMENTS,
+    FIXED,
+    HOURLY,
+    LABOUR_ITEMS,
+    NO,
     OK,
     OTRO,
     STATUS_OPTIONS,
     SUPPLIES,
     FilamentOption,
     JobForm,
+    LabourForm,
     LineForm,
     LoadedJob,
     PrinterOption,
     SupplyLineForm,
     SupplyOption,
     error_key,
+    labour_key,
+    labour_total_text,
     line_key,
+    margin_text,
     build_job_input,
     diff_job_form,
     form_from_job,
@@ -98,11 +116,13 @@ from printlog.ui.job_form import (
     option_labels,
     preview_costs,
     preview_hint,
+    preview_margin,
     preview_texts,
     selector_options,
     supply_key,
     supply_total_text,
 )
+from printlog.ui.formatting import format_int
 from printlog.ui.parsing import grams_helper, grams_hint, minutes_helper, money_helper
 
 logger = logging.getLogger(__name__)
@@ -110,10 +130,16 @@ logger = logging.getLogger(__name__)
 _PREVIEW_MARKERS = {
     messages.PREVIEW_COST: "job-preview-cost",
     messages.PREVIEW_SUPPLIES: "job-preview-supplies",
+    messages.PREVIEW_LABOUR: "job-preview-labour",
     messages.PREVIEW_TOTAL: "job-preview-total",
     messages.HEADER_2X: "job-preview-2x",
     messages.HEADER_3X: "job-preview-3x",
     messages.HEADER_4X: "job-preview-4x",
+    messages.HEADER_5X: "job-preview-5x",
+}
+_LABOUR_TITLES = {"design": messages.LABOUR_DESIGN, "postprocess": messages.LABOUR_POSTPROCESS}
+_LABOUR_MODES = {
+    NO: messages.LABOUR_NO, FIXED: messages.LABOUR_FIXED, HOURLY: messages.LABOUR_HOURLY
 }
 _HELPER = "text-caption text-grey-7"
 _LINE_FIELDS = ("filament_id", "grams_used")
@@ -259,6 +285,55 @@ class _SupplyRow:
         return SupplyLineForm(OTRO, quantity, self.name.value or "", self.unit_cost.value or "")
 
 
+@dataclass(eq=False)
+class _LabourBlock:
+    """One labour item's elements (D30); `prefilled`: the rate was pre-filled since opening."""
+
+    item: str
+    mode: ui.toggle
+    fixed: ui.column
+    amount: ui.input
+    amount_helper: ui.label
+    hourly: ui.column
+    rate: ui.input
+    rate_helper: ui.label
+    minutes: ui.input
+    minutes_helper: ui.label
+    total: ui.label
+    prefilled: bool = False
+
+    def value(self) -> LabourForm:
+        """The mode and only its texts (the hidden ones are not sent)."""
+        mode = self.mode.value or NO
+        if mode == FIXED:
+            return LabourForm(FIXED, amount=self.amount.value or "")
+        if mode == HOURLY:
+            return LabourForm(HOURLY, rate=self.rate.value or "", minutes=self.minutes.value or "")
+        return LabourForm()
+
+    def fill(self, form: LabourForm) -> None:
+        self.amount.value = form.amount
+        self.rate.value = form.rate
+        self.minutes.value = form.minutes
+        self.mode.value = form.mode
+        self.prefilled = False
+
+    def refresh(self) -> None:
+        """The mode's inputs shown, the others hidden; the helpers."""
+        mode = self.mode.value or NO
+        self.fixed.set_visibility(mode == FIXED)
+        self.hourly.set_visibility(mode == HOURLY)
+        self.amount_helper.text = money_helper(self.amount.value or "")
+        self.rate_helper.text = money_helper(self.rate.value or "")
+        self.minutes_helper.text = minutes_helper(self.minutes.value or "")
+        self.total.text = labour_total_text(self.value())
+
+    def show_errors(self, errors: dict[str, str]) -> None:
+        self.amount.error = errors.get(labour_key(self.item, "amount"))
+        self.rate.error = errors.get(labour_key(self.item, "rate"))
+        self.minutes.error = errors.get(labour_key(self.item, "minutes"))
+
+
 class JobModal:
     """The dialog, its inputs and handlers; `reload_list()` re-reads the list keeping the filter."""
 
@@ -274,6 +349,8 @@ class JobModal:
         self.variables: CostVariables | None = None  # read when the modal opens (D30)
         self.rows: list[_LineRow] = []
         self.supply_rows: list[_SupplyRow] = []
+        self.labour: dict[str, _LabourBlock] = {}
+        self._opening = False
         self._placeholders: dict[ui.select, str] = {}
         self._build()
 
@@ -309,6 +386,7 @@ class JobModal:
         self.printer = self._select(messages.HEADER_PRINTER, messages.CHOOSE_PRINTER, "job-printer_id")
         self._build_filaments()
         self._build_supplies()
+        self._build_labour()
         with ui.row().classes("w-full no-wrap gap-4"):
             with ui.column().classes("col gap-0"):
                 self.minutes = ui.input(messages.JOB_MINUTES).classes("w-full").mark("job-minutes")
@@ -505,6 +583,53 @@ class JobModal:
         self._after_supplies_change()
         self._on_change(None)
 
+    # --- Labour (D30) ---
+
+    def _build_labour(self) -> None:
+        """**Mano de obra**: the title and one block per item."""
+        with ui.column().classes("w-full gap-1").mark("job-labour"):
+            ui.label(messages.JOB_LABOUR).classes("text-subtitle2")
+            for item in LABOUR_ITEMS:
+                self.labour[item] = self._labour_block(item)
+
+    def _labour_block(self, item: str) -> _LabourBlock:
+        ui.label(_LABOUR_TITLES[item]).classes("text-caption text-grey-8")
+        mode = ui.toggle(_LABOUR_MODES, value=NO).props("no-caps").mark(f"job-{item}-mode")
+        with ui.column().classes("w-full gap-0") as fixed:
+            amount = ui.input(messages.LABOUR_AMOUNT).classes("w-full").mark(f"job-{item}-amount")
+            amount_helper = ui.label().classes(_HELPER).mark(f"job-{item}-amount-helper")
+        with ui.column().classes("w-full gap-0") as hourly:
+            with ui.row().classes("w-full no-wrap items-start gap-4"):
+                with ui.column().classes("col gap-0"):
+                    rate = ui.input(messages.LABOUR_RATE).classes("w-full").mark(f"job-{item}-rate")
+                    rate_helper = ui.label().classes(_HELPER).mark(f"job-{item}-rate-helper")
+                with ui.column().classes("col gap-0"):
+                    minutes = ui.input(messages.LABOUR_MINUTES).classes("w-full").mark(
+                        f"job-{item}-minutes"
+                    )
+                    minutes_helper = ui.label().classes(_HELPER).mark(f"job-{item}-minutes-helper")
+            total = ui.label().classes(_HELPER).mark(f"job-{item}-total")
+        block = _LabourBlock(
+            item, mode, fixed, amount, amount_helper, hourly, rate, rate_helper, minutes,
+            minutes_helper, total,
+        )
+        mode.on_value_change(lambda: self._on_labour_mode(block))
+        for element in (amount, rate, minutes):
+            element.on_value_change(lambda _, element=element: self._on_change(element))
+        return block
+
+    def _on_labour_mode(self, block: _LabourBlock) -> None:
+        """A labour mode switch (not mutating): the first switch to `Por hora` with an
+        empty `Tarifa ($/h)` pre-fills the labour rate variable read on open."""
+        if self._opening:
+            return
+        rate_empty = not (block.rate.value or "").strip()
+        if block.mode.value == HOURLY and rate_empty and not block.prefilled:
+            block.prefilled = True
+            if self.variables is not None:
+                block.rate.value = format_int(self.variables.labour_rate_per_hour)
+        self._on_change(None)
+
     def _supply_catalog(self) -> list[SupplyOption]:
         """Every supply row a line may name: the job's own ones and the active ones."""
         return [*self.supply_owns.values(), *self.supplies]
@@ -528,6 +653,10 @@ class JobModal:
                 self.preview_values[label] = ui.label().classes("text-right text-weight-medium").mark(
                     marker
                 )
+                if label == messages.PREVIEW_COST:
+                    self.preview_margin = ui.label().classes(_HELPER).style(
+                        "grid-column: 1 / -1"
+                    ).mark("job-preview-margin")
         self.preview_hint = ui.label(messages.PREVIEW_HINT).classes(_HELPER).mark(
             "job-preview-hint"
         )
@@ -551,6 +680,8 @@ class JobModal:
             printer_id=self.printer.value,
             lines=tuple(row.value() for row in self.rows),
             supplies=tuple(row.value() for row in self.supply_rows),
+            design=self.labour["design"].value(),
+            postprocess=self.labour["postprocess"].value(),
             minutes=self.minutes.value or "",
             date=self.date.value or "",
             status=self.status.value or OK,
@@ -601,6 +732,12 @@ class JobModal:
         self.status.value = form.status
         self.reason.value = form.failure_reason
         self.notes.value = form.notes
+        self._opening = True
+        try:
+            for item, block in self.labour.items():
+                block.fill(form.labour(item))
+        finally:
+            self._opening = False
 
     def show_errors(self, errors: dict[str, str]) -> None:
         """Each message under its input (any `printed_at` error under the date input),
@@ -619,6 +756,8 @@ class JobModal:
             row.unit_cost.error = errors.get(supply_key(index, "unit_cost"))
         self.supplies_error.text = errors.get(SUPPLIES, "")
         self.supplies_error.set_visibility(bool(self.supplies_error.text))
+        for block in self.labour.values():
+            block.show_errors(errors)
 
     # --- Change handlers (not mutating) ---
 
@@ -636,6 +775,8 @@ class JobModal:
             row.otro.set_visibility(row.select.value == OTRO)
             row.unit_cost_helper.text = money_helper(row.unit_cost.value or "")
             row.total.text = supply_total_text(row.value(), self.loaded, self._supply_catalog())
+        for block in self.labour.values():
+            block.refresh()
         self.refresh_preview()
         self._sync_save_button()
 
@@ -668,9 +809,19 @@ class JobModal:
         for label, text in preview_texts(costs).items():
             self.preview_values[label].text = text
         if costs is not None:
+            margin: int | None = costs.error_margin_percent_snapshot
+        elif self.variables is not None:
+            margin = preview_margin(self.form(), self.loaded, self.variables)
+        else:
+            margin = None
+        self.preview_margin.text = "" if margin is None else margin_text(margin)
+        self.preview_margin.set_visibility(margin is not None)
+        if costs is not None:
             self.preview_hint.set_visibility(False)
             return
-        self.preview_hint.text = preview_hint(self.form(), self.printers, self._catalog())
+        self.preview_hint.text = preview_hint(
+            self.form(), self.printers, self._catalog(), self.loaded, self._supply_catalog()
+        )
         self.preview_hint.set_visibility(True)
 
     # --- Opening (not mutating) ---

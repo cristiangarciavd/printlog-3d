@@ -18,6 +18,10 @@ text) in the form; errors on a line use the key `line_key(i, field)`
 The supply lines (D27) are a tuple of `SupplyLineForm` (the select's value,
 an id or `OTRO`, and the quantity, name and unit cost texts); their errors
 use `supply_key(i, field)` (`"supplies.0.quantity"`) and `SUPPLIES`.
+
+The labour items (D30) are a `LabourForm` each (`JobForm.design`,
+`JobForm.postprocess`): the mode and only the texts of that mode; their
+errors use `labour_key(item, field)` (`"design.amount"`).
 """
 
 from collections.abc import Callable, Mapping, Sequence, Set
@@ -33,6 +37,9 @@ from printlog.models import Filament, Printer, PrintJob, PrintJobFilament, Print
 from printlog.models import Supply
 from printlog.schemas.print_job import (
     GramsUsed,
+    LabourAmount,
+    LabourMinutes,
+    LabourRate,
     PrintJobCreate,
     PrintJobUpdate,
     PrintTimeMinutes,
@@ -49,6 +56,7 @@ from printlog.services.pricing import (
     SupplyInput,
     compute_job_costs,
     filament_label,
+    labour_cost,
 )
 from printlog.ui import messages
 from printlog.ui.formatting import format_ars, format_grams, format_int, selector_labels
@@ -70,6 +78,9 @@ _MINUTES = TypeAdapter(PrintTimeMinutes)
 _SUPPLY_QUANTITY = TypeAdapter(SupplyQuantity)
 _SUPPLY_NAME = TypeAdapter(SupplyName)
 _UNIT_COST = TypeAdapter(UnitCost)
+_LABOUR_AMOUNT = TypeAdapter(LabourAmount)
+_LABOUR_RATE = TypeAdapter(LabourRate)
+_LABOUR_MINUTES = TypeAdapter(LabourMinutes)
 
 
 # --- Plain copies of the rows the modal uses ---
@@ -179,8 +190,7 @@ class LoadedJob:
     filament_lines: tuple[LoadedLine, ...] = ()
     image_path: str | None = None
     supply_lines: tuple[LoadedSupplyLine, ...] = ()
-    # The labour items (D30): the modal sends none yet (#122), so the preview
-    # takes the stored ones and equals what the save keeps.
+    # The labour items (D30), read by `labour()`.
     design_mode: str | None = None
     design_amount: int | None = None
     design_rate: int | None = None
@@ -270,6 +280,19 @@ OTRO = "otro"
 """The supply select's value for an **Otro** line (sent as `supply_id` `None`)."""
 
 
+NO = "no"
+"""A labour item's toggle value for **No** (sent as `null`; `fixed` / `hourly` are the modes)."""
+
+FIXED, HOURLY = "fixed", "hourly"
+LABOUR_ITEMS = ("design", "postprocess")
+"""The `PrintJobCreate` / `PrintJobUpdate` keys of the two labour items (D30)."""
+
+
+def labour_key(item: str, field: str) -> str:
+    """Error key of `field` on labour item `item`: `"design.amount"`."""
+    return f"{item}.{field}"
+
+
 def line_key(index: int, field: str) -> str:
     """Error key of `field` on filament line `index` (0-based): `"filaments.1.grams_used"`."""
     return f"{FILAMENTS}.{index}.{field}"
@@ -308,6 +331,21 @@ class SupplyLineForm:
 
 
 @dataclass(frozen=True)
+class LabourForm:
+    """One labour item's values: the toggle (`NO`, `FIXED`, `HOURLY`) and its texts.
+
+    The modal fills only the texts of the chosen mode (`amount` for `FIXED`,
+    `rate` and `minutes` for `HOURLY`), so the text an input keeps after a
+    mode switch is neither compared (spec §5 *Unsaved changes*) nor sent.
+    """
+
+    mode: str = NO
+    amount: str = ""
+    rate: str = ""
+    minutes: str = ""
+
+
+@dataclass(frozen=True)
 class JobForm:
     """The modal's values: input texts, selector ids, filament lines and status.
 
@@ -325,6 +363,12 @@ class JobForm:
     failure_reason: str = ""
     notes: str = ""
     supplies: tuple[SupplyLineForm, ...] = ()
+    design: LabourForm = LabourForm()
+    postprocess: LabourForm = LabourForm()
+
+    def labour(self, item: str) -> LabourForm:
+        """The labour item `design` or `postprocess`."""
+        return getattr(self, item)
 
     def with_values(self, **values: Any) -> "JobForm":
         return replace(self, **values)
@@ -370,7 +414,18 @@ def form_from_job(job: LoadedJob, timezone: str) -> JobForm:
         failure_reason=job.failure_reason or "",
         notes=job.notes or "",
         supplies=tuple(_supply_line_form(line) for line in job.supply_lines),
+        design=_labour_form(job.labour("design")),
+        postprocess=_labour_form(job.labour("postprocess")),
     )
+
+
+def _labour_form(item: LabourState | None) -> LabourForm:
+    """A stored labour item as the modal shows it (`7000` -> `"7.000"`, minutes as typed)."""
+    if item is None:
+        return LabourForm()
+    if item.mode == FIXED:
+        return LabourForm(FIXED, amount=format_int(item.amount or 0))
+    return LabourForm(HOURLY, rate=format_int(item.rate or 0), minutes=str(item.minutes or ""))
 
 
 def _supply_line_form(line: LoadedSupplyLine) -> SupplyLineForm:
@@ -455,6 +510,43 @@ def _supply_inputs(form: JobForm, known: Set[int]) -> tuple[SupplyInput, ...] | 
     return tuple(inputs) if len(set(ids)) == len(ids) else None
 
 
+def _labour_state(form: LabourForm) -> LabourState | None | bool:
+    """One labour item as `JobState` input (`None`: **No**), or `False` while an input of
+    its mode is empty or invalid."""
+    if form.mode == FIXED:
+        amount = _parsed(_LABOUR_AMOUNT, parse_decimal, form.amount)
+        return False if amount is None else LabourState(FIXED, amount=amount)
+    if form.mode == HOURLY:
+        rate = _parsed(_LABOUR_RATE, parse_decimal, form.rate)
+        minutes = _parsed(_LABOUR_MINUTES, parse_int, form.minutes)
+        if rate is None or minutes is None:
+            return False
+        return LabourState(HOURLY, rate=rate, minutes=minutes)
+    return None
+
+
+def _labour_inputs(form: JobForm) -> dict[str, LabourState | None] | None:
+    """`{"design": ..., "postprocess": ...}`, or `None` while a labour input is missing."""
+    items = {item: _labour_state(form.labour(item)) for item in LABOUR_ITEMS}
+    if any(state is False for state in items.values()):
+        return None
+    return items  # type: ignore[return-value]  # no `False` left
+
+
+def labour_total_text(form: LabourForm) -> str:
+    """A **Por hora** item's `= $ 2.500` helper (`ceil(rate · minutes / 60)`, display
+    only), or `""` while an input is not valid or the item is not hourly."""
+    state = _labour_state(form)
+    if not isinstance(state, LabourState) or state.mode != HOURLY:
+        return ""
+    return "= " + format_ars(labour_cost(state, None))
+
+
+def _known_supplies(existing_job: LoadedJob | None, supplies: Sequence[SupplyOption]) -> set[int]:
+    stored = set(existing_job.supply_ids) if existing_job is not None else set()
+    return stored | {s.id for s in supplies}
+
+
 def preview_costs(
     form: JobForm,
     existing_job: LoadedJob | None,
@@ -473,9 +565,9 @@ def preview_costs(
     catalog = {f.id: f for f in filaments}
     production = _production_inputs(form, printers, catalog)
     supply_catalog = {s.id: s for s in supplies}
-    stored = set(existing_job.supply_ids) if existing_job is not None else set()
-    supply_lines = _supply_inputs(form, stored | set(supply_catalog))
-    if production is None or supply_lines is None:
+    supply_lines = _supply_inputs(form, _known_supplies(existing_job, supplies))
+    labour = _labour_inputs(form)
+    if production is None or supply_lines is None or labour is None:
         return None
     printer, lines, minutes = production
     state = JobState(
@@ -484,21 +576,47 @@ def preview_costs(
         status=form.status,  # type: ignore[arg-type]  # checked above
         printer_id=printer.id,
         supply_lines=supply_lines,
-        # The modal has no labour input yet (#122): a save keeps the stored items.
-        design=existing_job.labour("design") if existing_job is not None else None,
-        postprocess=existing_job.labour("postprocess") if existing_job is not None else None,
+        design=labour["design"],
+        postprocess=labour["postprocess"],
     )
     return compute_job_costs(state, existing_job, printer, catalog, supply_catalog, variables)  # type: ignore[arg-type]
 
 
 def preview_hint(
-    form: JobForm, printers: Sequence[PrinterOption], filaments: Sequence[FilamentOption]
+    form: JobForm,
+    printers: Sequence[PrinterOption],
+    filaments: Sequence[FilamentOption],
+    existing_job: LoadedJob | None = None,
+    supplies: Sequence[SupplyOption] = (),
 ) -> str:
-    """The hint under a preview without costs: the production one while a production
-    input is missing, else the supplies one (AC-JOB-71)."""
+    """The hint under a preview without costs: the first group with a missing input
+    decides, production, then supplies, then labour (AC-JOB-71, AC-JOB-74)."""
     if _production_inputs(form, printers, {f.id: f for f in filaments}) is None:
         return messages.PREVIEW_HINT
-    return messages.PREVIEW_SUPPLIES_HINT
+    if _supply_inputs(form, _known_supplies(existing_job, supplies)) is None:
+        return messages.PREVIEW_SUPPLIES_HINT
+    return messages.PREVIEW_LABOUR_HINT
+
+
+def preview_margin(
+    form: JobForm, existing_job: LoadedJob | None, variables: CostVariables
+) -> int:
+    """The error margin the job would be saved with (§4.2): the edited job's snapshot
+    while the printer and the set of filaments are unchanged, else the variable.
+
+    `compute_job_costs()` applies the same rule; this one also answers while the
+    preview has no costs.
+    """
+    if existing_job is None or form.printer_id != existing_job.printer_id:
+        return variables.error_margin_percent
+    if {line.filament_id for line in form.lines} != set(existing_job.filament_ids):
+        return variables.error_margin_percent
+    return existing_job.error_margin_percent_snapshot
+
+
+def margin_text(margin: int) -> str:
+    """*"Incluye 15 % de margen de error."*"""
+    return messages.PREVIEW_MARGIN.format(f=margin)
 
 
 def supply_total_text(
@@ -525,12 +643,15 @@ def supply_total_text(
 
 def preview_texts(costs: JobCosts | None) -> dict[str, str]:
     """Preview label -> value text: `—` everywhere without costs, and in the tiers of a `FAILED` job."""
-    tiers = (messages.HEADER_2X, messages.HEADER_3X, messages.HEADER_4X)
-    rows = (messages.PREVIEW_COST, messages.PREVIEW_SUPPLIES, messages.PREVIEW_TOTAL)
+    tiers = (messages.HEADER_2X, messages.HEADER_3X, messages.HEADER_4X, messages.HEADER_5X)
+    rows = (
+        messages.PREVIEW_COST, messages.PREVIEW_SUPPLIES, messages.PREVIEW_LABOUR,
+        messages.PREVIEW_TOTAL,
+    )
     if costs is None:
         return {label: NO_VALUE for label in (*rows, *tiers)}
-    prices = (costs.price_2x, costs.price_3x, costs.price_4x)
-    values = (costs.production_cost, costs.supplies_cost, costs.total_cost)
+    prices = (costs.price_2x, costs.price_3x, costs.price_4x, costs.price_5x)
+    values = (costs.production_cost, costs.supplies_cost, costs.labour_cost, costs.total_cost)
     texts = {label: format_ars(value) for label, value in zip(rows, values)}
     texts.update(
         {label: NO_VALUE if price is None else format_ars(price) for label, price in zip(tiers, prices)}
@@ -580,6 +701,32 @@ def _parse_supplies(form: JobForm, errors: dict[str, str]) -> list[dict[str, Any
     return supplies
 
 
+def _parse_labour(form: LabourForm, item: str, errors: dict[str, str]) -> dict[str, Any] | None:
+    """The labour item dict (`None` for **No**); parse errors go to `errors`.
+
+    It holds `mode` and, for each text of that mode that is not empty and
+    parses, its value; a missing key fails the schema with `missing`
+    (*"Completá este campo."*). The other mode's texts are never sent, so
+    `labour_field_not_allowed` cannot come from the UI.
+    """
+    if form.mode not in (FIXED, HOURLY):
+        return None
+    texts = (
+        {"amount": (form.amount, parse_decimal)}
+        if form.mode == FIXED
+        else {"rate": (form.rate, parse_decimal), "minutes": (form.minutes, parse_int)}
+    )
+    data: dict[str, Any] = {"mode": form.mode}
+    for field, (text, parse) in texts.items():
+        if not text.strip():
+            continue
+        try:
+            data[field] = parse(text)
+        except NumberParseError as exc:
+            errors[labour_key(item, field)] = exc.message
+    return data
+
+
 def _parse(
     form: JobForm, timezone: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
@@ -619,8 +766,11 @@ def error_key(loc: Sequence[int | str]) -> str | None:
     "quantity")`) goes to that field of the line (`line_key(1, "grams_used")`,
     `supply_key(0, "quantity")`); an error on the whole list (`("filaments",)`,
     `too_short` / `too_long`) goes to `FILAMENTS` / `SUPPLIES`, shown under
-    the section title.
+    the section title. A labour field (`("design", "amount")`) goes to
+    `labour_key("design", "amount")`.
     """
+    if len(loc) >= 2 and loc[0] in LABOUR_ITEMS and isinstance(loc[1], str):
+        return labour_key(str(loc[0]), loc[1])
     if loc and loc[0] in (FILAMENTS, SUPPLIES):
         if len(loc) >= 3 and isinstance(loc[1], int) and isinstance(loc[2], str):
             return f"{loc[0]}.{loc[1]}.{loc[2]}"
@@ -663,6 +813,10 @@ def build_job_input(form: JobForm, timezone: str) -> FormResult:
         data["failure_reason"] = form.failure_reason
     if form.notes.strip():
         data["notes"] = form.notes
+    for item in LABOUR_ITEMS:
+        labour = _parse_labour(form.labour(item), item, errors)
+        if labour is not None:
+            data[item] = labour
     return _validate(PrintJobCreate, data, errors)
 
 
@@ -700,6 +854,25 @@ def _supplies_changed(supplies: Sequence[dict[str, Any]], loaded: LoadedJob) -> 
     return parsed != list(loaded.supply_inputs)
 
 
+def _labour_changed(labour: dict[str, Any] | None, stored: LabourState | None) -> bool:
+    """The parsed labour item differs from the stored one (mode and, after `Money`
+    rounding, its values). An incomplete or invalid item counts as changed."""
+    if labour is None or stored is None:
+        return (labour is None) != (stored is None)
+    adapters = (
+        {"amount": _LABOUR_AMOUNT}
+        if labour["mode"] == FIXED
+        else {"rate": _LABOUR_RATE, "minutes": _LABOUR_MINUTES}
+    )
+    values = {}
+    for field, adapter in adapters.items():
+        value = _valid(adapter, labour[field]) if field in labour else None
+        if value is None:
+            return True
+        values[field] = value
+    return LabourState(labour["mode"], **values) != stored
+
+
 def diff_job_form(
     loaded: LoadedJob, form: JobForm, opened: JobForm, timezone: str
 ) -> FormResult:
@@ -712,7 +885,8 @@ def diff_job_form(
     (`_supplies_changed()`); `printed_at` is sent only when the
     date text differs from its opening text (an untouched date keeps the
     stored time, D22); `failure_reason` only while the form status is
-    `FAILED`. No change -> `FormResult({})` (payload `None`).
+    `FAILED`; a labour item whole, only when its mode or a value of that mode
+    changed (`None` for **No**, D30). No change -> `FormResult({})` (payload `None`).
     """
     values, lines, supplies, errors = _parse(form, timezone)
     data: dict[str, Any] = {}
@@ -734,6 +908,10 @@ def diff_job_form(
         data["failure_reason"] = form.failure_reason
     if form.notes.strip() != (loaded.notes or ""):
         data["notes"] = form.notes
+    for item in LABOUR_ITEMS:
+        labour = _parse_labour(form.labour(item), item, errors)
+        if _labour_changed(labour, loaded.labour(item)):
+            data[item] = labour
     if not errors and not data:
         return FormResult({})
     return _validate(PrintJobUpdate, data, errors)
