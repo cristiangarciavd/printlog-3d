@@ -1,11 +1,12 @@
 """**Presupuesto PDF** on `/` under the `User` fixture (spec §5 *Row Actions* -> *Quote PDF*).
 
-UI test 5 / AC-UIT-06; AC-QTE-10 (UI part), -19, -21, -23 to -30; AC-PRS-10;
-AC-ERR-03.
+UI test 5 / AC-UIT-06; AC-QTE-10 (UI part), -19, -21, -23 to -30, -33 (preview),
+-35, -38, -39, -41; AC-PRS-10; AC-ERR-03.
 
 The modal is the one dialog marked `quote-dialog`; its inputs are
 `quote-client_name`, `quote-tier`, `quote-unit_price`, `quote-quantity`,
-`quote-discount_percent`; each preview row is `quote-row-{key}` (value) and
+`quote-discount_percent`, `quote-notes`, `quote-include-supplies` and one
+`quote-supply-{i}` checkbox per supply line (D28); each preview row is `quote-row-{key}` (value) and
 `quote-row-{key}-label`; the button is `quote-download`.
 """
 
@@ -23,7 +24,7 @@ from pypdf import PdfReader
 
 from printlog.models import Filament, Printer, PrintJob
 from printlog.schemas.filament import FilamentCreate
-from printlog.schemas.print_job import PrintJobCreate
+from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.schemas.quote import QuoteRequest
 from printlog.services import clock
 from printlog.services import filament as filament_service
@@ -31,6 +32,8 @@ from printlog.services import pdf_generator
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.schemas.printer import PrinterCreate
+from printlog.schemas.supply import SupplyCreate
+from printlog.services import supply as supply_service
 from printlog.services.errors import ErrorCode
 from printlog.services.pricing import compute_quote
 from printlog.ui import messages, quote_modal
@@ -155,7 +158,7 @@ async def test_download_official_quote(user: User, db, ana, downloads):
 
 
 async def test_defaults_on_every_open(user: User, db, ana):
-    # AC-QTE-23, AC-QTE-29 (tier buttons); the modal is not `persistent`
+    # AC-QTE-23, AC-QTE-29 (tier buttons); the modal is not `persistent` (no notes)
     job = _official(db)
     await _open_page(user)
     await _open_quote(user, job.id)
@@ -207,7 +210,7 @@ async def test_preview_rows(user: User, db, ana):
     await _open_page(user)
     await _open_quote(user, job.id)
     assert _row(user, "part") == ("Pieza", "Engranaje ñandú")
-    assert _row(user, "filament") == ("Filamento", "PLA Negro (Grilon3)")
+    assert _row(user, "filament") == ("Filamentos", "PLA")
     assert _row(user, "discount") is None
     _type(user, "quantity", "4")
     _type(user, "discount_percent", "10")
@@ -468,7 +471,7 @@ async def test_double_click_generates_one_pdf(user: User, db, ana, downloads, mo
 
 
 async def test_multi_line_job_preview_and_pdf(user: User, db, ana, downloads):
-    # Until #99's `Filamentos` row, the `Filamento` row shows `filament_summary()`.
+    # AC-QTE-33: the `Filamentos` row shows the material types, not `Multifilamento`.
     printer, filament = _catalogs(db)
     petg = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PETG", color="Rojo", price_per_kg=30000)
@@ -486,9 +489,210 @@ async def test_multi_line_job_preview_and_pdf(user: User, db, ana, downloads):
     job = job_service.create_job(db, PrintJobCreate(**data))
     await _open_page(user)
     await _open_quote(user, job.id)
-    assert _row(user, "filament") == ("Filamento", "Multifilamento")
+    assert _row(user, "filament") == ("Filamentos", "PLA, PETG")
     _download(user)
     await _notified(user, messages.QUOTE_DOWNLOADED)
     ((content, _),) = downloads
     assert len(PdfReader(io.BytesIO(content)).pages) == 1
-    assert "Multifilamento" in _pdf_text(content)
+    assert "Filamentos PLA, PETG" in _pdf_text(content)
+    assert "Multifilamento" not in _pdf_text(content)
+
+
+# --- Notes and supplies (D28, #99) ---
+
+
+def _e4(db) -> PrintJob:
+    """E4 (§4.3): the official job + `Imán 10 mm` 150 x 2 + Otro `Caja` 500 x 1."""
+    iman = supply_service.create_supply(db, SupplyCreate(name="Imán 10 mm", unit_cost=150))
+    supplies = [
+        {"supply_id": iman.id, "quantity": 2},
+        {"supply_id": None, "quantity": 1, "name": "Caja", "unit_cost": 500},
+    ]
+    printer, filament = _catalogs(db)
+    data = {
+        "part_name": "Engranaje",
+        "printer_id": printer.id,
+        "filaments": [{"filament_id": filament.id, "grams_used": 27.19}],
+        "supplies": supplies,
+        "print_time_minutes": 56,
+        "status": "OK",
+    }
+    job = job_service.create_job(db, PrintJobCreate(**data))
+    assert job.price_3x == 2777
+    return job
+
+
+def _check(user: User, marker: str, value: bool) -> None:
+    _el(user, marker).value = value
+
+
+def _supply_boxes(user: User) -> list[tuple[str, bool, bool]]:
+    """`(label, checked, visible)` of each supply checkbox, in order."""
+    boxes = sorted(
+        (e for e in user.current_layout.descendants() if any(m.startswith("quote-supply-") for m in e._markers)),
+        key=lambda e: next(m for m in e._markers if m.startswith("quote-supply-")),
+    )
+    box = _el(user, "quote-supplies")
+    return [(e.text, e.value, e.visible and box.visible) for e in boxes]
+
+
+@pytest.fixture
+def requests(monkeypatch) -> list[QuoteRequest]:
+    """The `QuoteRequest` of every PDF generated (the real PDF is still built)."""
+    calls: list[QuoteRequest] = []
+    original = quote_modal._generate_pdf
+
+    def spy(job_id, request):
+        calls.append(request)
+        return original(job_id, request)
+
+    monkeypatch.setattr(quote_modal, "_generate_pdf", spy)
+    return calls
+
+
+async def test_notes_and_supplies_defaults(user: User, db, ana):  # AC-QTE-35
+    job = _e4(db)
+    plain = _official(db)
+    await _open_page(user)
+    await _open_quote(user, job.id)
+    assert _el(user, "quote-notes").value == ""
+    assert _el(user, "quote-notes").props.get("label") == "Notas (opcional)"
+    include = _el(user, "quote-include-supplies")
+    assert include.visible and include.text == "Incluir insumos" and include.value is False
+    assert [visible for *_, visible in _supply_boxes(user)] == [False, False]
+    assert _row(user, "notes") is None and _row(user, "supplies") is None
+    _check(user, "quote-include-supplies", True)
+    assert _supply_boxes(user) == [("Imán 10 mm", True, True), ("Caja", True, True)]
+    assert _row(user, "supplies") == ("Insumos utilizados", "Imán 10 mm, Caja")
+    # Every open starts over: notes empty, Incluir insumos unchecked.
+    _type(user, "notes", "Algo")
+    _el(user, "quote-dialog").close()
+    await _open_quote(user, job.id)
+    assert _el(user, "quote-notes").value == ""
+    assert _el(user, "quote-include-supplies").value is False
+    _el(user, "quote-dialog").close()
+    # A job without supply lines: no Incluir insumos.
+    await _open_quote(user, plain.id)
+    assert not _el(user, "quote-include-supplies").visible
+    assert _supply_boxes(user) == []
+
+
+async def test_notes_and_supplies_preview_and_request(user: User, db, ana, downloads, requests):
+    # AC-QTE-39, AC-QTE-36 (UI path)
+    job = _e4(db)
+    iman_id, caja_id = (line.id for line in job.supply_lines)
+    await _open_page(user)
+    await _open_quote(user, job.id)
+    _type(user, "quantity", "4")
+    _type(user, "discount_percent", "10")
+    _type(user, "notes", "  Entrega en 5 días  ")
+    assert _row(user, "notes") == ("Notas", "Entrega en 5 días")
+    _check(user, "quote-include-supplies", True)
+    _check(user, "quote-supply-0", False)
+    assert _row(user, "supplies") == ("Insumos utilizados", "Caja")
+    assert _row(user, "total") == ("Total", "$ 9.998")  # prices unchanged
+    _download(user)
+    await _notified(user, messages.QUOTE_DOWNLOADED)
+    assert (requests[-1].notes, requests[-1].supply_line_ids) == ("Entrega en 5 días", [caja_id])
+    text = _pdf_text(downloads[-1][0])
+    assert "Notas" in text and "Entrega en 5 días" in text
+    assert "• Caja" in text and "Imán" not in text and "Total $ 9.998" in text
+
+    # Unchecking Incluir insumos hides both checkboxes and the row, and sends [].
+    _check(user, "quote-include-supplies", False)
+    assert [visible for *_, visible in _supply_boxes(user)] == [False, False]
+    assert _row(user, "supplies") is None
+    _download(user)
+    await user.should_see(messages.QUOTE_DOWNLOADED, retries=RETRIES)
+    for _ in range(RETRIES):
+        if len(requests) == 2:
+            break
+        await asyncio.sleep(0.05)
+    assert requests[-1].supply_line_ids == []
+    # Checking it again shows both lines checked.
+    _check(user, "quote-include-supplies", True)
+    assert _supply_boxes(user) == [("Imán 10 mm", True, True), ("Caja", True, True)]
+    assert _row(user, "supplies") == ("Insumos utilizados", "Imán 10 mm, Caja")
+    assert iman_id < caja_id
+
+    # Whitespace-only notes: no row, `None` sent.
+    _type(user, "notes", "   ")
+    assert _row(user, "notes") is None
+
+
+async def test_notes_over_the_limit(user: User, db, ana, downloads, requests):  # AC-QTE-39
+    job = _e4(db)
+    await _open_page(user)
+    await _open_quote(user, job.id)
+    _type(user, "notes", "n" * 2001)
+    assert _error(user, "notes") == "Máximo 2000 caracteres."
+    assert _row(user, "notes") is None
+    _download(user)
+    await asyncio.sleep(0.2)
+    assert requests == [] and downloads == []
+    assert _error(user, "notes") == "Máximo 2000 caracteres."
+    _type(user, "notes", "n" * 2000)
+    assert _error(user, "notes") is None
+    _download(user)
+    await _notified(user, messages.QUOTE_DOWNLOADED)
+    assert requests[-1].notes == "n" * 2000
+
+
+async def test_removed_supply_line_is_not_listed(user: User, db, ana, downloads):  # AC-QTE-38
+    job = _e4(db)
+    await _open_page(user)
+    await _open_quote(user, job.id)
+    _check(user, "quote-include-supplies", True)
+    _check(user, "quote-supply-1", False)  # only `Imán 10 mm` checked
+    # Another tab removes the `Imán 10 mm` line.
+    caja = {"supply_id": None, "quantity": 1, "name": "Caja", "unit_cost": 500}
+    job_service.update_job(db, job.id, PrintJobUpdate(supplies=[caja]))
+    db.expire_all()
+    price_3x = db.get(PrintJob, job.id).price_3x
+    _download(user)
+    await _notified(user, messages.QUOTE_DOWNLOADED)
+    text = _pdf_text(downloads[-1][0])
+    assert "Imán" not in text and "Insumos utilizados" not in text
+    assert f"Precio unitario $ {price_3x:,}".replace(",", ".") in text
+
+
+async def test_discard_guard_only_with_notes(user: User, db, ana):  # AC-QTE-41
+    job = _e4(db)
+    await _open_page(user)
+    await _open_quote(user, job.id)
+    dialog = _el(user, "quote-dialog")
+    confirm = _el(user, "quote-discard")
+    # Empty notes: not persistent; an outside click / Esc closes at once.
+    assert "persistent" not in dialog.props
+    _type(user, "client_name", "Ana")
+    _check(user, "quote-include-supplies", True)
+    user.find(marker="quote-dialog").trigger("shake")
+    assert not dialog.value and not confirm.value
+
+    # Whitespace-only notes are no notes.
+    await _open_quote(user, job.id)
+    _type(user, "notes", "   ")
+    assert "persistent" not in dialog.props
+
+    # With notes: it stays open and asks.
+    _type(user, "notes", "Entrega en 5 días")
+    assert dialog.props.get("persistent") is True
+    user.find(marker="quote-dialog").trigger("shake")
+    assert dialog.value and confirm.value
+    await user.should_see(messages.DISCARD_TITLE)
+    user.find(marker="quote-dialog").trigger("shake")  # no second confirmation
+    user.find(marker="quote-discard-keep").click()
+    assert dialog.value and not confirm.value
+    assert _el(user, "quote-notes").value == "Entrega en 5 días"
+    user.find(marker="quote-dialog").trigger("shake")
+    user.find(marker="quote-discard-discard").click()
+    assert not dialog.value and not confirm.value
+
+    # Reopening starts with no notes and no guard.
+    await _open_quote(user, job.id)
+    assert _el(user, "quote-notes").value == ""
+    assert "persistent" not in dialog.props
+    # Erasing the notes drops the guard again.
+    _type(user, "notes", "x")
+    _type(user, "notes", "")
+    assert "persistent" not in dialog.props

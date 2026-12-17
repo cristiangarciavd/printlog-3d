@@ -36,6 +36,7 @@ from printlog.services.pricing import (
     compute_quote,
     filament_summary,
     format_ars,
+    material_types,
 )
 
 JOB_SNAPSHOT_FIELDS = (
@@ -512,6 +513,30 @@ def test_filament_summary_text_and_empty():
     assert MULTIFILAMENT == "Multifilamento"
     with pytest.raises(ValueError):
         filament_summary([])
+
+
+# --- Filamentos row (§4.4, D28, AC-QTE-33) ----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("materials", "expected"),
+    [
+        (("PLA",), "PLA"),
+        (("PLA", "PLA"), "PLA"),  # PLA Blanco + PLA Negro
+        (("PLA", "PETG"), "PLA, PETG"),
+        (("PLA", "PLA Silk", "PLA Glow", "PETG"), "PLA, PLA Silk, PLA Glow, PETG"),
+        (("PLA", "pla"), "PLA"),
+        (("pla", "PLA", "PETG", "Pétg"), "pla, PETG"),
+        (("PETG", "PLA", "PETG"), "PETG, PLA"),
+    ],
+)
+def test_material_types(materials, expected):
+    assert material_types([_line(m, label=f"{m} Blanco (Grilon3)") for m in materials]) == expected
+
+
+def test_material_types_empty():
+    with pytest.raises(ValueError):
+        material_types([])
 
 
 # --- Quote math (§4.1 Quote, §4.3) ------------------------------------------

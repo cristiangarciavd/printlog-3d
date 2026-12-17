@@ -1,6 +1,6 @@
 """Quote PDF service: helpers, layout, images, glyphs and logs (spec §4.4, §1.1).
 
-AC-QTE-01 to 03, 12, 14 to 18, 20, 22; AC-QTE-19 (service side: live total =
+AC-QTE-01 to 03, 12, 14 to 18 (16 reworded for D28), 20, 22; AC-QTE-19 (service side: live total =
 PDF total); AC-LOG-01 (PDF case), AC-LOG-04 to 06.
 """
 
@@ -180,7 +180,7 @@ def test_official_example(db, catalog, monkeypatch):  # AC-QTE-01, AC-QTE-18
         "Fecha: 01/03/2026",
         "Cliente: Ana Pérez",
         "Pieza Engranaje",
-        "Filamento PLA Negro (Grilon3)",
+        "Filamentos PLA",
         "Cantidad 4",
         "Precio unitario $ 1.977",
         "Subtotal $ 7.908",
@@ -327,33 +327,45 @@ def test_unreadable_image_propagates(db, catalog):
 # --- Single page (AC-QTE-16) ------------------------------------------------------
 
 
-def test_worst_case_is_one_page(db, catalog, monkeypatch):
+def test_worst_case_is_one_page(db, catalog, monkeypatch):  # AC-QTE-16 (reworded, D28)
     business = "B" * 100
     part = "P" * 150
     client = "C" * 100
     monkeypatch.setenv("BUSINESS_NAME", business)
     config.get_settings.cache_clear()
     printer, _ = catalog
-    filament = filament_service.create_filament(
-        db,
-        FilamentCreate(
-            brand="b" * BRAND_MAX_LENGTH,
-            material="m" * MATERIAL_MAX_LENGTH,
-            color="c" * COLOR_MAX_LENGTH,
-            price_per_kg=20000,
-        ),
+    materials = [letter * MATERIAL_MAX_LENGTH for letter in "MNOQ"]
+    filaments = [
+        filament_service.create_filament(
+            db,
+            FilamentCreate(
+                brand="b" * BRAND_MAX_LENGTH,
+                material=material,
+                color="c" * COLOR_MAX_LENGTH,
+                price_per_kg=20000,
+            ),
+        )
+        for material in materials
+    ]
+    data = PrintJobCreate(
+        part_name=part,
+        printer_id=printer.id,
+        filaments=[{"filament_id": f.id, "grams_used": 10} for f in filaments],
+        print_time_minutes=56,
+        status="OK",
     )
-    job = make_job(db, (printer, filament), part_name=part, image=png(900, 1950))
-    label = job.filament_lines[0].filament_label_snapshot
-    assert len(label) == 204
+    job = job_service.create_job(db, data, image_intent="replace", image_data=png(900, 1950))
+    value = ", ".join(materials)
+    assert len(value) == 206
     result = generate(db, job, client_name=client)
     assert len(pdf_reader(result).pages) == 1
     assert image_count(result) == 1
     text = pdf_text(result)
-    for value in (business, part, client, "−$ 790", "$ 7.118"):
-        assert value in text
-    # The label wraps at its spaces, and a wrapped line's last space is not drawn.
-    assert label.replace(" ", "") in text.replace(" ", "")
+    for expected in (business, part, client, "Descuento (10 %) −$"):
+        assert expected in text
+    # The value wraps at its spaces, and a wrapped line's last space is not drawn.
+    assert value.replace(" ", "") in text.replace(" ", "")
+    assert "Notas" not in text and "Insumos utilizados" not in text
 
 
 # --- Missing glyphs and logs (§1.1, AC-LOG-01, 04 to 06) --------------------------

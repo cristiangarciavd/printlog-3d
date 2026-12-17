@@ -1,4 +1,4 @@
-"""`QuoteRequest` (spec §4.4; AC-QTE-04 to 08, 12)."""
+"""`QuoteRequest` (spec §4.4; AC-QTE-04 to 08, 12, 37)."""
 
 import pytest
 from pydantic import ValidationError
@@ -26,11 +26,15 @@ def test_field_order_and_defaults():
         "selected_tier",
         "unit_price",
         "discount_percent",
+        "notes",
+        "supply_line_ids",
     ]
     quote = QuoteRequest(**VALID)
     assert quote.client_name is None
     assert quote.unit_price is None
     assert quote.discount_percent == 0
+    assert quote.notes is None
+    assert quote.supply_line_ids == []
 
 
 def test_unknown_field_is_forbidden():
@@ -129,3 +133,37 @@ def test_custom_unit_price_rounds_up():  # AC-QTE-08
 def test_custom_unit_price_bounds(value, error_type):  # AC-QTE-08
     error = single_error(selected_tier="custom", unit_price=value)
     assert (error["type"], error["loc"]) == (error_type, ("unit_price",))
+
+
+# --- notes and supply_line_ids (D28, AC-QTE-37) -----------------------------------
+
+
+@pytest.mark.parametrize("value", ["", "   ", " \n\t ", None])
+def test_notes_empty_is_none(value):
+    assert QuoteRequest(**VALID, notes=value).notes is None
+
+
+def test_notes_trimmed_and_max_length():
+    assert QuoteRequest(**VALID, notes="  Entrega en 5 días\n ").notes == "Entrega en 5 días"
+    assert QuoteRequest(**VALID, notes="a\nb").notes == "a\nb"  # inner line breaks kept
+    assert QuoteRequest(**VALID, notes="n" * 2000).notes == "n" * 2000
+    assert QuoteRequest(**VALID, notes=f"  {'n' * 2000}  ").notes == "n" * 2000
+    error = single_error(notes="n" * 2001)
+    assert (error["type"], error["loc"]) == ("string_too_long", ("notes",))
+    assert error["ctx"]["max_length"] == 2000
+
+
+def test_supply_line_ids_bounds_and_repeats():
+    assert QuoteRequest(**VALID, supply_line_ids=list(range(1, 11))).supply_line_ids == list(
+        range(1, 11)
+    )
+    error = single_error(supply_line_ids=list(range(1, 12)))
+    assert (error["type"], error["loc"]) == ("too_long", ("supply_line_ids",))
+    assert QuoteRequest(**VALID, supply_line_ids=[5, 5, 7]).supply_line_ids == [5, 7]
+    assert QuoteRequest(**VALID, supply_line_ids=[7, 5, 7, 5]).supply_line_ids == [7, 5]
+
+
+@pytest.mark.parametrize("value", ["3", 3.0, True, None])
+def test_supply_line_ids_are_strict_ints(value):  # AC-QTE-37: "3" -> int_type
+    error = single_error(supply_line_ids=[value])
+    assert (error["type"], error["loc"]) == ("int_type", ("supply_line_ids", 0))

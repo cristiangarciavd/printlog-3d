@@ -151,6 +151,29 @@ def filament_summary(lines: Sequence[_SummaryLine]) -> str:
     return MULTIFILAMENT
 
 
+class _MaterialLine(Protocol):
+    filament_material_snapshot: str
+
+
+def material_types(lines: Sequence[_MaterialLine]) -> str:
+    """The `Filamentos` value of the quote PDF and modal (spec §4.4, decision D28).
+
+    Every line's material in `position` order without repeats, joined with
+    `", "`. Materials equal under `sort_key()` are one, shown with the first
+    line's text (`PLA` + `pla` -> `PLA`). No colours or brands, also for one line.
+    """
+    if not lines:
+        raise ValueError("a job has at least one filament line")
+    seen: set[str] = set()
+    materials: list[str] = []
+    for line in lines:
+        key = sort_key(line.filament_material_snapshot)
+        if key not in seen:
+            seen.add(key)
+            materials.append(line.filament_material_snapshot)
+    return ", ".join(materials)
+
+
 def _captured_line(filament_id: int, grams: Decimal, filament: Filament) -> FilamentLineCosts:
     return FilamentLineCosts(
         filament_id=filament_id,

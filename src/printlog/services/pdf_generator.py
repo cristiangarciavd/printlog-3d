@@ -3,7 +3,9 @@
 Public API:
 
 - `generate_quote_pdf(db, job_id, request) -> QuotePdf`: re-reads the job and
-  returns the PDF bytes and the `cotizacion-{id}-{slug}-{AAAAMMDD}.pdf` name
+  returns the PDF bytes and the `cotizacion-{id}-{slug}-{AAAAMMDD}.pdf` name;
+  the optional `Notas` and `Insumos utilizados` sections (D28) follow the table,
+  and the PDF may run to several pages (nothing is cut)
 - `slugify(part_name) -> str` and `fit_image(px_w, px_h, ...) -> (w_mm, h_mm)`:
   the pure helpers behind the filename and the image block
 
@@ -30,7 +32,7 @@ from printlog.config import get_settings
 from printlog.schemas.quote import QuoteRequest
 from printlog.services import clock, storage
 from printlog.services.errors import DomainError, ErrorCode
-from printlog.services.pricing import compute_quote, filament_summary, format_ars, format_int
+from printlog.services.pricing import compute_quote, format_ars, format_int, material_types
 from printlog.services.print_job import get_job
 
 logger = logging.getLogger(__name__)
@@ -63,6 +65,10 @@ _VALUE_COL_FRACTION = 7
 
 # Spanish PDF texts (spec §4.4).
 TITLE = "Presupuesto"
+FILAMENTS_LABEL = "Filamentos"
+NOTES_HEADING = "Notas"
+SUPPLIES_HEADING = "Insumos utilizados"
+BULLET = "•"
 FOOTER = "Precios en ARS. Sin IVA."
 _MINUS = "−"
 
@@ -129,11 +135,13 @@ def generate_quote_pdf(db: Session, job_id: int, request: QuoteRequest) -> Quote
     # One instant for both the printed date and the filename (spec §4.4).
     local_now = clock.now().astimezone(ZoneInfo(settings.timezone))
     image = _load_image(job.id, job.image_path)
+    # Stale ids (a line removed since the modal opened) drop out silently (D28).
+    wanted = set(request.supply_line_ids)
+    supplies = [line.name_snapshot for line in job.supply_lines if line.id in wanted]
 
     rows = [
         ("Pieza", job.part_name),
-        # Until #99 adds the D28 `Filamentos` row (`material_types()`).
-        ("Filamento", filament_summary(job.filament_lines)),
+        (FILAMENTS_LABEL, material_types(job.filament_lines)),
         ("Cantidad", format_int(request.quantity)),
         ("Precio unitario", format_ars(unit_price)),
         ("Subtotal", format_ars(totals.subtotal)),
@@ -190,6 +198,16 @@ def generate_quote_pdf(db: Session, job_id: int, request: QuoteRequest) -> Quote
         for text in total_row:
             total.cell(text, style=bold_face)
             texts.append((text, bold))
+
+    if request.notes is not None:
+        pdf.ln(6)
+        write(NOTES_HEADING, _BODY_PT, "B")
+        write(request.notes, _BODY_PT)
+    if supplies:
+        pdf.ln(6)
+        write(SUPPLIES_HEADING, _BODY_PT, "B")
+        for name in supplies:
+            write(f"{BULLET} {name}", _BODY_PT)
 
     pdf.ln(6)
     write(FOOTER, _BODY_PT)

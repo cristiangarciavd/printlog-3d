@@ -24,6 +24,8 @@ CLIENT_NAME_MAX_LENGTH = 100
 QUANTITY_MIN = 1
 QUANTITY_MAX = 1000
 UNIT_PRICE_MAX = 300_000_000
+NOTES_MAX_LENGTH = 2000
+SUPPLY_LINE_IDS_MAX_LENGTH = 10
 
 Tier = Literal["2x", "3x", "4x", "custom"]
 
@@ -38,6 +40,19 @@ ClientName = Annotated[
 """Trimmed; empty or whitespace-only becomes `None`."""
 
 
+def _drop_repeats(ids: list[int]) -> list[int]:
+    return list(dict.fromkeys(ids))
+
+
+Notes = Annotated[TrimmedStr, Field(max_length=NOTES_MAX_LENGTH), AfterValidator(_empty_to_none)]
+"""Quote notes (D28): trimmed, at most 2000 characters; empty becomes `None`."""
+
+SupplyLineIds = Annotated[
+    list[StrictInt], Field(max_length=SUPPLY_LINE_IDS_MAX_LENGTH), AfterValidator(_drop_repeats)
+]
+"""The job's supply line ids to name in the PDF (D28); a repeat is dropped, keeping the first."""
+
+
 class QuoteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -49,6 +64,8 @@ class QuoteRequest(BaseModel):
         default=None, validate_default=True
     )
     discount_percent: Percent = 0
+    notes: Notes | None = None
+    supply_line_ids: SupplyLineIds = Field(default_factory=list)
 
     @field_validator("unit_price", mode="after")
     @classmethod
