@@ -68,7 +68,12 @@ async def test_section_order_and_empty_catalog(user: User, ana):
         for e in user.current_layout.descendants()
         if isinstance(e, ui.label) and "text-h6" in e.classes and e.text
     ]
-    assert titles[:3] == [messages.PRINTERS_TITLE, messages.FILAMENTS_TITLE, messages.SUPPLIES_TITLE]
+    assert titles[:4] == [
+        messages.VARIABLES_TITLE,  # D30, #121: Variables is the first section
+        messages.PRINTERS_TITLE,
+        messages.FILAMENTS_TITLE,
+        messages.SUPPLIES_TITLE,
+    ]
     # **Nuevo insumo** still works on the empty catalog
     user.find(marker=f"{KEY}-new").click()
     assert _dialog_open(user, KEY)
