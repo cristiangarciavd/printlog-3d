@@ -43,7 +43,7 @@ async def test_root_without_session_ends_on_login(user: User):
 async def test_login_ends_on_root_with_header(user: User, ana):
     # UI test (2), AC-UIT-03, AC-AUTH-01
     await log_in(user, "ana", ANA_PASSWORD)
-    for text in (messages.NAV_JOBS, messages.NAV_CATALOGS, messages.NAV_LOGOUT):
+    for text in (messages.NAV_JOBS, messages.CATALOGS_AND_VARIABLES, messages.NAV_LOGOUT):
         await user.should_see(text)
     stored = _stored(user)
     assert set(stored) == {"user_id", "token_version", "login_at"}

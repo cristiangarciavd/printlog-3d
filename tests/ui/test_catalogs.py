@@ -139,7 +139,7 @@ async def test_page_layout_and_empty_catalogs(user: User, ana):
         messages.NEW_FILAMENT,
     ):
         await user.should_see(text)
-    await user.should_see(kind=ui.label, content=messages.CATALOGS_TITLE)
+    await user.should_see(kind=ui.label, content=messages.CATALOGS_AND_VARIABLES)
     await user.should_not_see(kind=ui.button, content=messages.EDIT)
 
 
@@ -254,7 +254,8 @@ async def test_price_with_decimal_dot_is_rejected(user: User, db, ana):
     _type(user, "filament", "color", "Negro")
     _type(user, "filament", "brand", "Grilon3")
     _type(user, "filament", "price_per_kg", "27.32")
-    await user.should_not_see("= $")
+    (helper,) = user.find(marker="filament-price_per_kg-helper").elements
+    assert helper.text == ""  # the Variables section shows its own `= $` helpers
     user.find(marker="filament-save").click()
     await user.should_see(messages.DECIMAL_COMMA)
     assert _dialog_open(user, "filament")
