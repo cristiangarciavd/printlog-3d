@@ -21,7 +21,7 @@ from nicegui import ui
 from nicegui.testing import User
 
 from printlog.config import get_settings
-from printlog.models import Filament, Printer, PrintJob, Supply
+from printlog.models import CostVariablesRow, Filament, Printer, PrintJob, Supply
 from printlog.schemas.filament import FilamentUpdate
 from printlog.schemas.supply import SupplyUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
@@ -32,7 +32,7 @@ from printlog.services import printer as printer_service
 from printlog.services import supply as supply_service
 from printlog.services.errors import DomainError, ErrorCode
 from printlog.ui import job_modal, messages
-from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in
+from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in, set_kwh
 
 pytestmark = pytest.mark.asyncio
 
@@ -169,6 +169,36 @@ async def test_official_example_preview_and_save(user: User, db, ana):
     await user.should_see("$ 659")
     row = _el(user, f"job-{job.id}")
     assert "$ 659" in [getattr(e, "text", None) for e in row.descendants()]
+
+
+async def test_preview_and_save_use_the_kwh_variable(user: User, db, ana):
+    # D30 (#119): the kWh comes from `cost_variables`, not `DEFAULT_KWH_COST`
+    _printer(db)
+    _filament(db)
+    set_kwh(300)
+    await _open_page(user)
+    await _new(user)
+    _fill(user)
+    await user.should_see("= 56 min")
+    # 27.2 g x 20000 / 1000 + 150 W x 56 min x 300 / 60000 + 56 / 60 x 100 = 679.33
+    assert _preview(user) == ["$ 680", "$ 1.360", "$ 2.040", "$ 2.720"]
+    _save(user)
+    await _notified(user, messages.JOB_CREATED)
+    (job,) = _jobs(db)
+    assert (job.kwh_cost_snapshot, job.production_cost) == (300, 680)
+
+
+async def test_missing_variables_row_shows_the_unexpected_error(user: User, db, ana, caplog):
+    # Spec §3.1 `cost_variables` *Read*: a missing row raises; the modal does not open
+    _printer(db)
+    _filament(db)
+    db.execute(CostVariablesRow.__table__.delete())
+    db.commit()
+    await _open_page(user)
+    user.find(marker=next(iter(_new_job_button(user)._markers))).click()
+    await _notified(user, messages.UNEXPECTED_ERROR)
+    assert not _dialog_open(user)
+    caplog.clear()  # the `user` fixture fails on unexpected ERROR logs
 
 
 async def test_new_job_enabled_with_active_items(user: User, db, ana):

@@ -65,8 +65,10 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services import supply as supply_service
+from printlog.services import variables as variables_service
 from printlog.schemas.print_job import FILAMENT_LINES_MAX, SUPPLY_LINES_MAX, PrintJobUpdate
 from printlog.services.errors import DomainError, NotFoundError
+from printlog.services.pricing import CostVariables
 from printlog.services.storage import ImageIntent
 from printlog.ui import messages
 from printlog.ui.auth_guard import require_user
@@ -141,17 +143,20 @@ class _Options:
     owns: dict[int, FilamentOption]  # the edited job's line filaments
     supplies: list[SupplyOption]  # the active ones, in catalog order
     supply_owns: dict[int, SupplyOption]  # the edited job's catalog supplies
+    variables: CostVariables  # the `cost_variables` row (D30)
 
 
 def _read_options(loaded: LoadedJob | None = None) -> _Options:
     """Active printers (plus the edited job's printer when inactive), active
-    filaments and supplies in catalog order, and the rows of the job's line
-    filaments and catalog supplies by id (active or not; a missing one is left out)."""
+    filaments and supplies in catalog order, the rows of the job's line
+    filaments and catalog supplies by id (active or not; a missing one is left
+    out), and the cost variables (a missing row raises, D30)."""
     printers, filaments, owns = _read_printers_and_filaments(
         None if loaded is None else loaded.printer_id,
         () if loaded is None else loaded.filament_ids,
     )
     with db_session() as db:
+        variables = variables_service.get_variables(db)
         supplies = [
             SupplyOption.from_model(s) for s in supply_service.list_supplies(db, active_only=True)
         ]
@@ -163,7 +168,7 @@ def _read_options(loaded: LoadedJob | None = None) -> _Options:
                 )
             except NotFoundError:
                 pass
-    return _Options(printers, filaments, owns, supplies, supply_owns)
+    return _Options(printers, filaments, owns, supplies, supply_owns, variables)
 
 
 def _read_printers_and_filaments(
@@ -266,6 +271,7 @@ class JobModal:
         self.owns: dict[int, FilamentOption] = {}  # the edited job's line filaments
         self.supplies: list[SupplyOption] = []  # the active ones, in catalog order
         self.supply_owns: dict[int, SupplyOption] = {}  # the edited job's catalog supplies
+        self.variables: CostVariables | None = None  # read when the modal opens (D30)
         self.rows: list[_LineRow] = []
         self.supply_rows: list[_SupplyRow] = []
         self._placeholders: dict[ui.select, str] = {}
@@ -647,13 +653,17 @@ class JobModal:
         )
 
     def refresh_preview(self) -> None:
-        costs = preview_costs(
-            self.form(),
-            self.loaded,
-            self.printers,
-            self._catalog(),
-            get_settings().default_kwh_cost,
-            self._supply_catalog(),
+        costs = (
+            None
+            if self.variables is None
+            else preview_costs(
+                self.form(),
+                self.loaded,
+                self.printers,
+                self._catalog(),
+                self.variables,
+                self._supply_catalog(),
+            )
         )
         for label, text in preview_texts(costs).items():
             self.preview_values[label].text = text
@@ -721,6 +731,7 @@ class JobModal:
     def _use_options(self, options: _Options) -> None:
         self.printers, self.filaments, self.owns = options.printers, options.filaments, options.owns
         self.supplies, self.supply_owns = options.supplies, options.supply_owns
+        self.variables = options.variables
 
     def _job_not_found(self) -> None:
         self.dialog.close()

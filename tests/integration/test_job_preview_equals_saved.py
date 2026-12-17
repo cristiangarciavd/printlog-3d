@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from printlog.config import get_settings
 from printlog.models import Filament, Printer, Supply
 from printlog.schemas.filament import FilamentUpdate
 from printlog.schemas.supply import SupplyUpdate
@@ -18,6 +17,7 @@ from printlog.services import clock
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import supply as supply_service
+from printlog.services.variables import get_variables
 from printlog.ui.job_form import (
     OTRO,
     FilamentOption,
@@ -71,7 +71,7 @@ def _options(db, printers, filaments, supplies):
 @pytest.mark.parametrize("scenario", ["create", "edit_same_items", "edit_changed_item"])
 def test_preview_equals_saved(db, items, scenario):
     printers, filaments, supplies = items
-    kwh = get_settings().default_kwh_cost
+    variables = get_variables(db)
     now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
     p_opts, f_opts, s_opts = _options(db, printers, filaments, supplies)
     form = new_form(p_opts, f_opts, now, TZ).with_values(
@@ -81,7 +81,7 @@ def test_preview_equals_saved(db, items, scenario):
             SupplyLineForm(supplies[0].id, "2"), SupplyLineForm(OTRO, "1", " Caja ", "499,5")
         ),
     )
-    preview = preview_costs(form, None, p_opts, f_opts, kwh, s_opts)
+    preview = preview_costs(form, None, p_opts, f_opts, variables, s_opts)
     created = job_service.create_job(db, build_job_input(form, TZ).payload)
     if scenario == "create":
         saved = created
@@ -104,7 +104,7 @@ def test_preview_equals_saved(db, items, scenario):
         )
         if scenario == "edit_changed_item":
             edited = edited.with_values(printer_id=printers[1].id)
-        preview = preview_costs(edited, loaded, p_opts, f_opts, kwh, s_opts)
+        preview = preview_costs(edited, loaded, p_opts, f_opts, variables, s_opts)
         payload = diff_job_form(loaded, edited, opened, TZ).payload
         saved = job_service.update_job(db, created.id, payload)
     assert preview is not None

@@ -42,6 +42,7 @@ from printlog.schemas.supply import Name as SupplyName
 from printlog.schemas.supply import UnitCost
 from printlog.schemas.types import Grams
 from printlog.services.pricing import (
+    CostVariables,
     JobCosts,
     JobState,
     SupplyInput,
@@ -433,7 +434,7 @@ def preview_costs(
     existing_job: LoadedJob | None,
     printers: Sequence[PrinterOption],
     filaments: Sequence[FilamentOption],
-    kwh_cost: int,
+    variables: CostVariables,
     supplies: Sequence[SupplyOption] = (),
 ) -> JobCosts | None:
     """The costs `compute_job_costs()` gives for the form, or `None` while an input is missing.
@@ -458,7 +459,7 @@ def preview_costs(
         printer_id=printer.id,
         supply_lines=supply_lines,
     )
-    return compute_job_costs(state, existing_job, printer, catalog, supply_catalog, kwh_cost)  # type: ignore[arg-type]
+    return compute_job_costs(state, existing_job, printer, catalog, supply_catalog, variables)  # type: ignore[arg-type]
 
 
 def preview_hint(

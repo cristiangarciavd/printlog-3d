@@ -28,7 +28,7 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.pricing import compute_quote, format_ars
-from tests.helpers import assert_no_markers
+from tests.helpers import assert_no_markers, set_kwh
 
 NOW = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
 LOGGER = "printlog.services.pdf_generator"
@@ -43,8 +43,7 @@ def fixed_clock(monkeypatch):
 @pytest.fixture
 def catalog(db, monkeypatch):
     """The AC-PRC-01 printer and filament, at `DEFAULT_KWH_COST` 150."""
-    monkeypatch.setenv("DEFAULT_KWH_COST", "150")
-    config.get_settings.cache_clear()
+    set_kwh(150)
     printer = printer_service.create_printer(
         db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
     )

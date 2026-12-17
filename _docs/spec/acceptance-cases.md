@@ -19,7 +19,7 @@ Conventions:
   the UI it means the Spanish message from `ui/messages.py`, shown inline under the field when the error names a
   field, and with `ui.notify(type="negative")` otherwise (§1.1 *Where errors are shown*).
 - **Task** is the §10 task (and GitHub issue) the case belongs to. Copy each row into that issue.
-- **Cost inputs after D29 / D30 (migrations `0005`-`0007`):** in a case written before them, `DEFAULT_KWH_COST=x` means the kWh variable is `x` (set in `cost_variables`; the setting only seeds it), a printer "wear `w`" means spare parts `w × 5000` and useful life `5000` h, and the error margin variable is `0` unless the case says otherwise. Tier values in every case are the D29 rounded values. The new D29 / D30 cases carry `#101, #102` in *Task* until the PM splits the implementation into §10 tasks after owner approval (`decisions.md`, default 14).
+- **Cost inputs after D29 / D30 (migrations `0005`-`0007`):** in a case written before them, `DEFAULT_KWH_COST=x` means the kWh variable is `x` (set in `cost_variables`; the setting only seeds it), a printer "wear `w`" means spare parts `w × 5000` and useful life `5000` h, and the error margin variable is `0` unless the case says otherwise. Tier values in every case are the D29 rounded values. The new D29 / D30 cases carry their implementation tasks (#119 to #123, split from #101 / #102 after owner approval, `decisions.md` default 14) in *Task*.
 - "WARNING" means one `WARNING` record on the logger of the module that detects the condition, asserted with `caplog`.
 
 ## Files

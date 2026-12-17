@@ -16,7 +16,6 @@ from PIL import Image
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
-from printlog import config
 from printlog.models import Filament, PrintJob, PrintJobFilament, Printer
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
@@ -27,7 +26,7 @@ from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
 from printlog.services.pricing import JobState, compute_job_costs
-from tests.helpers import assert_no_markers
+from tests.helpers import assert_no_markers, current_variables, set_kwh
 
 NOW = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
 ART = timezone(timedelta(hours=-3))
@@ -52,11 +51,6 @@ def fixed_clock(monkeypatch):
 
 def set_clock(monkeypatch, value: datetime) -> None:
     monkeypatch.setattr(clock, "now", lambda: value)
-
-
-def set_kwh(monkeypatch, value: int) -> None:
-    monkeypatch.setenv("DEFAULT_KWH_COST", str(value))
-    config.get_settings.cache_clear()
 
 
 def make_printer(db, name="Bambu Lab A1", power_watts=150, wear=100) -> Printer:
@@ -153,7 +147,7 @@ def assert_unchanged(db, engine, job_id, before) -> None:
 
 
 def test_official_example_saved(db, monkeypatch, printer, filament):  # AC-PRC-01
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     job = make_job(db, printer, filament)
     db.expire_all()
     job = job_service.get_job(db, job.id)
@@ -401,7 +395,7 @@ def test_patch_status_failed_with_reason(db, engine, monkeypatch, printer, filam
     # AC-JOB-09
     job = make_job(db, printer, filament)
     filament_service.update_filament(db, filament.id, FilamentUpdate(price_per_kg=99999))
-    set_kwh(monkeypatch, 999)
+    set_kwh(999)
     job_service.update_job(
         db,
         job.id,
@@ -428,7 +422,7 @@ def test_patch_status_ok_drops_reason(db, engine, printer, filament):  # AC-JOB-
         None,
         printer,
         {filament.id: filament}, {},
-        150,
+        current_variables(),
     )
     assert row["production_cost"] == expected.production_cost
     assert (row["price_2x"], row["price_3x"], row["price_4x"]) == (
@@ -484,7 +478,7 @@ def test_notes_cleared(db, engine, printer, filament):  # AC-JOB-23
 def test_old_snapshots_kept_on_edit(db, engine, monkeypatch, printer, filament):  # AC-JOB-21
     job = make_job(db, printer, filament)
     filament_service.update_filament(db, filament.id, FilamentUpdate(price_per_kg=40000))
-    set_kwh(monkeypatch, 300)
+    set_kwh(300)
     before = stored_row(engine, job.id)
 
     job_service.update_job(db, job.id, PrintJobUpdate(notes="n", part_name="Tapa"))
@@ -500,7 +494,7 @@ def test_old_snapshots_kept_on_edit(db, engine, monkeypatch, printer, filament):
         as_job(before),
         printer,
         {filament.id: filament}, {},
-        300,
+        current_variables(),
     )
     assert row["production_cost"] == expected.production_cost == 773
 
@@ -516,7 +510,7 @@ def test_changing_one_item_recaptures_all_six(db, engine, monkeypatch, swap):  #
     filament_service.update_filament(
         db, filament.id, FilamentUpdate(color="Gris", price_per_kg=30000)
     )
-    set_kwh(monkeypatch, 200)
+    set_kwh(200)
     if not swap:
         printer_service.deactivate_printer(db, printer.id)
         other = make_filament(db, color="Blanco", price=25000)
@@ -548,7 +542,7 @@ def test_change_to_active_printer_recalculates(db, engine, printer, filament):  
     assert (row["production_cost"], row["price_4x"]) == (773, 773 * 4)
 
 
-def _expected_costs(row, existing, printer, filaments, kwh):
+def _expected_costs(row, existing, printer, filaments, variables):
     state = JobState(
         tuple((item["filament_id"], item["grams_used"]) for item in row["lines"]),
         row["print_time_minutes"],
@@ -556,7 +550,7 @@ def _expected_costs(row, existing, printer, filaments, kwh):
         row["printer_id"],
         (),
     )
-    return compute_job_costs(state, existing, printer, filaments, {}, kwh)
+    return compute_job_costs(state, existing, printer, filaments, {}, variables)
 
 
 @pytest.mark.parametrize(
@@ -570,7 +564,7 @@ def test_preview_equals_saved(db, engine, monkeypatch, case):  # AC-JOB-27
     if case != "create":
         before = as_job(stored_row(engine, job.id))
         printer_service.update_printer(db, printer.id, PrinterUpdate(power_watts=999))
-        set_kwh(monkeypatch, 777)
+        set_kwh(777)
         if case == "edit_same_items":
             data = PrintJobUpdate(filaments=[line(filament, 101.01)], print_time_minutes=1234)
         elif case == "edit_refresh":
@@ -584,9 +578,9 @@ def test_preview_equals_saved(db, engine, monkeypatch, case):  # AC-JOB-27
     row = stored_row(engine, job.id)
     preview_printer = db.get(Printer, row["printer_id"])
     preview_filament = db.get(Filament, row["filament_id"])
-    kwh = config.get_settings().default_kwh_cost
+    variables = current_variables()
     filaments = {preview_filament.id: preview_filament}
-    expected = _expected_costs(row, existing, preview_printer, filaments, kwh)
+    expected = _expected_costs(row, existing, preview_printer, filaments, variables)
     assert costs_of(as_job(row)) == costs_of(expected)
 
 

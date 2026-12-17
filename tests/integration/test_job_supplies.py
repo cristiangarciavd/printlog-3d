@@ -14,7 +14,6 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from printlog import config
 from printlog.models import Filament, PrintJob, PrintJobSupply, Printer, Supply
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
@@ -35,7 +34,7 @@ from printlog.ui.job_form import (
     form_from_job,
     preview_costs,
 )
-from tests.helpers import assert_no_markers
+from tests.helpers import assert_no_markers, current_variables, set_kwh
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 LATER = NOW + timedelta(hours=2)
@@ -50,11 +49,6 @@ def fixed_clock(monkeypatch):
 
 def set_clock(monkeypatch, value: datetime) -> None:
     monkeypatch.setattr(clock, "now", lambda: value)
-
-
-def set_kwh(monkeypatch, value: int) -> None:
-    monkeypatch.setenv("DEFAULT_KWH_COST", str(value))
-    config.get_settings.cache_clear()
 
 
 def make_printer(db, power_watts=150, wear=100) -> Printer:
@@ -121,7 +115,7 @@ def count_supply_lines(db) -> int:
 @pytest.fixture
 def e4(db, monkeypatch):
     """E4 (§4.3): E1 + `Imán 10 mm` 150 x 2 + Otro `Caja` 500 x 1."""
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer = make_printer(db)
     negro = make_filament(db)
     iman = make_supply(db)
@@ -142,7 +136,7 @@ def test_e4_create(engine, e4):  # AC-PRC-19
 
 
 def test_e5_two_filaments_and_supplies(db, engine, monkeypatch):  # AC-PRC-20
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer = make_printer(db)
     negro, glow = make_filament(db), make_filament(db, color="Glow", price=35000)
     iman = make_supply(db)
@@ -156,7 +150,7 @@ def test_e5_two_filaments_and_supplies(db, engine, monkeypatch):  # AC-PRC-20
 
 
 def test_e6_failed(db, engine, monkeypatch):  # AC-PRC-21
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, negro, iman = make_printer(db), make_filament(db), make_supply(db)
     job = job_service.create_job(
         db,
@@ -172,7 +166,7 @@ def test_e6_failed(db, engine, monkeypatch):  # AC-PRC-21
 
 
 def test_e8_zero_production_cost_and_otro(db, engine, monkeypatch):  # AC-PRC-23, AC-QTE-32
-    set_kwh(monkeypatch, 0)
+    set_kwh(0)
     printer, filament = make_printer(db, power_watts=1, wear=0), make_filament(db, price=0)
     job = job_service.create_job(
         db, job_input(printer, [(filament, 27.19)], [otro("Caja", 1, 100)])
@@ -194,7 +188,7 @@ def test_e4_quote(db, e4):  # AC-QTE-31
 
 
 def test_e9_every_bound_at_its_maximum(db, engine, monkeypatch):  # AC-PRC-24, AC-PRC-03
-    set_kwh(monkeypatch, 10000)
+    set_kwh(10000)
     printer = make_printer(db, power_watts=10000, wear=100000)
     filaments = [make_filament(db, color=f"C{i}", price=2_000_000) for i in range(16)]
     supplies = [make_supply(db, name=f"S{i}", unit_cost=1_000_000) for i in range(10)]
@@ -216,7 +210,7 @@ def test_e9_every_bound_at_its_maximum(db, engine, monkeypatch):  # AC-PRC-24, A
 
 
 def test_unknown_supply_names_its_line(db, monkeypatch):
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, negro = make_printer(db), make_filament(db)
     with pytest.raises(NotFoundError) as exc:
         job_service.create_job(
@@ -262,7 +256,7 @@ def test_inactive_and_duplicate_supply(db, engine, e4):  # AC-JOB-63, AC-ERR-04
 
 
 def test_filament_checks_run_before_supply_checks(db, monkeypatch):  # AC-JOB-70
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, negro = make_printer(db), make_filament(db)
     inactive = make_supply(db)
     supply_service.deactivate_supply(db, inactive.id)
@@ -274,7 +268,7 @@ def test_filament_checks_run_before_supply_checks(db, monkeypatch):  # AC-JOB-70
 
 
 def test_supply_checks_run_before_printed_at(db, monkeypatch):
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, negro = make_printer(db), make_filament(db)
     with pytest.raises(NotFoundError):
         job_service.create_job(
@@ -293,13 +287,13 @@ def test_patch_without_supplies_keeps_them(db, engine, e4):  # AC-JOB-64
     db.expire_all()
     loaded = LoadedJob.from_model(job_service.get_job(db, job_id))
     form = form_from_job(loaded, "America/Argentina/Mendoza").with_values(minutes="60")
-    kwh = config.get_settings().default_kwh_cost
+    variables = current_variables()
     preview = preview_costs(
         form,
         loaded,
         [PrinterOption.from_model(printer)],
         [FilamentOption.from_model(db.get(Filament, negro.id))],
-        kwh,
+        variables,
     )
     job_service.update_job(db, job_id, PrintJobUpdate(part_name="Otro nombre", print_time_minutes=60))
     assert supply_rows(engine, job_id) == before
@@ -349,7 +343,7 @@ def change_catalog_e7(db, monkeypatch, printer, negro, iman) -> None:
     )
     filament_service.update_filament(db, negro.id, FilamentUpdate(color="Gris", price_per_kg=30000))
     supply_service.update_supply(db, iman.id, SupplyUpdate(unit_cost=200))
-    set_kwh(monkeypatch, 200)
+    set_kwh(200)
 
 
 E7 = (1059, 900, 1959, 3018, 4077, 5136)
@@ -439,7 +433,7 @@ def test_same_supplies_sent_again_is_a_no_op(db, engine, monkeypatch, e4):
 @pytest.fixture
 def e5(db, monkeypatch):
     """E5: two filament lines and two supply lines."""
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer = make_printer(db)
     negro, glow = make_filament(db), make_filament(db, color="Glow", price=35000)
     iman = make_supply(db)
@@ -487,7 +481,7 @@ def test_quantity_only_change_keeps_the_ids(db, engine, e5):  # AC-PRC-30
 
 def test_removing_the_first_otro_line_reuses_the_first_stored_row(db, engine, monkeypatch):
     # AC-PRC-30: the k-th sent Otro line matches the k-th stored Otro line.
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, negro, iman = make_printer(db), make_filament(db), make_supply(db)
     job = job_service.create_job(
         db,
@@ -550,7 +544,7 @@ def test_delete_job_removes_its_supply_lines(db, e4):  # AC-DB-13 (supply part)
 
 
 def test_no_supply_name_in_logs(db, monkeypatch, caplog):  # AC-LOG-01
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     caplog.set_level(logging.DEBUG)
     printer, negro = make_printer(db), make_filament(db)
     supply = make_supply(db, name="MARCADOR-INSUMO")

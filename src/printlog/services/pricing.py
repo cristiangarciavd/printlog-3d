@@ -35,6 +35,19 @@ SupplyInput = tuple[int | None, int, str | None, int | None]
 
 
 @dataclass(frozen=True)
+class CostVariables:
+    """The `cost_variables` row as plain values (§3.1, decision D30).
+
+    Defined here, not with the variables service, so this module stays free
+    of the ORM and Pydantic; `printlog.services.variables` re-exports it.
+    """
+
+    kwh_cost: int
+    error_margin_percent: int
+    labour_rate_per_hour: int
+
+
+@dataclass(frozen=True)
 class JobState:
     """The merged final state of a job (never a partial `PATCH` body).
 
@@ -240,7 +253,7 @@ def compute_job_costs(
     printer: Printer,
     filaments: Mapping[int, Filament],
     supplies: Mapping[int, Supply],
-    kwh_cost: int,
+    variables: CostVariables,
 ) -> JobCosts:
     """Snapshots, `production_cost`, `supplies_cost`, `total_cost` and tiers for `job_state` (§4.1, §4.2).
 
@@ -251,7 +264,7 @@ def compute_job_costs(
     line's snapshots) moves together: it is kept from `existing_job` when the
     printer and the **set** of filament ids are unchanged (each line copies the
     stored line with its `filament_id`; grams and order may change), and
-    recaptured from `printer`, `filaments` and `kwh_cost` otherwise (create,
+    recaptured from `printer`, `filaments` and `variables.kwh_cost` otherwise (create,
     `existing_job=None`, or a changed printer or filament set). The supply
     lines follow their own rule (`_supply_lines()`); `existing_job=None`
     recaptures every catalog supply line too. `is_active` is ignored here.
@@ -294,7 +307,7 @@ def compute_job_costs(
         printer_name = printer.name
         power_watts = printer.power_watts
         wear_per_hour = printer.wear_cost_per_hour
-        kwh = kwh_cost
+        kwh = variables.kwh_cost
         lines = tuple(
             _captured_line(fid, Decimal(grams), filaments[fid])
             for fid, grams in job_state.filament_lines

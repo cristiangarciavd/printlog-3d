@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 import pypdf
 import pytest
 
-from printlog import config
 from printlog.models import Filament, Printer, PrintJob, Supply
 from printlog.schemas.filament import MATERIAL_MAX_LENGTH, FilamentCreate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
@@ -24,7 +23,7 @@ from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services import supply as supply_service
 from printlog.services.pdf_generator import generate_quote_pdf
-from tests.helpers import assert_no_markers
+from tests.helpers import assert_no_markers, set_kwh
 
 NOW = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
 AC_QTE_31 = {"quantity": 4, "selected_tier": "3x", "discount_percent": 10}
@@ -37,10 +36,9 @@ AC_QTE_31_ROWS = [
 
 
 @pytest.fixture(autouse=True)
-def fixed_clock(monkeypatch):
+def fixed_clock(db, monkeypatch):
     monkeypatch.setattr(clock, "now", lambda: NOW)
-    monkeypatch.setenv("DEFAULT_KWH_COST", "150")
-    config.get_settings.cache_clear()
+    set_kwh(150)
 
 
 def make_printer(db) -> Printer:

@@ -15,7 +15,6 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from printlog import config
 from printlog.models import Filament, PrintJob, PrintJobFilament, Printer
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
@@ -27,6 +26,8 @@ from printlog.services import printer as printer_service
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
 from printlog.services.pricing import JobState, compute_job_costs
 from printlog.ui.job_form import FilamentOption, LoadedJob, PrinterOption
+
+from tests.helpers import current_variables, set_kwh
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 LATER = NOW + timedelta(hours=2)
@@ -61,11 +62,6 @@ def fixed_clock(monkeypatch):
 
 def set_clock(monkeypatch, value: datetime) -> None:
     monkeypatch.setattr(clock, "now", lambda: value)
-
-
-def set_kwh(monkeypatch, value: int) -> None:
-    monkeypatch.setenv("DEFAULT_KWH_COST", str(value))
-    config.get_settings.cache_clear()
 
 
 def make_printer(db, name="Bambu Lab A1", power_watts=150, wear=100) -> Printer:
@@ -114,7 +110,7 @@ def count_lines(db) -> int:
 @pytest.fixture
 def e2(db, monkeypatch):
     """E2 (§4.3): the official job plus `PLA Glow (Grilon3)` at 35000/kg, 10,5 g."""
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer = make_printer(db)
     negro = make_filament(db)
     glow = make_filament(db, color="Glow", price=35000)
@@ -128,7 +124,7 @@ def e2(db, monkeypatch):
 
 
 def test_e1_line_snapshots(db, engine, monkeypatch):  # AC-PRC-01, AC-PRC-16
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     printer, negro = make_printer(db), make_filament(db)
     job = job_service.create_job(db, job_input(printer, lines((negro, 27.19))))
     values, rows = stored(engine, job.id)
@@ -161,7 +157,7 @@ def test_e2_two_lines(engine, e2):  # AC-PRC-17
 
 
 def test_e3_one_ceiling(db, engine, monkeypatch):  # AC-PRC-18
-    set_kwh(monkeypatch, 0)
+    set_kwh(0)
     printer = make_printer(db, power_watts=1, wear=0)
     one, two = make_filament(db, price=1000), make_filament(db, color="Blanco", price=1000)
     job = job_service.create_job(
@@ -171,7 +167,7 @@ def test_e3_one_ceiling(db, engine, monkeypatch):  # AC-PRC-18
 
 
 def test_e9_sixteen_distinct_filaments_at_the_bounds(db, engine, monkeypatch):  # AC-PRC-24
-    set_kwh(monkeypatch, 10000)
+    set_kwh(10000)
     printer = make_printer(db, power_watts=10000, wear=100000)
     filaments = [make_filament(db, color=f"C{i}", price=2_000_000) for i in range(16)]
     job = job_service.create_job(
@@ -281,8 +277,8 @@ def preview(db, job_id, data: PrintJobUpdate, refresh=False):
         line["filament_id"]: FilamentOption.from_model(db.get(Filament, line["filament_id"]))
         for line in merged["filaments"]
     }
-    kwh = config.get_settings().default_kwh_cost
-    return compute_job_costs(state, None if refresh else loaded, printer, filaments, {}, kwh)
+    variables = current_variables()
+    return compute_job_costs(state, None if refresh else loaded, printer, filaments, {}, variables)
 
 
 def assert_preview_equals_saved(engine, job_id, costs) -> tuple[dict, list[dict]]:
@@ -299,7 +295,7 @@ def change_catalog(db, monkeypatch, printer, negro, glow) -> None:
     )
     filament_service.update_filament(db, negro.id, FilamentUpdate(color="Gris", price_per_kg=30000))
     filament_service.update_filament(db, glow.id, FilamentUpdate(color="Brillo", price_per_kg=40000))
-    set_kwh(monkeypatch, 200)
+    set_kwh(200)
 
 
 @pytest.mark.parametrize("edit", ["grams", "reorder"])

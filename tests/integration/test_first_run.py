@@ -1,11 +1,12 @@
 """`bootstrap()` and `run()` (spec §1.1 *Single-Command Startup*, *App lifecycle*; D6, D10).
 
-AC-CFG-02, 03, 08, 12; AC-RUN-01..05, 13, 14, 16, 17, 18 (a)-(c); AC-LOG-03.
+AC-CFG-02, 03, 08, 12; AC-RUN-01..05, 13, 14, 16, 17, 18 (a)-(c); AC-LOG-03; AC-DB-18.
 They write `.env` files and run migrations in `tmp_path`, so they live here.
 """
 
 import logging
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -93,18 +94,76 @@ def test_fresh_home_generates_both_secrets(fresh_home, caplog, capsys):
     finally:
         engine.dispose()
     assert set(Base.metadata.tables) <= tables
+    assert _variables_rows(db_file) == [(1, 150, 15, 5000)]  # step 6b (D30)
+    assert _seed_lines(caplog) == ["Seeded cost variables"]
     assert database._engine is None  # nothing cached that could lock tmp_path
 
 
+def _variables_rows(db_file: Path) -> list[tuple]:
+    con = sqlite3.connect(db_file)
+    try:
+        return con.execute(
+            "SELECT id, kwh_cost, error_margin_percent, labour_rate_per_hour FROM cost_variables"
+        ).fetchall()
+    finally:
+        con.close()
+
+
+def _seed_lines(caplog) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.name == "printlog.services.variables" and r.levelno == logging.INFO
+    ]
+
+
 def test_second_bootstrap_changes_nothing(fresh_home, caplog):
-    # AC-RUN-02 (automated part)
+    # AC-RUN-02 (automated part), AC-RUN-18 (a): a second `bootstrap()` seeds nothing
+    caplog.set_level(logging.INFO)
     entry.bootstrap()
     before = _env(fresh_home).read_bytes()
     caplog.clear()
     config.get_settings.cache_clear()
     entry.bootstrap()
     assert _generation_warnings(caplog) == []
+    assert _seed_lines(caplog) == []
     assert _env(fresh_home).read_bytes() == before
+    assert len(_variables_rows(fresh_home / "data" / "printlog.db")) == 1
+
+
+def test_seed_reads_default_kwh_cost_only_once(fresh_home, monkeypatch, caplog):
+    # AC-DB-18: the setting seeds the row; a restart with another value changes nothing
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("DEFAULT_KWH_COST", "180")
+    config.get_settings.cache_clear()
+    entry.bootstrap()
+    db_file = fresh_home / "data" / "printlog.db"
+    assert _variables_rows(db_file) == [(1, 180, 15, 5000)]
+    assert _seed_lines(caplog) == ["Seeded cost variables"]
+    caplog.clear()
+    monkeypatch.setenv("DEFAULT_KWH_COST", "250")
+    config.get_settings.cache_clear()
+    entry.bootstrap()
+    assert _variables_rows(db_file) == [(1, 180, 15, 5000)]
+    assert _seed_lines(caplog) == []
+
+
+def test_missing_row_is_seeded_again_at_the_next_start(fresh_home, monkeypatch, caplog):
+    # Spec §3.1: re-seeded from the current `DEFAULT_KWH_COST` only when missing
+    entry.bootstrap()
+    db_file = fresh_home / "data" / "printlog.db"
+    con = sqlite3.connect(db_file)
+    try:
+        con.execute("DELETE FROM cost_variables")
+        con.commit()
+    finally:
+        con.close()
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+    monkeypatch.setenv("DEFAULT_KWH_COST", "250")
+    config.get_settings.cache_clear()
+    entry.bootstrap()
+    assert _variables_rows(db_file) == [(1, 250, 15, 5000)]
+    assert _seed_lines(caplog) == ["Seeded cost variables"]
 
 
 def test_storage_secret_in_environment_only(fresh_home, monkeypatch, caplog):

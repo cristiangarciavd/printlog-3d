@@ -52,6 +52,7 @@ def test_one_base_five_tables():
         "print_job_filaments",
         "supplies",
         "print_job_supplies",
+        "cost_variables",
     }
 
 

@@ -9,7 +9,6 @@ the **Otro** ones, and notify as before. The `Insumos` column is #98.
 import pytest
 from nicegui.testing import User
 
-from printlog import config
 from printlog.models import PrintJob
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate
@@ -19,7 +18,7 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services import supply as supply_service
-from tests.helpers import ANA_PASSWORD, log_in
+from tests.helpers import ANA_PASSWORD, log_in, set_kwh
 
 pytestmark = pytest.mark.asyncio
 
@@ -29,8 +28,7 @@ COSTS = ("production_cost", "supplies_cost", "total_cost", "price_2x", "price_3x
 
 @pytest.fixture
 def e4_catalog(db, monkeypatch):
-    monkeypatch.setenv("DEFAULT_KWH_COST", "150")
-    config.get_settings.cache_clear()
+    set_kwh(150)
     printer = printer_service.create_printer(
         db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
     )
@@ -65,8 +63,7 @@ def _change_catalog(db, monkeypatch, printer, filament, iman) -> None:
         db, filament.id, FilamentUpdate(color="Gris", price_per_kg=30000)
     )
     supply_service.update_supply(db, iman.id, SupplyUpdate(unit_cost=200))
-    monkeypatch.setenv("DEFAULT_KWH_COST", "200")
-    config.get_settings.cache_clear()
+    set_kwh(200)
 
 
 def _costs(db, job_id: int) -> tuple:

@@ -21,9 +21,10 @@ from sqlalchemy.orm import Session
 
 from printlog import config
 from printlog.config import MIN_SECRET_LENGTH, Settings, get_home, get_settings
-from printlog.database import build_engine, migrate
+from printlog.database import build_engine, migrate, reset_engine
 from printlog.logging_setup import configure_logging
 from printlog.services import user as user_service
+from printlog.services import variables as variables_service
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,13 @@ def bootstrap() -> Settings:
     _prepare_directories(settings)
     # (6) Migrations run here only, never at import or in a lifespan.
     migrate(settings.database_url)
+    # (6b) Seed the `cost_variables` row if it is missing (D30), in its own session.
+    # It uses the cached engine of `DATABASE_URL`; dispose it afterwards so
+    # bootstrap leaves no connection open (the app builds it again lazily).
+    try:
+        variables_service.ensure_variables()
+    finally:
+        reset_engine()
     # (7) Admin seeding or the `create-admin` hint (D6).
     _seed_admin(settings)
     return settings

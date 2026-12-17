@@ -12,7 +12,6 @@ import pytest
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
-from printlog import config
 from printlog.models import Filament, PrintJob, PrintJobFilament, Printer
 from printlog.schemas.filament import FilamentCreate, FilamentUpdate
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
@@ -22,7 +21,7 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.pricing import JobState, compute_job_costs
-from tests.helpers import assert_no_markers
+from tests.helpers import assert_no_markers, current_variables, set_kwh
 
 CREATED = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
 LATER = datetime(2026, 3, 2, 9, 15, 0, tzinfo=UTC)
@@ -51,11 +50,6 @@ def fixed_clock(monkeypatch):
 
 def set_clock(monkeypatch, value: datetime) -> None:
     monkeypatch.setattr(clock, "now", lambda: value)
-
-
-def set_kwh(monkeypatch, value: int) -> None:
-    monkeypatch.setenv("DEFAULT_KWH_COST", str(value))
-    config.get_settings.cache_clear()
 
 
 def make_printer(db, name="Bambu Lab A1", power_watts=150, wear=100) -> Printer:
@@ -112,8 +106,8 @@ def current_costs(engine, row: dict):
             row["printer_id"],
             (),
         )
-        kwh = config.get_settings().default_kwh_cost
-        costs = compute_job_costs(state, None, printer, filaments, {}, kwh)
+        variables = current_variables()
+        costs = compute_job_costs(state, None, printer, filaments, {}, variables)
     first = costs.filament_lines[0]
     return tuple(
         getattr(first if f in LINE_SNAPSHOT_FIELDS else costs, f)
@@ -126,7 +120,7 @@ def change_prices(db, monkeypatch, printer, filament) -> None:
     printer_service.update_printer(
         db, printer.id, PrinterUpdate(power_watts=300, wear_cost_per_hour=200)
     )
-    set_kwh(monkeypatch, 200)
+    set_kwh(200)
 
 
 def assert_nothing_pending(db) -> None:
@@ -148,7 +142,7 @@ def filament(db) -> Filament:
 
 def test_refresh_recaptures_current_values(db, engine, monkeypatch, printer, filament):
     # AC-PRC-06
-    set_kwh(monkeypatch, 150)
+    set_kwh(150)
     job = make_job(db, printer, filament, notes="nota")
     before = stored_row(engine, job.id)
     assert pick(before, COST_FIELDS) == (659, 1318, 1977, 2636)
@@ -159,7 +153,7 @@ def test_refresh_recaptures_current_values(db, engine, monkeypatch, printer, fil
     printer_service.update_printer(
         db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, wear_cost_per_hour=200)
     )
-    set_kwh(monkeypatch, 200)
+    set_kwh(200)
     set_clock(monkeypatch, LATER)
 
     job_service.update_job(db, job.id, PrintJobUpdate(), refresh_snapshots=True)
@@ -334,9 +328,9 @@ def test_recalculate_is_all_or_nothing(db, engine, monkeypatch, three_jobs):  # 
     assert [stored_row(engine, job_id) for job_id in three_jobs] == before
 
 
-def test_recalculate_reads_settings_and_items_once(db, monkeypatch, three_jobs):
-    # Spec §4.2: `kwh_cost` and `clock.now()` once per run; each item row once.
-    counts = {"now": 0, "settings": 0, "printer": 0, "filament": 0}
+def test_recalculate_reads_variables_and_items_once(db, monkeypatch, three_jobs):
+    # Spec §4.2: the variables row and `clock.now()` once per run; each item row once.
+    counts = {"now": 0, "variables": 0, "printer": 0, "filament": 0}
 
     def counted(name, real):
         def wrapper(*args, **kwargs):
@@ -346,13 +340,15 @@ def test_recalculate_reads_settings_and_items_once(db, monkeypatch, three_jobs):
         return wrapper
 
     monkeypatch.setattr(clock, "now", counted("now", clock.now))
-    monkeypatch.setattr(job_service, "get_settings", counted("settings", config.get_settings))
+    monkeypatch.setattr(
+        job_service, "get_variables", counted("variables", job_service.get_variables)
+    )
     monkeypatch.setattr(job_service, "get_printer", counted("printer", job_service.get_printer))
     monkeypatch.setattr(
         job_service, "get_filament", counted("filament", job_service.get_filament)
     )
     assert job_service.recalculate_jobs(db) == 3
-    assert counts == {"now": 1, "settings": 1, "printer": 1, "filament": 1}
+    assert counts == {"now": 1, "variables": 1, "printer": 1, "filament": 1}
 
 
 def test_recalculate_log_line(db, caplog, monkeypatch, printer, filament):  # AC-PRC-15

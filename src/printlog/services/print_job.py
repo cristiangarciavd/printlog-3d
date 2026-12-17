@@ -8,7 +8,8 @@ Public API:
   refresh_snapshots=False) -> PrintJob`; with `refresh_snapshots=True` the
   whole production group (printer snapshots, `kwh_cost_snapshot` and every
   filament line's snapshots) is recaptured from the job's current printer and
-  filament rows (inactive ones too) and the current `DEFAULT_KWH_COST`, every
+  filament rows (inactive ones too) and the current kWh variable
+  (`cost_variables`, decision D30), every
   catalog supply line from its current `supplies` row (inactive ones too),
   and the costs are recalculated (decision D15); a job whose values do not change is
   not written
@@ -39,7 +40,7 @@ never see two rows at once; supply lines are updated in place, so they keep
 their ids (`_write_supply_lines()`, §3.1 *Writing the lines*). Snapshots and
 costs come only from `pricing.compute_job_costs()`, called by the private
 `_costs()` step. Nothing recalculates saved jobs automatically: catalog and
-`DEFAULT_KWH_COST` changes reach a job only through an edit that changes its
+variable changes reach a job only through an edit that changes its
 printer or its set of filaments (a supply: an edit that adds its line), or
 through the manual refresh above, which also recaptures every catalog supply
 line (**Otro** lines keep their typed values). Log records name only job ids,
@@ -54,7 +55,6 @@ from typing import Any, Literal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from printlog.config import get_settings
 from printlog.models import (
     Filament,
     PrintJob,
@@ -67,10 +67,11 @@ from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.services import clock, storage
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
 from printlog.services.filament import get_filament
-from printlog.services.pricing import JobCosts, JobState, compute_job_costs
+from printlog.services.pricing import CostVariables, JobCosts, JobState, compute_job_costs
 from printlog.services.printer import get_printer
 from printlog.services.storage import ImageIntent
 from printlog.services.supply import get_supply
+from printlog.services.variables import get_variables
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,9 @@ def create_job(
     printer = _check_printer(db, merged["printer_id"], None)
     filaments = _check_filaments(db, merged["filaments"], set())
     supplies = _check_supplies(db, merged["supplies"], set())
-    values, costs = _final_values(merged, now, None, printer, filaments, supplies)
+    values, costs = _final_values(
+        merged, now, None, printer, filaments, supplies, get_variables(db)
+    )
 
     created: list[PrintJob] = []
 
@@ -184,7 +187,9 @@ def update_job(
     # The rows of every catalog line, so a refresh can recapture each one.
     supplies = _check_supplies(db, merged["supplies"], stored_supply_ids)
     existing_job = None if refresh_snapshots else job
-    values, costs = _final_values(merged, now, existing_job, printer, filaments, supplies)
+    values, costs = _final_values(
+        merged, now, existing_job, printer, filaments, supplies, get_variables(db)
+    )
 
     image_unchanged = image_intent == "keep" or (
         image_intent == "remove" and job.image_path is None
@@ -231,7 +236,7 @@ def recalculate_jobs(db: Session, status: JobStatus | None = None) -> int:
     rolls back and no job changes. Returns the number of jobs changed.
     """
     now = clock.now()
-    kwh_cost = get_settings().default_kwh_cost
+    variables = get_variables(db)  # once per run (§4.2)
     printers: dict[int, Printer] = {}
     filaments: dict[int, Filament] = {}
     supplies: dict[int, Supply] = {}
@@ -251,7 +256,7 @@ def recalculate_jobs(db: Session, status: JobStatus | None = None) -> int:
                 if supply_id is not None and supply_id not in supplies:
                     supplies[supply_id] = get_supply(db, supply_id)
             costs = _costs(
-                _merged_state(job), None, printers[job.printer_id], filaments, supplies, kwh_cost
+                _merged_state(job), None, printers[job.printer_id], filaments, supplies, variables
             )
             values = costs.job_values()
             lines_unchanged = _lines_equal(job, costs)
@@ -401,14 +406,14 @@ def _final_values(
     printer: Printer,
     filaments: Mapping[int, Filament],
     supplies: Mapping[int, Supply],
+    variables: CostVariables,
 ) -> tuple[dict[str, Any], JobCosts]:
     """Checks (5) and (6), then the job column values to store and the costs (with the lines)."""
     if merged["printed_at"] > now:
         raise DomainError(ErrorCode.PRINTED_AT_IN_FUTURE, "printed_at")
     values = {name: merged[name] for name in _INPUT_FIELDS}
     values["failure_reason"] = validate_job_state(merged)
-    kwh_cost = get_settings().default_kwh_cost
-    costs = _costs(merged, existing_job, printer, filaments, supplies, kwh_cost)
+    costs = _costs(merged, existing_job, printer, filaments, supplies, variables)
     values.update(costs.job_values())
     return values, costs
 
@@ -419,7 +424,7 @@ def _costs(
     printer: Printer,
     filaments: Mapping[int, Filament],
     supplies: Mapping[int, Supply],
-    kwh_cost: int,
+    variables: CostVariables,
 ) -> JobCosts:
     """`compute_job_costs()` on the merged state (`existing_job=None` recaptures every snapshot)."""
     state = JobState(
@@ -435,7 +440,7 @@ def _costs(
             for line in merged["supplies"]
         ),
     )
-    return compute_job_costs(state, existing_job, printer, filaments, supplies, kwh_cost)
+    return compute_job_costs(state, existing_job, printer, filaments, supplies, variables)
 
 
 def _lines_equal(job: PrintJob, costs: JobCosts) -> bool:
