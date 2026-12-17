@@ -28,7 +28,7 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.pricing import compute_quote, format_ars
-from tests.helpers import assert_no_markers, set_kwh
+from tests.helpers import assert_no_markers, set_kwh, set_margin
 
 NOW = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
 LOGGER = "printlog.services.pdf_generator"
@@ -42,10 +42,11 @@ def fixed_clock(monkeypatch):
 
 @pytest.fixture
 def catalog(db, monkeypatch):
-    """The AC-PRC-01 printer and filament, at `DEFAULT_KWH_COST` 150."""
+    """The AC-PRC-01 printer and filament, at kWh 150 and the default margin 15 (E10)."""
     set_kwh(150)
+    set_margin(15)
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=20000)
@@ -54,7 +55,7 @@ def catalog(db, monkeypatch):
 
 
 def make_job(db, catalog, part_name="Engranaje", image: bytes | None = None) -> PrintJob:
-    """The AC-PRC-01 job (`price_3x` 1977), optionally with an image."""
+    """The official job (§4.3, AC-PRC-31: `price_3x` 2300), optionally with an image."""
     printer, filament = catalog
     data = PrintJobCreate(
         part_name=part_name,
@@ -181,10 +182,10 @@ def test_official_example(db, catalog, monkeypatch):  # AC-QTE-01, AC-QTE-18
         "Pieza Engranaje",
         "Filamentos PLA",
         "Cantidad 4",
-        "Precio unitario $ 1.977",
-        "Subtotal $ 7.908",
-        "Descuento (10 %) −$ 790",
-        "Total $ 7.118",
+        "Precio unitario $ 2.300",
+        "Subtotal $ 9.200",
+        "Descuento (10 %) −$ 920",
+        "Total $ 8.280",
         "Precios en ARS. Sin IVA.",
     ]
     assert lines == expected
@@ -201,15 +202,15 @@ def test_total_row_is_bold(db, catalog):  # AC-QTE-01
             fonts_by_text[text.strip()] = font_dict["/BaseFont"]
 
     page.extract_text(visitor_text=visitor)
-    assert "Bold" in fonts_by_text["$ 7.118"]
+    assert "Bold" in fonts_by_text["$ 8.280"]
     assert "Bold" in fonts_by_text["Total"]
-    assert "Bold" not in fonts_by_text["$ 7.908"]
+    assert "Bold" not in fonts_by_text["$ 9.200"]
 
 
 def test_full_discount(db, catalog):  # AC-QTE-02
     job = make_job(db, catalog)
     lines = pdf_lines(generate(db, job, discount_percent=100))
-    assert "Descuento (100 %) −$ 7.908" in lines
+    assert "Descuento (100 %) −$ 9.200" in lines
     assert "Total $ 0" in lines
 
 
@@ -220,7 +221,7 @@ def test_no_discount_row(db, catalog, request_data):  # AC-QTE-03
     result = pdf_generator.generate_quote_pdf(db, job.id, quote)
     text = pdf_text(result)
     assert "Descuento" not in text
-    assert "Total $ 7.908" in pdf_lines(result)
+    assert "Total $ 9.200" in pdf_lines(result)
 
 
 @pytest.mark.parametrize("client_name", [None, "", "   "])
@@ -233,7 +234,7 @@ def test_quantity_thousands(db, catalog):  # AC-QTE-22
     job = make_job(db, catalog)
     lines = pdf_lines(generate(db, job, quantity=1000, discount_percent=0))
     assert "Cantidad 1.000" in lines
-    assert "Subtotal $ 1.977.000" in lines
+    assert "Subtotal $ 2.300.000" in lines
 
 
 @pytest.mark.parametrize(
@@ -273,7 +274,7 @@ def test_with_image(db, catalog):
     result = generate(db, job)
     assert image_count(result) == 1
     text = pdf_text(result)
-    assert "Engranaje" in text and "$ 7.118" in text
+    assert "Engranaje" in text and "$ 8.280" in text
 
 
 def table_top(result) -> float:

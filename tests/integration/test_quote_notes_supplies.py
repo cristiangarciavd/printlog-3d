@@ -28,10 +28,10 @@ from tests.helpers import assert_no_markers, set_kwh
 NOW = datetime(2026, 3, 1, 14, 37, 52, tzinfo=UTC)
 AC_QTE_31 = {"quantity": 4, "selected_tier": "3x", "discount_percent": 10}
 AC_QTE_31_ROWS = [
-    "Precio unitario $ 2.777",
-    "Subtotal $ 11.108",
-    "Descuento (10 %) −$ 1.110",
-    "Total $ 9.998",
+    "Precio unitario $ 2.800",
+    "Subtotal $ 11.200",
+    "Descuento (10 %) −$ 1.120",
+    "Total $ 10.080",
 ]
 
 
@@ -42,7 +42,7 @@ def fixed_clock(db, monkeypatch):
 
 
 def make_printer(db) -> Printer:
-    data = PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+    data = PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     return printer_service.create_printer(db, data)
 
 
@@ -99,7 +99,7 @@ def e4(db):
         [(negro, 27.19)],
         [{"supply_id": iman.id, "quantity": 2}, otro("Caja", 1, 500)],
     )
-    assert job.price_3x == 2777
+    assert job.price_3x == 2800
     iman_line, caja_line = job.supply_lines
     return job, iman_line.id, caja_line.id
 
@@ -154,7 +154,7 @@ def test_notes_and_one_supply(db, e4):  # AC-QTE-36
     rows = one_page_lines(generate(db, job.id, notes="Entrega en 5 días", supply_line_ids=[caja]).content)
     for row in AC_QTE_31_ROWS:
         assert row in rows
-    total = rows.index("Total $ 9.998")
+    total = rows.index("Total $ 10.080")
     assert rows[total + 1 :] == [
         "Notas",
         "Entrega en 5 días",
@@ -168,14 +168,14 @@ def test_notes_and_one_supply(db, e4):  # AC-QTE-36
 def test_neither_section(db, e4):  # AC-QTE-36
     job, *_ = e4
     rows = one_page_lines(generate(db, job.id).content)
-    total = rows.index("Total $ 9.998")
+    total = rows.index("Total $ 10.080")
     assert rows[total + 1 :] == ["Precios en ARS. Sin IVA."]
 
 
 def test_notes_only_and_supplies_only(db, e4):
     job, iman, caja = e4
     rows = one_page_lines(generate(db, job.id, notes="Línea 1\nLínea 2").content)
-    assert rows[rows.index("Total $ 9.998") + 1 :] == [
+    assert rows[rows.index("Total $ 10.080") + 1 :] == [
         "Notas",
         "Línea 1",
         "Línea 2",
@@ -183,7 +183,7 @@ def test_notes_only_and_supplies_only(db, e4):
     ]
     # Position order, whatever the request order.
     rows = one_page_lines(generate(db, job.id, supply_line_ids=[caja, iman]).content)
-    assert rows[rows.index("Total $ 9.998") + 1 :] == [
+    assert rows[rows.index("Total $ 10.080") + 1 :] == [
         "Insumos utilizados",
         "• Imán 10 mm",
         "• Caja",
@@ -195,7 +195,7 @@ def test_prices_do_not_depend_on_notes_or_supplies(db, e4):
     job, iman, caja = e4
     plain = one_page_lines(generate(db, job.id).content)
     full = one_page_lines(generate(db, job.id, notes="Nota", supply_line_ids=[iman, caja]).content)
-    assert full[: plain.index("Total $ 9.998") + 1] == plain[: plain.index("Total $ 9.998") + 1]
+    assert full[: plain.index("Total $ 10.080") + 1] == plain[: plain.index("Total $ 10.080") + 1]
     for row in AC_QTE_31_ROWS:
         assert row in full
 

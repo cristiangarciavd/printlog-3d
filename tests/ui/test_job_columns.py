@@ -38,9 +38,9 @@ ALL_HEADERS += ["Costo", "2x", "3x", "4x", "Acciones"]
 
 
 def _seed_example(db):
-    """AC-DSH-08's job: `2x` shows `$ 1.318`."""
+    """AC-DSH-08's job: `2x` shows `$ 1.400`."""
     printer, filament = _catalogs(db)
-    (job,) = _seed(db, _job(printer, filament, price_2x=1318, price_3x=1977, price_4x=2636))
+    (job,) = _seed(db, _job(printer, filament, price_2x=1400, price_3x=2000, price_4x=2700))
     return job
 
 
@@ -108,14 +108,14 @@ async def test_hide_2x_and_back(user: User, db, ana):
     job = _seed_example(db)
 
     await _open(user)
-    await user.should_see("$ 1.318")
+    await user.should_see("$ 1.400")
     _check(user, "x2").value = False
-    await user.should_not_see("$ 1.318")
+    await user.should_not_see("$ 1.400")
     assert _headers(user) == [h for h in ALL_HEADERS if h != "2x"]
     header, cells = _header_cells(user), _row_cells(user, job.id)
     assert len(header) == len(cells) == 13
     assert all(_in_flow(cell) for cell in header + cells)
-    assert _row_text(user, job.id, "3x") == "$ 1.977"
+    assert _row_text(user, job.id, "3x") == "$ 2.000"
     assert _row_text(user, job.id, "Costo") == "$ 500"
     template = _one(user, "job-list")._style["grid-template-columns"]
     expected = column_prefs.visible_columns(["x2"])
@@ -123,9 +123,9 @@ async def test_hide_2x_and_back(user: User, db, ana):
     assert template == column_prefs.grid_template(expected)
 
     _check(user, "x2").value = True
-    await user.should_see("$ 1.318")
+    await user.should_see("$ 1.400")
     assert _headers(user) == ALL_HEADERS
-    assert _row_text(user, job.id, "2x") == "$ 1.318"
+    assert _row_text(user, job.id, "2x") == "$ 1.400"
     assert len(_row_cells(user, job.id)) == 14
 
 
@@ -157,7 +157,7 @@ async def test_choice_persists(user: User, db, ana):
 
     await user.open("/")
     await user.should_see(marker="status-filter")
-    await user.should_not_see("$ 1.318")
+    await user.should_not_see("$ 1.400")
     assert _check(user, "x2").value is False
     assert _check(user, "x3").value is True
     assert "Fecha" not in _headers(user)
@@ -173,7 +173,7 @@ async def test_choice_persists(user: User, db, ana):
     user.find(messages.NAV_LOGOUT).click()
     await user.should_see(messages.LOGIN_BUTTON, retries=RETRIES)
     await _open(user)
-    await user.should_not_see("$ 1.318")
+    await user.should_not_see("$ 1.400")
     assert _check(user, "x2").value is False
 
 
@@ -189,7 +189,7 @@ async def test_other_user_starts_with_every_column(user: User, db, ana):
 
     await log_in(user, "bob", BOB_PASSWORD)
     await user.open("/")
-    await user.should_see("$ 1.318")
+    await user.should_see("$ 1.400")
     assert _headers(user) == ALL_HEADERS
     assert _stored(bob.id) is None
     assert _stored(ana.id) == {"hidden": ["x2"]}
@@ -204,9 +204,9 @@ async def test_reset_columns(user: User, db, ana):
     }
 
     await _open(user)
-    await user.should_not_see("$ 1.318")
+    await user.should_not_see("$ 1.400")
     user.find(marker="job-columns-reset").click()
-    await user.should_see("$ 1.318")
+    await user.should_see("$ 1.400")
     assert _headers(user) == ALL_HEADERS
     assert len(_row_cells(user, job.id)) == 14
     assert all(_check(user, c.key).value is True for c in column_prefs.HIDEABLE)
@@ -214,7 +214,7 @@ async def test_reset_columns(user: User, db, ana):
     assert _stored(999) == {"hidden": ["x4"]}  # other users keep theirs
 
     await user.open("/")
-    await user.should_see("$ 1.318")
+    await user.should_see("$ 1.400")
 
 
 @pytest.mark.parametrize(

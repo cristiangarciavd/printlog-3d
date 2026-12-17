@@ -30,10 +30,12 @@ SNAPSHOT_FIELDS = (
     "filament_label_snapshot",
     "filament_price_kg_snapshot",
     "printer_power_watts_snapshot",
-    "printer_wear_per_hour_snapshot",
+    "printer_spare_parts_cost_snapshot",
+    "printer_useful_life_hours_snapshot",
     "kwh_cost_snapshot",
+    "error_margin_percent_snapshot",
 )
-COST_FIELDS = ("production_cost", "price_2x", "price_3x", "price_4x")
+COST_FIELDS = ("production_cost", "price_2x", "price_3x", "price_4x", "price_5x")
 LINE_SNAPSHOT_FIELDS = ("filament_label_snapshot", "filament_price_kg_snapshot")
 ROW_FIELDS = tuple(c.key for c in inspect(PrintJob).columns)
 LINE_FIELDS = tuple(c.key for c in inspect(PrintJobFilament).columns)
@@ -53,7 +55,7 @@ def set_clock(monkeypatch, value: datetime) -> None:
 
 
 def make_printer(db, name="Bambu Lab A1", power_watts=150, wear=100) -> Printer:
-    data = PrinterCreate(name=name, power_watts=power_watts, wear_cost_per_hour=wear)
+    data = PrinterCreate(name=name, power_watts=power_watts, spare_parts_cost=wear * 5000, useful_life_hours=5000)
     return printer_service.create_printer(db, data)
 
 
@@ -118,7 +120,7 @@ def current_costs(engine, row: dict):
 def change_prices(db, monkeypatch, printer, filament) -> None:
     filament_service.update_filament(db, filament.id, FilamentUpdate(price_per_kg=30000))
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(power_watts=300, wear_cost_per_hour=200)
+        db, printer.id, PrinterUpdate(power_watts=300, spare_parts_cost=1000000, useful_life_hours=5000)
     )
     set_kwh(200)
 
@@ -145,13 +147,13 @@ def test_refresh_recaptures_current_values(db, engine, monkeypatch, printer, fil
     set_kwh(150)
     job = make_job(db, printer, filament, notes="nota")
     before = stored_row(engine, job.id)
-    assert pick(before, COST_FIELDS) == (659, 1318, 1977, 2636)
+    assert pick(before, COST_FIELDS) == (659, 1400, 2000, 2700, 3300)
 
     filament_service.update_filament(
         db, filament.id, FilamentUpdate(color="Gris", price_per_kg=30000)
     )
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, wear_cost_per_hour=200)
+        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, spare_parts_cost=1000000, useful_life_hours=5000)
     )
     set_kwh(200)
     set_clock(monkeypatch, LATER)
@@ -163,12 +165,14 @@ def test_refresh_recaptures_current_values(db, engine, monkeypatch, printer, fil
         "PLA Gris (Grilon3)",
         30000,
         300,
+        1000000,
+        5000,
         200,
-        200,
+        0,
     )
     assert pick(row, SNAPSHOT_FIELDS + COST_FIELDS) == current_costs(engine, row)
     # 816 filament + 56 energy + 186.67 wear, ceil -> 1059.
-    assert pick(row, COST_FIELDS) == (1059, 2118, 3177, 4236)
+    assert pick(row, COST_FIELDS) == (1059, 2200, 3200, 4300, 5300)
     assert row["updated_at"].replace(tzinfo=UTC) == LATER
     unchanged = tuple(f for f in KEPT_FIELDS if f != "updated_at")
     assert pick(row, unchanged) == pick(before, unchanged)
@@ -188,8 +192,10 @@ def test_refresh_with_a_field_change(db, engine, monkeypatch, printer, filament)
         "PLA Negro (Grilon3)",
         30000,
         300,
+        1000000,
+        5000,
         200,
-        200,
+        0,
     )
     assert pick(row, SNAPSHOT_FIELDS + COST_FIELDS) == current_costs(engine, row)
 
@@ -207,7 +213,7 @@ def test_refresh_with_inactive_item(db, engine, monkeypatch, printer, filament, 
     job_service.update_job(db, job.id, PrintJobUpdate(), refresh_snapshots=True)
     row = stored_row(engine, job.id)
     assert pick(row, ("printer_id", "filament_id")) == (printer.id, filament.id)
-    assert pick(row, SNAPSHOT_FIELDS)[2:] == (30000, 300, 200, 200)
+    assert pick(row, SNAPSHOT_FIELDS)[2:] == (30000, 300, 1000000, 5000, 200, 0)
     assert pick(row, SNAPSHOT_FIELDS + COST_FIELDS) == current_costs(engine, row)
 
 
@@ -217,7 +223,7 @@ def test_refresh_failed_job(db, engine, monkeypatch, printer, filament):  # AC-P
 
     job_service.update_job(db, job.id, PrintJobUpdate(), refresh_snapshots=True)
     row = stored_row(engine, job.id)
-    assert pick(row, COST_FIELDS) == (1059, None, None, None)
+    assert pick(row, COST_FIELDS) == (1059, None, None, None, None)
     assert (row["status"], row["failure_reason"]) == ("FAILED", "Se despegó")
 
 
@@ -263,10 +269,10 @@ def test_recalculate_all(db, engine, monkeypatch, three_jobs):  # AC-PRC-11
     assert job_service.recalculate_jobs(db) == 3
     rows = [stored_row(engine, job_id) for job_id in three_jobs]
     for row in rows:
-        assert pick(row, SNAPSHOT_FIELDS)[2:] == (30000, 300, 200, 200)
+        assert pick(row, SNAPSHOT_FIELDS)[2:] == (30000, 300, 1000000, 5000, 200, 0)
         assert pick(row, SNAPSHOT_FIELDS + COST_FIELDS) == current_costs(engine, row)
         assert row["updated_at"].replace(tzinfo=UTC) == LATER
-    assert pick(rows[2], COST_FIELDS)[1:] == (None, None, None)
+    assert pick(rows[2], COST_FIELDS)[1:] == (None, None, None, None)
 
     set_clock(monkeypatch, datetime(2026, 3, 3, tzinfo=UTC))
     assert job_service.recalculate_jobs(db) == 0

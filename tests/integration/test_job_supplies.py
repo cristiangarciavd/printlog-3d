@@ -34,7 +34,7 @@ from printlog.ui.job_form import (
     form_from_job,
     preview_costs,
 )
-from tests.helpers import assert_no_markers, current_variables, set_kwh
+from tests.helpers import assert_no_markers, current_variables, set_kwh, set_margin
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 LATER = NOW + timedelta(hours=2)
@@ -52,7 +52,7 @@ def set_clock(monkeypatch, value: datetime) -> None:
 
 
 def make_printer(db, power_watts=150, wear=100) -> Printer:
-    data = PrinterCreate(name="Bambu Lab A1", power_watts=power_watts, wear_cost_per_hour=wear)
+    data = PrinterCreate(name="Bambu Lab A1", power_watts=power_watts, spare_parts_cost=wear * 5000, useful_life_hours=5000)
     return printer_service.create_printer(db, data)
 
 
@@ -130,7 +130,7 @@ def e4(db, monkeypatch):
 
 def test_e4_create(engine, e4):  # AC-PRC-19
     job_id, _, _, iman = e4
-    assert costs_of(engine, job_id) == (659, 800, 1459, 2118, 2777, 3436)
+    assert costs_of(engine, job_id) == (659, 800, 1459, 2200, 2800, 3500)
     rows = [row[1:] for row in supply_rows(engine, job_id)]
     assert rows == [(0, iman.id, "Imán 10 mm", 2, 150), (1, None, "Caja", 1, 500)]
 
@@ -146,7 +146,7 @@ def test_e5_two_filaments_and_supplies(db, engine, monkeypatch):  # AC-PRC-20
             printer, [(negro, 27.19), (glow, 10.5)], [catalog(iman, 2), otro("Caja", 1, 500)]
         ),
     )
-    assert costs_of(engine, job.id) == (1026, 800, 1826, 2852, 3878, 4904)
+    assert costs_of(engine, job.id) == (1026, 800, 1826, 2900, 3900, 5000)
 
 
 def test_e6_failed(db, engine, monkeypatch):  # AC-PRC-21
@@ -182,16 +182,25 @@ def test_e4_quote(db, e4):  # AC-QTE-31
     job_id, *_ = e4
     request = QuoteRequest(quantity=4, selected_tier="3x", discount_percent=10)
     lines = pdf_lines(generate_quote_pdf(db, job_id, request).content)
-    for row in ("Precio unitario $ 2.777", "Subtotal $ 11.108", "Total $ 9.998"):
+    for row in ("Precio unitario $ 2.800", "Subtotal $ 11.200", "Total $ 10.080"):
         assert row in lines
-    assert "Descuento (10 %) −$ 1.110" in lines
+    assert "Descuento (10 %) −$ 1.120" in lines
 
 
 def test_e9_every_bound_at_its_maximum(db, engine, monkeypatch):  # AC-PRC-24, AC-PRC-03
+    # E9 (D29, D30): R 500.000.000 with L 1 h, margin 100 %, both labour items at
+    # 1.000.000/h x 20160 min; stored and read back through `BigInteger`.
     set_kwh(10000)
-    printer = make_printer(db, power_watts=10000, wear=100000)
+    set_margin(100)
+    printer = printer_service.create_printer(
+        db,
+        PrinterCreate(
+            name="Max", power_watts=10000, spare_parts_cost=500_000_000, useful_life_hours=1
+        ),
+    )
     filaments = [make_filament(db, color=f"C{i}", price=2_000_000) for i in range(16)]
     supplies = [make_supply(db, name=f"S{i}", unit_cost=1_000_000) for i in range(10)]
+    labour = {"mode": "hourly", "rate": 1_000_000, "minutes": 20160}
     job = job_service.create_job(
         db,
         job_input(
@@ -199,11 +208,19 @@ def test_e9_every_bound_at_its_maximum(db, engine, monkeypatch):  # AC-PRC-24, A
             [(f, 5000) for f in filaments],
             [catalog(s, 100) for s in supplies],
             print_time_minutes=20160,
+            design=labour,
+            postprocess=labour,
         ),
     )
-    production, supplies_cost, total, *_, price_4x = costs_of(engine, job.id)
-    assert (production, supplies_cost, price_4x) == (227_200_000, 1_000_000_000, 1_908_800_000)
-    assert total == 1_227_200_000
+    production, supplies_cost, total, *_ = costs_of(engine, job.id)
+    assert (production, supplies_cost, total) == (
+        336_387_200_000, 1_000_000_000, 338_059_200_000
+    )
+    with Session(engine) as session:
+        stored = session.get(PrintJob, job.id)
+        assert stored.labour_cost == 672_000_000
+        assert stored.price_5x == 1_683_608_000_000
+        assert type(stored.price_5x) is int
 
 
 # --- Checks (§3.2) ------------------------------------------------------------------
@@ -339,14 +356,14 @@ def test_catalog_supply_changes_never_touch_the_job(db, engine, monkeypatch, e4)
 def change_catalog_e7(db, monkeypatch, printer, negro, iman) -> None:
     """AC-PRC-06's catalog changes and `Imán 10 mm` -> 200 (E7)."""
     printer_service.update_printer(
-        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, wear_cost_per_hour=200)
+        db, printer.id, PrinterUpdate(name="A1 mod", power_watts=300, spare_parts_cost=1000000, useful_life_hours=5000)
     )
     filament_service.update_filament(db, negro.id, FilamentUpdate(color="Gris", price_per_kg=30000))
     supply_service.update_supply(db, iman.id, SupplyUpdate(unit_cost=200))
     set_kwh(200)
 
 
-E7 = (1059, 900, 1959, 3018, 4077, 5136)
+E7 = (1059, 900, 1959, 3100, 4100, 5200)
 
 
 def test_e7_row_refresh(db, engine, monkeypatch, e4):  # AC-PRC-22, AC-DSH-69 (service)
@@ -517,7 +534,7 @@ def test_removing_every_supply_line(db, engine, e4):
     job_id, *_ = e4
     job_service.update_job(db, job_id, PrintJobUpdate(supplies=[]))
     assert supply_rows(engine, job_id) == []
-    assert costs_of(engine, job_id) == (659, 0, 659, 1318, 1977, 2636)
+    assert costs_of(engine, job_id) == (659, 0, 659, 1400, 2000, 2700)
 
 
 def test_failed_flush_rolls_back(db, engine, monkeypatch, e4):

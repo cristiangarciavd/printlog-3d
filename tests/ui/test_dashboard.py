@@ -33,7 +33,7 @@ def _catalogs(db, printer_active=True, filament_active=True) -> tuple[Printer, F
     printer = Printer(
         name="Bambu Lab A1",
         power_watts=150,
-        wear_cost_per_hour=100,
+        spare_parts_cost=500000, useful_life_hours=5000,
         is_active=printer_active,
         created_at=clock.now(),
     )
@@ -96,13 +96,16 @@ def _job(printer: Printer, filament: Filament, lines=None, **values) -> PrintJob
         "printed_at": BASE,
         "printer_name_snapshot": printer.name,
         "printer_power_watts_snapshot": 150,
-        "printer_wear_per_hour_snapshot": 100,
+        "printer_spare_parts_cost_snapshot": 500000,
+        "printer_useful_life_hours_snapshot": 5000,
         "kwh_cost_snapshot": 150,
+        "error_margin_percent_snapshot": 0,
         "production_cost": 500,
         "price_2x": None if failed else 1000,
         "price_3x": None if failed else 1500,
         "price_4x": None if failed else 2000,
         "supplies_cost": 0,
+        "labour_cost": 0,
         "created_at": clock.now(),
         "updated_at": clock.now(),
     }
@@ -346,7 +349,7 @@ async def test_row_formats(user: User, db, ana, settings):
             printed_at=datetime(2026, 3, 1, 2, 30, tzinfo=UTC),
             grams_used=Decimal("1500.0"),
             print_time_minutes=135,
-            price_2x=1318,
+            price_2x=1400,
             filament_label_snapshot="PETG Rojo Printalot",
             notes="nota privada",
         ),
@@ -354,7 +357,7 @@ async def test_row_formats(user: User, db, ana, settings):
 
     await _open(user)
     row = _row(user, job.id)
-    for text in ("28/02/2026", "1.500,0 g", "2 h 15 min", "$ 1.318", "PETG Rojo Printalot"):
+    for text in ("28/02/2026", "1.500,0 g", "2 h 15 min", "$ 1.400", "PETG Rojo Printalot"):
         assert text in row
     await user.should_not_see("nota privada")
 

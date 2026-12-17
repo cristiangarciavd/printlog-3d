@@ -41,7 +41,7 @@ RETRIES = 50
 
 def _printer(db, name="Bambu Lab A1", watts=150, wear=100, active=True) -> Printer:
     printer = Printer(
-        name=name, power_watts=watts, wear_cost_per_hour=wear, is_active=active, created_at=clock.now()
+        name=name, power_watts=watts, spare_parts_cost=wear * 5000, useful_life_hours=5000, is_active=active, created_at=clock.now()
     )
     db.add(printer)
     db.commit()
@@ -159,7 +159,7 @@ async def test_official_example_preview_and_save(user: User, db, ana):
     _fill(user)
     await user.should_see("= 27,2 g")
     await user.should_see("= 56 min")
-    assert _preview(user) == ["$ 659", "$ 1.318", "$ 1.977", "$ 2.636"]
+    assert _preview(user) == ["$ 659", "$ 1.400", "$ 2.000", "$ 2.700"]
     assert not _el(user, "job-preview-hint").visible
     _save(user)
     await _notified(user, messages.JOB_CREATED)
@@ -181,7 +181,7 @@ async def test_preview_and_save_use_the_kwh_variable(user: User, db, ana):
     _fill(user)
     await user.should_see("= 56 min")
     # 27.2 g x 20000 / 1000 + 150 W x 56 min x 300 / 60000 + 56 / 60 x 100 = 679.33
-    assert _preview(user) == ["$ 680", "$ 1.360", "$ 2.040", "$ 2.720"]
+    assert _preview(user) == ["$ 680", "$ 1.400", "$ 2.100", "$ 2.800"]
     _save(user)
     await _notified(user, messages.JOB_CREATED)
     (job,) = _jobs(db)
@@ -894,7 +894,7 @@ async def test_edit_modal_has_no_refresh_checkbox(user: User, db, ana):
     (dialog,) = user.find(marker="job-dialog").elements
     assert not any(isinstance(e, ui.checkbox) for e in dialog.descendants())
     assert not hasattr(messages, "JOB_REFRESH") and not hasattr(messages, "JOB_REFRESH_HINT")
-    assert _preview(user) == ["$ 659", "$ 1.318", "$ 1.977", "$ 2.636"]
+    assert _preview(user) == ["$ 659", "$ 1.400", "$ 2.000", "$ 2.700"]
     assert not _save_enabled(user)  # AC-JOB-50
 
 
@@ -985,12 +985,12 @@ async def test_e2_preview_equals_saved(user: User, db, ana):
     _set(user, "filament_id-1", glow.id)
     _type(user, "grams-1", "10,5")
     _type(user, "minutes", "56")
-    assert _preview(user) == ["$ 1.026", "$ 2.052", "$ 3.078", "$ 4.104"]
+    assert _preview(user) == ["$ 1.026", "$ 2.100", "$ 3.100", "$ 4.200"]
     _save(user)
     await _notified(user, messages.JOB_CREATED)
     (job,) = _jobs(db)
     assert (job.production_cost, job.price_2x, job.price_3x, job.price_4x) == (
-        1026, 2052, 3078, 4104
+        1026, 2100, 3100, 4200
     )
     assert [(line.filament_id, line.grams_used) for line in job.filament_lines] == [
         (negro.id, Decimal("27.2")), (glow.id, Decimal("10.5"))
@@ -1321,7 +1321,7 @@ async def test_e4_preview_equals_saved(user: User, db, ana):
     _supply_line(user, 1, job_modal.OTRO, "1", "Caja", "500")
     assert _el(user, "job-supply-total-0").text == "= $ 300"
     assert _el(user, "job-supply-total-1").text == "= $ 500"
-    assert _full_preview(user) == ["$ 659", "$ 800", "$ 1.459", "$ 2.118", "$ 2.777", "$ 3.436"]
+    assert _full_preview(user) == ["$ 659", "$ 800", "$ 1.459", "$ 2.200", "$ 2.800", "$ 3.500"]
     assert _hint(user) is None
     _save(user)
     await _notified(user, messages.JOB_CREATED)
@@ -1329,7 +1329,7 @@ async def test_e4_preview_equals_saved(user: User, db, ana):
     assert (
         job.production_cost, job.supplies_cost, job.total_cost, job.price_2x, job.price_3x,
         job.price_4x,
-    ) == (659, 800, 1459, 2118, 2777, 3436)
+    ) == (659, 800, 1459, 2200, 2800, 3500)
     assert _saved_supplies(db) == [(iman.id, 2, "Imán 10 mm", 150), (None, 1, "Caja", 500)]
 
 

@@ -143,7 +143,7 @@ async def test_e3_line_costs(user: User, db, ana):
             part_name="E3",
             print_time_minutes=1,
             printer_power_watts_snapshot=1,
-            printer_wear_per_hour_snapshot=0,
+            printer_spare_parts_cost_snapshot=0,
             kwh_cost_snapshot=0,
             production_cost=1,
             price_2x=2,

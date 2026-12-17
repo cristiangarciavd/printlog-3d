@@ -284,7 +284,7 @@ async def test_supplies_section_uses_the_generic_catalog():
 
 async def test_no_supplies_does_not_block_the_dashboard(user: User, db, ana):
     # AC-CAT-36: supplies are optional
-    db.add(Printer(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100, created_at=clock.now()))
+    db.add(Printer(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000, created_at=clock.now()))
     db.add(
         Filament(
             material="PLA", color="Negro", brand="Grilon3", price_per_kg=20000, created_at=clock.now()

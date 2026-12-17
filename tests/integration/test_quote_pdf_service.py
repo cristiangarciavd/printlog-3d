@@ -35,7 +35,7 @@ def fixed_clock(monkeypatch):
 
 def make_catalog(db, power_watts=150, wear=100, price=20000):
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=power_watts, wear_cost_per_hour=wear)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=power_watts, spare_parts_cost=wear * 5000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=price)
@@ -69,7 +69,7 @@ def official_job(db, monkeypatch) -> PrintJob:
     set_kwh(150)
     printer, filament = make_catalog(db)
     job = make_job(db, printer, filament)
-    assert (job.price_2x, job.price_3x, job.price_4x) == (1318, 1977, 2636)
+    assert (job.price_2x, job.price_3x, job.price_4x) == (1400, 2000, 2700)
     return job
 
 
@@ -133,12 +133,12 @@ def test_stored_tier_after_catalog_change(db, monkeypatch, official_job):  # AC-
     job = official_job
     filament_id = job.filament_lines[0].filament_id
     filament_service.update_filament(db, filament_id, FilamentUpdate(price_per_kg=90000))
-    printer_service.update_printer(db, job.printer_id, PrinterUpdate(wear_cost_per_hour=5000))
+    printer_service.update_printer(db, job.printer_id, PrinterUpdate(spare_parts_cost=25000000, useful_life_hours=5000))
     set_kwh(900)
     result = generate_quote_pdf(db, job.id, quote(discount_percent=10))
     lines = pdf_lines(result.content)
-    assert "Precio unitario $ 1.977" in lines
-    assert "Total $ 7.118" in lines
+    assert "Precio unitario $ 2.000" in lines
+    assert "Total $ 7.200" in lines
 
 
 def test_stored_tier_is_read_now(db, engine, official_job):
@@ -206,7 +206,7 @@ def test_multi_line_job_shows_the_material_types(db, monkeypatch):  # AC-QTE-33,
         {"filament_id": glow.id, "grams_used": 10.5},
     ]
     job = make_job(db, printer, filament, filaments=filaments)
-    assert job.price_3x == 3078
+    assert job.price_3x == 3100
     lines = pdf_lines(generate_quote_pdf(db, job.id, quote(discount_percent=0)).content)
     assert "Filamentos PLA" in lines
-    assert "Precio unitario $ 3.078" in lines
+    assert "Precio unitario $ 3.100" in lines

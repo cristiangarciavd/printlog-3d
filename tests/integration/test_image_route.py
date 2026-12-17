@@ -58,7 +58,7 @@ def png_bytes(color=(200, 10, 10)) -> bytes:
 
 def make_job(db, with_image=True):
     printer = printer_service.create_printer(
-        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, wear_cost_per_hour=100)
+        db, PrinterCreate(name="Bambu Lab A1", power_watts=150, spare_parts_cost=500000, useful_life_hours=5000)
     )
     filament = filament_service.create_filament(
         db, FilamentCreate(brand="Grilon3", material="PLA", color="Negro", price_per_kg=20000)

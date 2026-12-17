@@ -46,8 +46,8 @@ from printlog.ui.job_form import (
 
 TZ = "America/Argentina/Mendoza"
 VARIABLES = CostVariables(kwh_cost=150, error_margin_percent=0, labour_rate_per_hour=5000)
-BAMBU = PrinterOption(1, "Bambu Lab A1", 150, 100, True)
-PRUSA = PrinterOption(2, "Prusa MK4", 200, 50, True)
+BAMBU = PrinterOption(1, "Bambu Lab A1", 150, 500000, 5000, True)
+PRUSA = PrinterOption(2, "Prusa MK4", 200, 250000, 5000, True)
 PLA = FilamentOption(1, "PLA", "Negro", "Grilon3", 20000, True)
 PETG = FilamentOption(2, "PETG", "Rojo", "Printalot", 30000, True)
 GLOW = FilamentOption(3, "PLA", "Glow", "Grilon3", 35000, True)
@@ -95,8 +95,10 @@ def _loaded(grams_used=Decimal("27.2"), lines=None, **values) -> LoadedJob:
         printed_at=datetime(2026, 12, 5, 13, 0, tzinfo=UTC),
         printer_name_snapshot="Bambu Lab A1",
         printer_power_watts_snapshot=150,
-        printer_wear_per_hour_snapshot=100,
+        printer_spare_parts_cost_snapshot=500000,
+        printer_useful_life_hours_snapshot=5000,
         kwh_cost_snapshot=150,
+        error_margin_percent_snapshot=0,
         filament_lines=lines or (_line(grams=str(grams_used)),),
     )
     return LoadedJob(**(defaults | values))
@@ -114,8 +116,8 @@ def _preview(
 
 def test_inactive_current_printer_is_added_and_marked():
     # AC-JOB-30 / AC-CAT-18: job on inactive "Bambu" #1, active "Bambu" #2.
-    old = PrinterOption(1, "Bambu", 150, 100, False)
-    new = PrinterOption(2, "Bambu", 150, 100, True)
+    old = PrinterOption(1, "Bambu", 150, 500000, 5000, False)
+    new = PrinterOption(2, "Bambu", 150, 500000, 5000, True)
     options = selector_options([new], old)
     assert option_labels(options) == {2: "Bambu (#2)", 1: "Bambu (#1) (inactivo)"}
 
@@ -126,7 +128,7 @@ def test_active_current_item_is_not_duplicated():
 
 def test_duplicate_active_items_get_ids():
     # AC-CAT-08 (printers), AC-CAT-09 (filaments), compared with `sort_key()`
-    printers = [PrinterOption(3, "Ender", 1, 1, True), PrinterOption(4, "ender", 1, 1, True)]
+    printers = [PrinterOption(3, "Ender", 1, 5000, 5000, True), PrinterOption(4, "ender", 1, 5000, 5000, True)]
     assert option_labels(printers) == {3: "Ender (#3)", 4: "ender (#4)"}
     filaments = [PLA, FilamentOption(5, "PLA", "Negro", "Grilon3", 1, True), PETG]
     assert option_labels(filaments) == {
@@ -183,9 +185,9 @@ def test_preview_official_example():
         messages.PREVIEW_COST: "$ 659",
         messages.PREVIEW_SUPPLIES: "$ 0",
         messages.PREVIEW_TOTAL: "$ 659",
-        "2x": "$ 1.318",
-        "3x": "$ 1.977",
-        "4x": "$ 2.636",
+        "2x": "$ 1.400",
+        "3x": "$ 2.000",
+        "4x": "$ 2.700",
     }
 
 
@@ -248,11 +250,11 @@ def test_preview_refresh_uses_current_values():
     loaded = _loaded()
     kept = _preview(_form(), loaded, filaments=[pricier, PETG])
     assert [kept[k] for k in (messages.PREVIEW_COST, "2x", "3x", "4x")] == [
-        "$ 659", "$ 1.318", "$ 1.977", "$ 2.636"
+        "$ 659", "$ 1.400", "$ 2.000", "$ 2.700"
     ]
     current = _preview(_form(), None, filaments=[pricier, PETG])
     assert [current[k] for k in (messages.PREVIEW_COST, "2x", "3x", "4x")] == [
-        "$ 931", "$ 1.862", "$ 2.793", "$ 3.724"
+        "$ 931", "$ 1.900", "$ 2.800", "$ 3.800"
     ]
     # New grams with the current price: 30 g x 30 + 93,33 wear + 21 energy = 1.014,33
     regrams = _preview(_form(lines=_one(grams="30")), None, filaments=[pricier, PETG])
@@ -462,9 +464,9 @@ def test_preview_of_e2():
         messages.PREVIEW_COST: "$ 1.026",
         messages.PREVIEW_SUPPLIES: "$ 0",
         messages.PREVIEW_TOTAL: "$ 1.026",
-        "2x": "$ 2.052",
-        "3x": "$ 3.078",
-        "4x": "$ 4.104",
+        "2x": "$ 2.100",
+        "3x": "$ 3.100",
+        "4x": "$ 4.200",
     }
 
 
@@ -605,7 +607,7 @@ def _rows(texts: dict[str, str]) -> list[str]:
 def test_preview_of_e4():
     # AC-JOB-65: E1 + Imán 10 mm x 2 + Otro Caja x 1 at 500
     assert _rows(_preview(_form(supplies=E4_SUPPLIES))) == [
-        "$ 659", "$ 800", "$ 1.459", "$ 2.118", "$ 2.777", "$ 3.436"
+        "$ 659", "$ 800", "$ 1.459", "$ 2.200", "$ 2.800", "$ 3.500"
     ]
 
 

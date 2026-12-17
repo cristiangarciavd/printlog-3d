@@ -1,4 +1,5 @@
-"""Print job schemas (spec §3.1 `print_jobs`, `print_job_filaments`; AC-JOB-02 to 04, 12, 13, 22, 31, 32, 39, 51, 62)."""
+"""Print job schemas (spec §3.1 `print_jobs`, `print_job_filaments`, *Labour input*;
+AC-JOB-02 to 04, 12, 13, 22, 31, 32, 39, 51, 62, 72)."""
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -15,6 +16,7 @@ from printlog.schemas.print_job import (
     SUPPLY_QUANTITY_MAX,
     TEXT_MAX_LENGTH,
     FilamentLine,
+    LabourItem,
     PrintJobCreate,
     PrintJobUpdate,
     SupplyLine,
@@ -233,7 +235,8 @@ def test_update_all_optional():
 
 
 @pytest.mark.parametrize(
-    "field", [f for f in UPDATE_FIELDS if f not in ("notes", "failure_reason")]
+    "field",
+    [f for f in UPDATE_FIELDS if f not in ("notes", "failure_reason", "design", "postprocess")],
 )
 def test_update_null_is_missing(field):  # AC-JOB-32
     error = single_error(PrintJobUpdate, **{field: None})
@@ -332,3 +335,85 @@ def test_update_supplies_optional_and_null_rejected():  # AC-JOB-62
     assert "supplies" not in PrintJobUpdate().model_dump(exclude_unset=True)
     error = single_error(PrintJobUpdate, supplies=None)
     assert (error["type"], error["loc"]) == ("missing", ("supplies",))
+
+
+# --- Labour items (D30, §3.1 *Labour input*, AC-JOB-72) ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("item", "error_type", "loc"),
+    [
+        ({"mode": "fixed"}, "missing", ("design", "amount")),
+        ({"mode": "fixed", "amount": 3000, "rate": 5000}, "labour_field_not_allowed", ("design", "rate")),
+        ({"mode": "fixed", "amount": 3000, "minutes": 30}, "labour_field_not_allowed", ("design", "minutes")),
+        ({"mode": "hourly", "rate": 5000}, "missing", ("design", "minutes")),
+        ({"mode": "hourly", "minutes": 30}, "missing", ("design", "rate")),
+        (
+            {"mode": "hourly", "amount": 1, "rate": 1, "minutes": 1},
+            "labour_field_not_allowed",
+            ("design", "amount"),
+        ),
+        ({"mode": "x"}, "literal_error", ("design", "mode")),
+        ({"amount": 1}, "missing", ("design", "mode")),
+        ({"mode": "fixed", "amount": 10000001}, "less_than_equal", ("design", "amount")),
+        ({"mode": "fixed", "amount": -1}, "greater_than_equal", ("design", "amount")),
+        ({"mode": "fixed", "amount": "abc"}, "decimal_parsing", ("design", "amount")),
+        ({"mode": "hourly", "rate": 1000001, "minutes": 1}, "less_than_equal", ("design", "rate")),
+        ({"mode": "hourly", "rate": 1, "minutes": 0}, "greater_than_equal", ("design", "minutes")),
+        ({"mode": "hourly", "rate": 1, "minutes": 20161}, "less_than_equal", ("design", "minutes")),
+        ({"mode": "hourly", "rate": 1, "minutes": 1.5}, "int_type", ("design", "minutes")),
+        ({"mode": "hourly", "rate": 1, "minutes": 30.0}, "int_type", ("design", "minutes")),
+        ({"mode": "fixed", "amount": 1, "extra": 1}, "extra_forbidden", ("design", "extra")),
+    ],
+)
+def test_labour_item_rejected(item, error_type, loc):  # AC-JOB-72
+    for schema, data in ((PrintJobCreate, VALID), (PrintJobUpdate, {})):
+        error = single_error(schema, **data, design=item)
+        assert (error["type"], error["loc"]) == (error_type, loc)
+    postprocess = single_error(PrintJobUpdate, postprocess=item)
+    assert (postprocess["type"], postprocess["loc"]) == (error_type, ("postprocess", *loc[1:]))
+
+
+@pytest.mark.parametrize(
+    ("item", "dumped"),
+    [
+        ({"mode": "fixed", "amount": 3000}, {"mode": "fixed", "amount": 3000, "rate": None, "minutes": None}),
+        # An explicit `null` on a field the mode rejects counts as omitted.
+        (
+            {"mode": "fixed", "amount": 1, "rate": None},
+            {"mode": "fixed", "amount": 1, "rate": None, "minutes": None},
+        ),
+        (
+            {"mode": "hourly", "rate": 5000, "minutes": 30, "amount": None},
+            {"mode": "hourly", "amount": None, "rate": 5000, "minutes": 30},
+        ),
+        # Money is rounded up; the bounds are inclusive.
+        ({"mode": "fixed", "amount": 2999.1}, {"mode": "fixed", "amount": 3000, "rate": None, "minutes": None}),
+        ({"mode": "fixed", "amount": 10000000}, {"mode": "fixed", "amount": 10000000, "rate": None, "minutes": None}),
+        ({"mode": "fixed", "amount": 0}, {"mode": "fixed", "amount": 0, "rate": None, "minutes": None}),
+        (
+            {"mode": "hourly", "rate": 1000000, "minutes": 20160},
+            {"mode": "hourly", "amount": None, "rate": 1000000, "minutes": 20160},
+        ),
+        (
+            {"mode": "hourly", "rate": "0", "minutes": 1},
+            {"mode": "hourly", "amount": None, "rate": 0, "minutes": 1},
+        ),
+    ],
+)
+def test_labour_item_valid(item, dumped):  # AC-JOB-72
+    assert LabourItem(**item).model_dump() == dumped
+    job = PrintJobCreate(**VALID, design=item, postprocess=item)
+    assert job.design.model_dump() == dumped and job.postprocess.model_dump() == dumped
+
+
+def test_labour_defaults_to_no():  # D30: both items default to `None` (No)
+    job = PrintJobCreate(**VALID)
+    assert (job.design, job.postprocess) == (None, None)
+    assert PrintJobCreate(**VALID, design=None).design is None
+
+
+def test_update_labour_null_means_no_and_omitted_keeps():  # §3.1 *Labour input*
+    assert PrintJobUpdate(design=None).model_dump(exclude_unset=True) == {"design": None}
+    assert PrintJobUpdate(postprocess=None).model_dump(exclude_unset=True) == {"postprocess": None}
+    assert "design" not in PrintJobUpdate(part_name="x").model_dump(exclude_unset=True)
