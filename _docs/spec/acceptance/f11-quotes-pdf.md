@@ -4,8 +4,8 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 
 | ID | Task | Given | When | Then | Ref |
 | --- | --- | --- | --- | --- | --- |
-| AC-QTE-01 | M3.1, M4.1 | OK job from AC-PRC-01 | Quote `3x`, quantity `4`, discount `10` | Subtotal `8000`, total `7200`, discount `800`; PDF rows `Precio unitario $ 2.000`, `Subtotal $ 8.000`, `Descuento (10 %) −$ 800`, `Total $ 7.200` (bold) (D29 rounding) | §4.3, §4.4 |
-| AC-QTE-02 | M3.1, M4.1 | Same job | Discount `100` | Total `$ 0`, discount `8000`; generation succeeds | §4.3 |
+| AC-QTE-01 | M3.1, M4.1 | The official OK job (§4.3, AC-PRC-31: `price_3x 2300`) | Quote `3x`, quantity `4`, discount `10` | Subtotal `9200`, total `8280`, discount `920`; PDF rows `Precio unitario $ 2.300`, `Subtotal $ 9.200`, `Descuento (10 %) −$ 920`, `Total $ 8.280` (bold) (D29, D30) | §4.3, §4.4 |
+| AC-QTE-02 | M3.1, M4.1 | Same job | Discount `100` | Total `$ 0`, discount `9200`; generation succeeds | §4.3 |
 | AC-QTE-03 | M4.1 | Same job | Discount `0` (or omitted) | No `Descuento` row | §4.4 |
 | AC-QTE-04 | M4.1 | Quote schema | `quantity` `0`, `1001` / `1`, `1000` / `4.0`, `"4"`, `4.5` | rejected / valid / rejected | §4.4 |
 | AC-QTE-05 | M4.1 | Quote schema | `discount_percent` `12.5`, `10.0`, `"10"`, `101`, `-1` | All rejected | §4.4 |
@@ -26,13 +26,13 @@ Conventions and sources: [`../acceptance-cases.md`](../acceptance-cases.md).
 | AC-QTE-20 | M4.1 | `fit_image()` at 150 dpi, box 80×90 mm | 900×1950 px / 3000×2000 px / 300×200 px | ≈ 41.5×90 mm / 80×53.3 mm / 50.8×33.9 mm (not upscaled) | §4.4 |
 | AC-QTE-21 | M4.2 | Quote modal | Double-click download | One PDF generated (in-flight guard) | §5 |
 | AC-QTE-22 | M4.1 | Quote with `quantity = 1000` | Generate | `Cantidad` row shows `1.000` | §4.4 |
-| AC-QTE-23 | M4.2 | OK job from AC-PRC-01 | Open the quote modal | Client empty, quantity `1`, tier `3x`, discount `0`; live total `$ 2.000` | §5 |
+| AC-QTE-23 | M4.2 | The official OK job (AC-PRC-31) | Open the quote modal | Client empty, quantity `1`, tier `3x`, discount `0`; live total `$ 2.300` | §5 |
 | AC-QTE-24 | M4.2 | Quote modal | Quantity empty, discount `12,5`, or `custom` with an empty price | Live total shows `—`; with the discount `12,5` (or empty) the `Descuento` row shows `Descuento` with `—` | §5 |
 | AC-QTE-25 | M4.2 | OK job with `production_cost 0` and no supply line | Download a `2x` quote | `zero_unit_price` message as a notify (no field); no file downloaded | §1.1, §4.4 |
 | AC-QTE-26 | M4.2 | Quote modal, `custom`, price `1.500,5` | View live total, quantity 1 | Unit price rounded up to `1501`; live total `$ 1.501` | §3.1, §5 |
 | AC-QTE-27 *(r3)* | M4.2 | Quote modal open for an OK job | In another tab the job is (a) changed to `FAILED`, or (b) deleted; then **Descargar** | (a) `failed_job_quote` notify, no download; (b) *"Este elemento ya no existe. Se actualizó la lista."*, the modal closes and the list reloads; no download | §5 *Quote PDF*, §1.1 |
-| AC-QTE-28 *(r3)* | M4.2 | Quote modal open for the AC-PRC-01 job (`3x` = `2000`) | In another tab the job's grams are edited so `price_3x` becomes `2100`; then **Descargar** | The PDF uses the stored value at download time: `Precio unitario $ 2.100` | §5 *Quote PDF* |
-| AC-QTE-29 *(ui)* | M4.2 | OK job of §4.3 (`price_3x 2000`) | Open the quote modal; set quantity `4`, discount `10`; then discount `0` | Tier buttons `2x` `$ 1.400`, `3x` `$ 2.000`, `4x` `$ 2.700`, `5x` `$ 3.300`, `Otro precio`; preview rows `Cantidad 4`, `Precio unitario $ 2.000`, `Subtotal $ 8.000`, `Descuento (10 %) −$ 800`, `Total $ 7.200`; with discount `0` the `Descuento` row disappears | §4.3, §5 |
+| AC-QTE-28 *(r3)* | M4.2 | Quote modal open for the official job (AC-PRC-31, `3x` = `2300`) | In another tab the job's grams are edited so `price_3x` becomes `2400`; then **Descargar** | The PDF uses the stored value at download time: `Precio unitario $ 2.400` | §5 *Quote PDF* |
+| AC-QTE-29 *(ui)* | M4.2 | OK job of §4.3 (`price_3x 2300`) | Open the quote modal; set quantity `4`, discount `10`; then discount `0` | Tier buttons `2x` `$ 1.600`, `3x` `$ 2.300`, `4x` `$ 3.100`, `5x` `$ 3.800`, `Otro precio`; preview rows `Cantidad 4`, `Precio unitario $ 2.300`, `Subtotal $ 9.200`, `Descuento (10 %) −$ 920`, `Total $ 8.280`; with discount `0` the `Descuento` row disappears | §4.3, §5 |
 | AC-QTE-30 *(ui)* | M4.2 | OK job, quote modal | Choose **Otro precio**, type `1.500`, switch back to `3x`, **Descargar** | PDF with `price_3x` as unit price; no `unit_price_not_allowed` error; notify *"Presupuesto descargado."* | §5 *Quote PDF* |
 | AC-QTE-31 *(D27)* | #96 | E4's `OK` job (tiers `2200 / 2800 / 3500 / 4100`) | Quote `3x`, quantity `4`, discount `10` | `subtotal 11200`, `total 10080`, `discount_amount 1120`; PDF rows `Precio unitario $ 2.800`, `Subtotal $ 11.200`, `Descuento (10 %) −$ 1.120`, `Total $ 10.080` | §4.3 E4, §4.4 |
 | AC-QTE-32 *(D27)* | #96 | E8's job (`production_cost 0`, **Otro** `100`) | Quote `2x` | Succeeds with `Precio unitario $ 100` (no `zero_unit_price`) | §4.3 E8, §4.4 *Zero unit price* |

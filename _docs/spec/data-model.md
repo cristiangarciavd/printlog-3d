@@ -58,7 +58,7 @@
 * `printer_spare_parts_cost_snapshot`: `Integer` (not null; the printer's `R`, decision D30)
 * `printer_useful_life_hours_snapshot`: `Integer` (not null; the printer's `L`)
 * `kwh_cost_snapshot`: `Integer` (not null; the kWh price variable at capture time)
-* `error_margin_percent_snapshot`: `Integer` (not null, `0`–`100`; the error margin variable at capture time, decision D30; its own capture rule, §4.2)
+* `error_margin_percent_snapshot`: `Integer` (not null, `0`–`100`; the error margin variable at capture time, decision D30; part of the production group, §4.2)
 * `design_mode`, `postprocess_mode`: `String(10)` (nullable; `None` = **No**, `"fixed"` = **Monto fijo**, `"hourly"` = **Por hora**; decision D30)
 * `design_amount`, `postprocess_amount`: `Integer` (nullable, ARS, `0`–`10000000`; set only with `"fixed"`)
 * `design_rate`, `postprocess_rate`: `Integer` (nullable, ARS per hour, `0`–`1000000`; set only with `"hourly"`)
@@ -83,7 +83,7 @@
 
 *(Decision D30: a job has two optional labour items, **Diseño** (`design_*`) and **Posprocesado** (`postprocess_*`); their total is `labour_cost`, added after the tier multiplication like `supplies_cost`. They are job inputs, not snapshots: no recalculation changes them, §4.2.)*
 
-*(Decision: the printer snapshots (name, power, `R`, `L`), `kwh_cost_snapshot` and every filament line's snapshots form the **production group**: they are captured together and follow the same rules in §4.2; `error_margin_percent_snapshot` and each catalog supply line have their own snapshot rules (§4.2). Job lists and quote PDFs display `printer_name_snapshot` and the line snapshots, so editing a catalog item never rewrites the history of existing jobs; only the manual **Recalcular con precios actuales** does, §4.2, decisions D15 and D23.)*
+*(Decision: the printer snapshots (name, power, `R`, `L`), `kwh_cost_snapshot`, `error_margin_percent_snapshot` (D30) and every filament line's snapshots form the **production group**: they are captured together and follow the same rules in §4.2; each catalog supply line has its own snapshot rule (§4.2). Job lists and quote PDFs display `printer_name_snapshot` and the line snapshots, so editing a catalog item never rewrites the history of existing jobs; only the manual **Recalcular con precios actuales** does, §4.2, decisions D15 and D23.)*
 
 * **Labour input (decision D30):** `PrintJobCreate.design` and `.postprocess` default to `None`; in `PrintJobUpdate` each is optional, and an explicit `null` sets the item to **No** (its four columns `NULL`). `LabourItem = {mode: Literal["fixed", "hourly"], amount: Money <= 10000000 | None, rate: Money <= 1000000 | None, minutes: StrictInt 1-20160 | None}`. `"fixed"` requires `amount` (`missing`) and rejects `rate` and `minutes`; `"hourly"` requires `rate` and `minutes` and rejects `amount`; a rejected field gets the custom type `labour_field_not_allowed` on that field (the UI never sends one, like `otro_field_not_allowed`). As with `SupplyLine`, an explicit `null` on a field the mode rejects counts as omitted and is accepted. The checks are `field_validator`s after `mode`, as for `unit_price` (§4.4), so `loc` is `("design", "amount")`. `PrintJobUpdate` sends an item whole (a full replacement), never one field of it.
 

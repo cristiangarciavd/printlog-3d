@@ -18,7 +18,7 @@
     * The display-only per-line filament cost helper (§4.1) with E2 (`544`, `368`) and E3 (`1`, `1`); `filament_summary()` (§5) and the PDF `material_types()` (§4.4) with their examples.
     * Status transitions on the merged state (§4.2), including `failure_reason_required` with the same `type`/`loc` on create and on update.
     * Maximum-bounds test (E9: `price_5x` `1.683.608.000.000`, below `2^63 − 1`; the computed columns are `BigInteger`, §1.3).
-    * **Preview = saved:** parametrized over the snapshot paths of §4.2 (create; edit grams only; reorder lines; add or remove a filament line, change a line's filament, or change the printer; add a catalog supply line, change only a catalog line's quantity, add or edit an **Otro** line; set, change or remove a labour item; edit a job whose margin snapshot differs from the variable; edit with `refresh_snapshots=True`), the output of `compute_job_costs()` equals the values persisted by the job service, line snapshots included.
+    * **Preview = saved:** parametrized over the snapshot paths of §4.2 (create; edit grams only; reorder lines; add or remove a filament line, change a line's filament, or change the printer; add a catalog supply line, change only a catalog line's quantity, add or edit an **Otro** line; set, change or remove a labour item; edit a job whose margin snapshot differs from the variable, keeping and changing the printer; edit with `refresh_snapshots=True`), the output of `compute_job_costs()` equals the values persisted by the job service, line snapshots included.
     * The quote live total (`compute_quote()`) equals the total printed in the PDF.
   * **Validation, rounding & quotes (on the Pydantic schemas):**
     * Rounding-up rules and the order of checks (every §3.1 example, including float inputs `27.3` → `27.3`, `27.19` → `27.2`, `0.3` → `1` for money, and `5000.01` → error).
@@ -26,7 +26,7 @@
     * Unknown fields → `extra_forbidden`.
     * Non-numeric and non-finite values (`NaN`, `Infinity`, `"NaN"`, `"1e999999"`, `"abc"`) → `ValidationError` with the types of §3.1, never another exception.
     * Raw lower-bound errors use `greater_than_equal` / `greater_than` (not `value_error`).
-    * Quote input bounds and discount math (`10%` -> `$ 7.200` and `100%` -> `$ 0`); `selected_tier = "5x"` uses `price_5x`; `custom` without `unit_price` → `missing`; `unit_price` with `"3x"` → `unit_price_not_allowed`.
+    * Quote input bounds and discount math (official example: `10%` -> `$ 8.280` and `100%` -> `$ 0`); `selected_tier = "5x"` uses `price_5x`; `custom` without `unit_price` → `missing`; `unit_price` with `"3x"` → `unit_price_not_allowed`.
     * `printed_at`: naive value → `timezone_aware`; seconds truncated; `null` rejected.
     * Slug rules (`"Engranaje ñandú"`, `"🙂"` → `pieza`).
   * **Formatting & parsing:**
@@ -59,7 +59,7 @@
     * Save with each modal intent (`keep`, `replace`, `remove`); cancelling leaves the saved image untouched.
     * `signed_image_url()`: valid signature accepted; wrong `job_id`, wrong `v`, tampered `sig`, and expired `exp` rejected; `exp` is stable within the same UTC day.
   * **PDF:**
-    * `fpdf2` generation with an embedded image and the DejaVu font (PDF text extracted with `pypdf` and checked for the part name and `$ 7.200`).
+    * `fpdf2` generation with an embedded image and the DejaVu font (PDF text extracted with `pypdf` and checked for the part name and `$ 8.280`).
     * Maximum-length inputs with a portrait image produce exactly 1 page (§4.4).
     * Generation **without** an image (no failure, part name and total present).
     * Generation with a missing image file (warning logged, no failure).
