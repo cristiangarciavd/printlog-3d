@@ -13,9 +13,12 @@ of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
 
 - **Access:** single-role login; users created from the CLI, on first run,
   or with **Crear usuario** on the login page (`ALLOW_SIGNUP`)
-- **Catalogs:** printers and filaments, with deactivate and reactivate
-- **Print jobs:** grams, minutes, status, optional image, cost snapshot and
-  `2x / 3x / 4x` suggested prices
+- **Catalogs and variables:** printers (spare parts and useful life, so wear
+  is derived), filaments and supplies, with deactivate and reactivate; the
+  **Catálogos y variables** page also holds the kWh price, the error margin
+  and the labour rate
+- **Print jobs:** grams, minutes, status, optional image, labour (design and
+  post-processing), cost snapshot and `2x / 3x / 4x / 5x` suggested prices
 - **Quote PDF:** one page in Spanish (es-AR), with tier, quantity and discount
 
 Architecture in one line: browser ↔ NiceGUI websocket ↔ `services/` ↔
@@ -97,7 +100,11 @@ them (multi-filament jobs and job supplies, decisions D26 and D27) are
 one-way: the copy is the only way back to the old version. Migration `0002`
 (filament lines per job) is one-way, `0003` (the supplies catalog) can be
 reversed, and `0004` (supply lines per job, `supplies_cost` and `total_cost`)
-is one-way too.
+is one-way too. `0005` (the cost variables table) can be reversed; `0006`
+(printer spare parts and useful life) and `0007` (job cost snapshots, labour
+and the `5x` tier) are one-way (decisions D29 and D30). `DEFAULT_KWH_COST`
+only seeds the kWh variable on the first start; after that the price is
+edited on **Catálogos y variables**.
 
 ## Status
 
@@ -111,7 +118,10 @@ is one-way too.
   the supplies catalog (D27); supplies on jobs (the job modal **Insumos**
   section, the list **Insumos** column and dialog, and the job's `Costo total`)
   and the quote extras (D28: notes, selected supplies and the **Filamentos**
-  row in the PDF) are merged too; what remains is the M4 closeout (#63)
+  row in the PDF) are merged too; the new cost model (D29 and D30: printer spare parts and useful life, the
+  error margin, labour, the `5x` tier and the **Variables** section on
+  **Catálogos y variables**) is merged as well; what remains is the M4
+  closeout (#63)
 - Work is tracked on the
   [project board](https://github.com/users/cristiangarciavd/projects/1)
 - MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));

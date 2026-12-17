@@ -31,8 +31,10 @@ from printlog.ui.job_form import (
     FilamentOption,
     LoadedJob,
     PrinterOption,
+    LineForm,
     SupplyOption,
     form_from_job,
+    new_form,
     preview_costs,
 )
 from tests.helpers import current_variables, set_kwh, set_margin
@@ -381,3 +383,33 @@ def test_labour_state_matches_the_stored_columns(db, catalog):
     assert loaded.labour("design") == LabourState("fixed", amount=3000)
     assert loaded.labour("postprocess") == LabourState("hourly", rate=5000, minutes=30)
 
+
+
+def test_saved_variables_reach_a_new_job_but_not_an_existing_one(db, engine, catalog):
+    """kWh and margin variables feed new jobs (preview = saved); an existing job keeps its snapshots until recalculated."""
+    printer, filament, _ = catalog
+    set_margin(15)
+    old = job_service.create_job(db, job_input(printer, filament))
+    before = stored(engine, old.id)
+    assert pick(before, COSTS) == (758, 0, 0, 758, 1600, 2300, 3100, 3800)
+
+    set_kwh(300)
+    set_margin(20)
+    form = new_form([printer], [filament], NOW, TZ).with_values(
+        part_name="Nueva", lines=(LineForm(filament.id, "27,19"),), minutes="56"
+    )
+    costs = preview_costs(
+        form, None, [PrinterOption.from_model(printer)], [FilamentOption.from_model(filament)],
+        current_variables(),
+    )
+    new = job_service.create_job(db, job_input(printer, filament, part_name="Nueva"))
+    row = assert_preview_equals_saved(engine, new.id, costs)
+    assert row["kwh_cost_snapshot"] == 300
+    assert row["error_margin_percent_snapshot"] == 20
+    assert row["production_cost"] > before["production_cost"]
+
+    assert stored(engine, old.id) == before
+    assert job_service.recalculate_jobs(db) == 1  # only the old job changes
+    again = stored(engine, old.id)
+    assert (again["kwh_cost_snapshot"], again["error_margin_percent_snapshot"]) == (300, 20)
+    assert pick(again, COSTS) == pick(row, COSTS)
