@@ -12,7 +12,7 @@ Configured via `pydantic-settings` (`.env` / environment variables):
 * `PORT` (default `8080`; `1`–`65535`, validated whenever settings load)
 * `SESSION_EXPIRE_MINUTES` (default `1440`; `1`–`43200`, validated whenever settings load)
 * `UPLOAD_DIR` (default `data/uploads`, resolved against `PRINTLOG_HOME`)
-* `DEFAULT_KWH_COST` (default `150`; integer ARS, decimals rounded up; `0`–`10000`, validated whenever settings load)
+* `DEFAULT_KWH_COST` (default `150`; integer ARS, decimals rounded up; `0`–`10000`, validated whenever settings load). Since decision D30 it only **seeds** the kWh variable on the first run (§3.1 `cost_variables`); after that the price is edited on `/catalogs` and this setting is not read. `.env.example` says so.
 * `BUSINESS_NAME` (default `"3D Print Studio"`; trimmed, `1`–`100` characters, validated whenever settings load; included at its maximum length in the single-page PDF test, §4.4)
 * `TIMEZONE` (default `"America/Argentina/Mendoza"`; validated whenever settings load)
 * `ALLOW_SIGNUP` (default `true`; pydantic bool: `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, case-insensitive; validated whenever settings load). Shows **Crear usuario** on `/login` and enables `/signup` (decision D25, §1.1 *Self-registration*). `.env.example` warns that with `HOST=0.0.0.0` anyone on the network could create a user, so it must be set to `false` before exposing the app (D7).
@@ -21,8 +21,8 @@ Configured via `pydantic-settings` (`.env` / environment variables):
 `.env.example` documents how to generate secrets: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 **Notes on Cost & Timezone Config:**
-* Printer wear per hour (`wear_cost_per_hour`) belongs exclusively to each `Printer` record (not `.env`).
-* Electricity tariff (`kwh_cost`) comes from `.env` in MVP (moving to a UI-editable `settings` table is planned for *After the MVP*).
+* Printer wear per hour is derived from each `Printer` record's spare-parts price and useful life (`R / L`, decision D30; not `.env`).
+* The electricity tariff (`kwh_cost`), the error margin and the default labour rate are the **variables** of the `cost_variables` table, edited on `/catalogs` (decision D30; this replaces the old plan of a `settings` table after the MVP).
 * All timestamps are persisted in **UTC** (`DateTime(timezone=True)`), generated in the application via `clock.now()` (not `server_default`), and converted to `TIMEZONE` (`America/Argentina/Mendoza`) when rendered in UI or PDF. A timestamp **read from the database** without timezone information is interpreted as UTC (§1.3 `UTCDateTime`). Visible dates use `dd/mm/aaaa` in `TIMEZONE` (decision D22). Dates entered in the UI (`printed_at`) are interpreted as 00:00 local in `TIMEZONE` and converted to UTC. The schemas require an aware `printed_at` (Pydantic `AwareDatetime`); a naive value is a validation error (type `timezone_aware`). The UI always builds an aware value. `printed_at` is truncated to whole minutes (seconds and microseconds dropped) on input (in the schema), before the future-date check. `tzdata` is a runtime dependency so `zoneinfo` works on Windows.
 
 ### 1.3. SQLite ↔ PostgreSQL Portability Rules
@@ -31,8 +31,8 @@ Configured via `pydantic-settings` (`.env` / environment variables):
   * On bind: a naive datetime raises `ValueError` (a programming error); an aware one is converted to UTC.
   * On result: a naive value gets `tzinfo=UTC`; an aware one is converted to UTC.
   * A unit test asserts that a value round-trips through SQLite as an aware UTC datetime and that `printed_at > clock.now()` does not raise.
-* **Money is stored as whole ARS in `Integer` columns** (avoids SQLite's lack of native `DECIMAL` and its `Numeric` warnings). Intermediate monetary math uses `decimal.Decimal` inside `services/` (never `float`). Tests assert monetary values as integers.
-* **Integer range:** `Integer` is 32-bit in PostgreSQL (max `2147483647`). The input bounds in §1.2 and §3.1 guarantee that the largest **stored** value fits: `price_4x` with every input at its maximum (16 filament lines and 10 supply lines, decisions D26, D27) is `4 · 227.200.000 + 1.000.000.000 = 1.908.800.000` (§4.3 E9); a unit test asserts this. Quote values (`unit_price`, `subtotal`, `total`) are never persisted, so they are plain Python integers and are not bound by this limit.
+* **Money is stored as whole ARS in `Integer` columns** (`BigInteger` for the computed job columns, below) (avoids SQLite's lack of native `DECIMAL` and its `Numeric` warnings). Intermediate monetary math uses `decimal.Decimal` inside `services/` (never `float`). Tests assert monetary values as integers.
+* **Integer range:** `Integer` is 32-bit in PostgreSQL (max `2147483647`). Every input and snapshot column fits it by its §1.2 / §3.1 bound (the largest is `spare_parts_cost`, `500.000.000`). The **computed** job columns (`production_cost`, `supplies_cost`, `labour_cost`, `total_cost`, `price_2x`-`price_5x`) are `BigInteger` (64-bit; decisions D29, D30): with every input at its maximum `price_5x` is `1.683.608.000.000` (§4.3 E9), which no longer fits 32 bits; a unit test asserts E9 and that it is below `2^63 − 1`. SQLite stores both types the same way. Quote values (`unit_price`, `subtotal`, `total`) are never persisted, so they are plain Python integers and are not bound by this limit.
 * `grams_used` (on `print_job_filaments`, decision D26) is the only `Numeric` column. SQLAlchemy's "SQLite does not support Decimal natively" warning is filtered by exact message in `pyproject.toml` (`filterwarnings`), and a test asserts that `27.2` round-trips as `Decimal("27.2")`.
 * SQLite enforces foreign keys via a connection event listener (`PRAGMA foreign_keys=ON`), matching PostgreSQL behavior. Exception: `migrate()` turns them off on its own connection while it upgrades, then runs `PRAGMA foreign_key_check` (§3.1 *Foreign keys during migrations*).
 * Alembic `env.py` uses `render_as_batch=True` so future migrations work on SQLite.

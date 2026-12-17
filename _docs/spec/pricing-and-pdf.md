@@ -131,7 +131,7 @@
 | E16 | E15's `OK` job; catalog unchanged; variables kWh `150` and margin `15 %` | Edit only `part_name`: no cost change. Edit to another printer with the same values: the production group is recaptured, the margin stays `0`, `production_cost 659`. Refresh (row or bulk): margin snapshot `15`, `production_cost 758`, `total_cost 1558`; raw `2316 / 3074 / 3832 / 4590` -> tiers `2400 / 3100 / 3900 / 4600` |
 
 ### 4.4. Quote PDF & Custom Currency Formatting
-* **Currency & Locale Independence:** Currency is `ARS` with no VAT in MVP. Format currency with a dedicated pure-Python formatter (no OS locale dependency): whole numbers, thousands separated by `.`, no decimals, prefixed with `"$ "` (e.g., `7118` -> `"$ 7.118"`).
+* **Currency & Locale Independence:** Currency is `ARS` with no VAT in MVP. Format currency with a dedicated pure-Python formatter (no OS locale dependency): whole numbers, thousands separated by `.`, no decimals, prefixed with `"$ "` (e.g., `7200` -> `"$ 7.200"`, `1683608000000` -> `"$ 1.683.608.000.000"`).
 * **`QuoteRequest` schema (built by the quote modal; shown as JSON for readability):**
   ```json
   {
@@ -146,8 +146,8 @@
   ```
   * `client_name`: optional; trimmed; max `100` characters; `""` is treated as `null`.
   * `quantity`: strict integer (`StrictInt`) from `1` to `1000`, inclusive. `4.5`, `4.0`, and `"4"` all return `422`.
-  * `selected_tier`: one of `"2x"`, `"3x"`, `"4x"`, `"custom"`.
-  * `unit_price`: required when `selected_tier == "custom"`, and must be omitted or `null` otherwise (a value with `"2x"`/`"3x"`/`"4x"` returns `422`, type `unit_price_not_allowed`, on field `unit_price`); `> 0` and `<= 300000000`; decimals rounded up to a whole number (order of checks per §3.1).
+  * `selected_tier`: one of `"2x"`, `"3x"`, `"4x"`, `"5x"` (decision D29), `"custom"`.
+  * `unit_price`: required when `selected_tier == "custom"`, and must be omitted or `null` otherwise (a value with `"2x"`/`"3x"`/`"4x"`/`"5x"` returns `422`, type `unit_price_not_allowed`, on field `unit_price`); `> 0` and `<= 300000000`; decimals rounded up to a whole number (order of checks per §3.1). *(D29 / D30 check: the cap stays `300.000.000`. It bounds only a typed custom price; a tier quote uses the stored tier, which can be far higher (E9: `price_5x` up to `1.683.608.000.000`), as it already could since D27 (`1.908.800.000`). Quote values are plain Python integers, never stored, so `quantity 1000` times the largest tier needs no bound.)*
   * `discount_percent`: optional (default `0`); strict integer (`StrictInt`) from `0` to `100`, inclusive; `12.5`, `10.0`, and `"10"` return `422`. `100` is allowed and produces `$ 0`.
   * `unit_price` missing (or `null`) when `selected_tier == "custom"` returns `422` (Pydantic `missing` on field `unit_price`).
   * `notes` (decision D28): optional; trimmed; max `2000` characters (`string_too_long`); `""` or whitespace only is treated as `null`. *(Bounds proposed in #91, owner review.)*
@@ -157,7 +157,7 @@
 * **Quote output:** the PDF service returns the PDF bytes and the filename `cotizacion-{job_id}-{slug}-{AAAAMMDD}.pdf`, where the date is the generation date in `TIMEZONE`.
 * **Slug rules:** Unicode NFKD normalization → drop non-ASCII characters → lowercase → replace each run of `[^a-z0-9]+` with `-` → strip leading/trailing `-` → truncate to 40 characters (and strip a trailing `-` again). If the result is empty, the slug is `"pieza"`. Examples: `"Engranaje ñandú"` → `engranaje-nandu`; `"🙂"` → `pieza`.
 * **Tier Authority:** When generating a quote:
-  * If `selected_tier` is `"2x"`, `"3x"`, or `"4x"`, the server uses the job's stored `price_2x`, `price_3x`, or `price_4x` (a client-supplied `unit_price` is rejected, see above).
+  * If `selected_tier` is `"2x"`, `"3x"`, `"4x"` or `"5x"`, the server uses the job's stored `price_2x`, `price_3x`, `price_4x` or `price_5x` (a client-supplied `unit_price` is rejected, see above).
   * Only when `selected_tier == "custom"` does the server use the supplied `unit_price`.
 * **PDF Layout & Contents:** A4 portrait, DejaVu Sans font.
   * Top: `BUSINESS_NAME` header, then the title **"Presupuesto"**, then `Fecha: dd/mm/aaaa` (the date the quote is generated, `clock.now()` in `TIMEZONE`, never the job's `printed_at`; decision D28) and `Cliente: <client_name>` (only if present).
@@ -169,10 +169,10 @@
     | `Pieza` | part name |
     | `Filamentos` | the distinct material types of the job's filament lines (decision D28), e.g. `PLA` or `PLA, PETG` |
     | `Cantidad` | `4` (es-AR integer with `.` thousands: `1000` → `1.000`) |
-    | `Precio unitario` | `$ 1.977` |
-    | `Subtotal` | `$ 7.908` |
-    | `Descuento (10 %)` | `−$ 790` (row present only if `discount_percent > 0`) |
-    | `Total` | `$ 7.118` (bold) |
+    | `Precio unitario` | `$ 2.000` |
+    | `Subtotal` | `$ 8.000` |
+    | `Descuento (10 %)` | `−$ 800` (row present only if `discount_percent > 0`) |
+    | `Total` | `$ 7.200` (bold) |
 
     Text cells wrap onto several lines (`fpdf2` `table()` or `multi_cell`); text is never truncated.
   * **`Filamentos` row (decision D28):** the `filament_material_snapshot` of every line in `position` order, without repeats, joined with `", "`; no colours or brands, also for a one-line job. Two materials are the same when they are equal under `sort_key()` (§5 *Catalog ordering*), and the first line's text is shown (proposed in #91, owner review). Pure helper `material_types(lines) -> str` in `services/`, unit-tested with: one line `PLA` -> `PLA`; `PLA` Blanco + `PLA` Negro -> `PLA`; `PLA` + `PETG` -> `PLA, PETG`; `PLA`, `PLA Silk`, `PLA Glow`, `PETG` -> `PLA, PLA Silk, PLA Glow, PETG`; `PLA` + `pla` -> `PLA`.
