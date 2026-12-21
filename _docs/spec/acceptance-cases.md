@@ -34,7 +34,7 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F4 | Catalogs and variables: printers, filaments, supplies & variables | [`acceptance/f04-catalogs.md`](acceptance/f04-catalogs.md) | `AC-CAT-01` to `AC-CAT-52` (52; 05 superseded by D30) |
 | F5 | Pricing & snapshots | [`acceptance/f05-pricing-snapshots.md`](acceptance/f05-pricing-snapshots.md) | `AC-PRC-01` to `AC-PRC-39` (39) |
 | F6 | Print jobs: create, edit, delete | [`acceptance/f06-print-jobs.md`](acceptance/f06-print-jobs.md) | `AC-JOB-01` to `AC-JOB-78` (78; 45 to 49 superseded by D23) |
-| F7 | Dashboard list | [`acceptance/f07-dashboard-list.md`](acceptance/f07-dashboard-list.md) | `AC-DSH-01` to `AC-DSH-88` (88; 02, 03 and 14 superseded by D31) |
+| F7 | Dashboard list | [`acceptance/f07-dashboard-list.md`](acceptance/f07-dashboard-list.md) | `AC-DSH-01` to `AC-DSH-94` (94; 02, 03 and 14 superseded by D31) |
 | F8 | Images | [`acceptance/f08-images.md`](acceptance/f08-images.md) | `AC-IMG-01` to `AC-IMG-18` (18) |
 | F9 | Signed image route | [`acceptance/f09-image-route.md`](acceptance/f09-image-route.md) | `AC-RTE-01` to `AC-RTE-14` (14) |
 | F10 | es-AR number and date input | [`acceptance/f10-number-date-input.md`](acceptance/f10-number-date-input.md) | `AC-PRS-01` to `AC-PRS-10` (10) |

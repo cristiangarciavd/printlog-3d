@@ -37,7 +37,7 @@
     * `schemas/print_job.py`: `PrintJobCreate` and `PrintJobUpdate` (`extra="forbid"`, the `null` rule of §3.1, aware `printed_at` truncated to minutes).
     * Jobs:
       * Creates and partially updates jobs (status transitions on the merged state; an empty update is a no-op; the `null` rule of §3.1) and deletes jobs + disk images, through a single create/update call that also applies the modal's image intent.
-      * `list_jobs(db, status, limit=200)` and `count_jobs(db, status)`, ordered `printed_at DESC, id DESC`.
+      * `list_jobs(db, status, limit=200)` and `count_jobs(db, status)` *(superseded by D31: `list_jobs(db, filters, sort, page, page_size)`, §5)*, ordered `printed_at DESC, id DESC`.
       * Rejects a future `printed_at`, requires an aware value, and truncates it to minutes.
     * Validation: inactive catalog references raise `DomainError` per §3.2 (printer checked first); `failure_reason` is trimmed and whitespace-only values are rejected on `FAILED` by `validate_job_state()` (same `type`/`loc` on create and update); unknown fields → `extra_forbidden`.
   * *Tests:* the job integration tests of §7; the no-customer-data log test (job-save case).
