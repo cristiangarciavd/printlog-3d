@@ -201,7 +201,7 @@ async def test_second_click_opens_no_second_confirmation(user: User, db, ana, mo
     real = job_service.count_jobs
 
     def counting(db, filters=None):
-        reads.append(filters)
+        reads.append(filters.status)
         return real(db, filters)
 
     monkeypatch.setattr(dashboard.job_service, "count_jobs", counting)
