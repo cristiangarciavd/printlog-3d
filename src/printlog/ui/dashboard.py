@@ -91,7 +91,7 @@ from printlog.services.errors import NotFoundError
 from printlog.services.pricing import filament_line_cost, filament_summary
 from printlog.ui import column_prefs, layout, messages
 from printlog.ui.auth_guard import parse_session, require_user
-from printlog.ui.catalogs import CATALOGS_PATH
+from printlog.ui.catalogs import go_to_catalogs_url
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_modal import JobModal
 from printlog.ui.quote_modal import QuoteModal
@@ -676,7 +676,7 @@ class Dashboard:
                 with ui.row().classes("items-center gap-4").mark("state-message"):
                     ui.label(messages.NO_ACTIVE_CATALOG)
                     ui.button(
-                        messages.GO_TO_CATALOGS, on_click=lambda: ui.navigate.to(CATALOGS_PATH)
+                        messages.GO_TO_CATALOGS, on_click=lambda: ui.navigate.to(go_to_catalogs_url())
                     ).props("outline").mark("go-to-catalogs")
             elif not jobs:
                 with ui.column().classes("items-start gap-2").mark("state-message"):

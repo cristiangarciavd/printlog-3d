@@ -23,6 +23,15 @@ The printer modal (D30) has `Precio de repuestos ($)` and `Vida útil (h)`
 (opening text `5.000` on create, so that text alone is not a change) and the
 line *"Desgaste: $ n por hora."* (`ceil(R / L)`) while both are valid; the
 printers table shows `Repuestos`, `Vida útil` and the display-only `Desgaste`.
+
+Tabs, paging and filters (D31): the page has three tabs (`variables`: the
+Variables section and printers; `filaments`; `supplies`), opened from
+`?tab=`, else the user's stored tab, else the first; the URL is then replaced
+by `/catalogs`. Each table shows one page (printers 5, filaments 15, supplies
+15) of the rows the page loaded, filtered in Python
+(`services/catalog_list.py`); the filters and the tab are stored per user
+(`ui/catalogs_prefs.py`), the pages are not. Filters, pages and tabs never
+read the database.
 """
 
 import logging
@@ -31,6 +40,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from nicegui import app as nicegui_app
 from nicegui import run, ui
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
@@ -45,13 +55,15 @@ from printlog.schemas.printer import (
     UsefulLifeHours,
 )
 from printlog.schemas.supply import SupplyCreate, SupplyUpdate
+from printlog.services import catalog_list
 from printlog.services import filament as filament_service
 from printlog.services import printer as printer_service
 from printlog.services import supply as supply_service
 from printlog.services.errors import NotFoundError
 from printlog.services.pricing import wear_per_hour_display
-from printlog.ui import layout, messages
-from printlog.ui.auth_guard import require_user
+from printlog.ui import catalogs_prefs, layout, messages
+from printlog.ui.auth_guard import parse_session, require_user
+from printlog.ui.catalogs_prefs import MATERIAL_KEY, STATUS, TEXT as FILTER_TEXT
 from printlog.ui.dialogs import guard_unsaved_changes, texts_changed
 from printlog.ui.formatting import format_ars, format_int
 from printlog.ui.inflight import InFlightGuard
@@ -123,6 +135,22 @@ class Catalog:
     reactivate: Callable[[Session, int], Any]
     # The line below the inputs, from the texts (`""`: hidden); printers only (D30).
     hint: Callable[[Mapping[str, str]], str] | None = None
+    # Paging and filters (D31): the plural key of the prefs and filter markers.
+    table: str = ""
+    page_size: int = 15
+    search_label: str = ""
+    search_hint: str | None = None
+    no_results: str = ""
+    status_options: Mapping[str, str] | None = None
+    material_filter: bool = False
+
+    def filter_rows(self, rows: Sequence[dict[str, Any]], filters: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The rows the table's filters keep, in the service order."""
+        if self.material_filter:
+            return catalog_list.filter_filaments(
+                rows, filters[FILTER_TEXT], filters[STATUS], filters.get(MATERIAL_KEY)
+            )
+        return catalog_list.filter_by_name(rows, filters[FILTER_TEXT], filters[STATUS])
 
     def load_rows(self) -> list[dict[str, Any]]:
         """Plain values of every item, in the service order (no re-sort)."""
@@ -174,6 +202,15 @@ PRINTERS = Catalog(
     deactivate=printer_service.deactivate_printer,
     reactivate=printer_service.reactivate_printer,
     hint=lambda texts: wear_hint(texts.get("spare_parts_cost", ""), texts.get("useful_life_hours", "")),
+    table="printers",
+    page_size=5,
+    search_label=messages.SEARCH_PRINTER,
+    no_results=messages.NO_MATCHING_PRINTERS,
+    status_options={
+        catalog_list.ALL: messages.STATUS_ALL_F,
+        catalog_list.ACTIVE: messages.STATUS_ACTIVE_F,
+        catalog_list.INACTIVE: messages.STATUS_INACTIVE_F,
+    },
 )
 
 FILAMENTS = Catalog(
@@ -205,6 +242,16 @@ FILAMENTS = Catalog(
     update=filament_service.update_filament,
     deactivate=filament_service.deactivate_filament,
     reactivate=filament_service.reactivate_filament,
+    table="filaments",
+    search_label=messages.SEARCH_FILAMENT,
+    search_hint=messages.SEARCH_FILAMENT_HINT,
+    no_results=messages.NO_MATCHING_FILAMENTS,
+    status_options={
+        catalog_list.ALL: messages.STATUS_ALL_M,
+        catalog_list.ACTIVE: messages.STATUS_ACTIVE_M,
+        catalog_list.INACTIVE: messages.STATUS_INACTIVE_M,
+    },
+    material_filter=True,
 )
 
 SUPPLIES = Catalog(
@@ -232,9 +279,26 @@ SUPPLIES = Catalog(
     update=supply_service.update_supply,
     deactivate=supply_service.deactivate_supply,
     reactivate=supply_service.reactivate_supply,
+    table="supplies",
+    search_label=messages.SEARCH_SUPPLY,
+    no_results=messages.NO_MATCHING_SUPPLIES,
+    status_options={
+        catalog_list.ALL: messages.STATUS_ALL_M,
+        catalog_list.ACTIVE: messages.STATUS_ACTIVE_M,
+        catalog_list.INACTIVE: messages.STATUS_INACTIVE_M,
+    },
 )
 
 CATALOGS = (PRINTERS, FILAMENTS, SUPPLIES)
+
+# Tab key -> label, in order (D31); keys as in `catalogs_prefs.TABS`.
+TABS = {
+    "variables": messages.TAB_VARIABLES,
+    "filaments": messages.TAB_FILAMENTS,
+    "supplies": messages.TAB_SUPPLIES,
+}
+ALL_MATERIALS = ""
+"""The `Material` select's `Todos` option (stored as `material_key: None`)."""
 
 
 # --- Form logic (pure) ---
@@ -345,12 +409,13 @@ def build_payload(
 # --- Workers (run in `run.io_bound`; return plain values) ---
 
 
-def _save_item(catalog: Catalog, item_id: int | None, payload: BaseModel) -> None:
+def _save_item(catalog: Catalog, item_id: int | None, payload: BaseModel) -> int:
+    """Create or update; the saved item's id."""
     with db_session() as db:
         if item_id is None:
-            catalog.create(db, payload)
-        else:
-            catalog.update(db, item_id, payload)
+            return catalog.create(db, payload).id
+        catalog.update(db, item_id, payload)
+        return item_id
 
 
 def _set_active(catalog: Catalog, item_id: int, active: bool) -> None:
@@ -362,23 +427,185 @@ def _set_active(catalog: Catalog, item_id: int, active: bool) -> None:
 
 
 class CatalogSection:
-    """One catalog's title, **Nuevo** button, table and modal."""
+    """One catalog's title, **Nuevo** button, filters, table, pager and modal."""
 
-    def __init__(self, catalog: Catalog) -> None:
+    def __init__(self, catalog: Catalog, user_id: int | None = None) -> None:
         self.catalog = catalog
+        self.user_id = user_id
         self.editing: dict[str, Any] | None = None
         self.opened_texts: dict[str, str] = {}
         self.inputs: dict[str, ui.input] = {}
         self.helpers: dict[str, ui.label] = {}
+        self.filters = (
+            catalogs_prefs.default_filters(catalog.table)
+            if user_id is None
+            else catalogs_prefs.load_filters(user_id, catalog.table)
+        )
+        self.page = 1
+        self.rows: list[dict[str, Any]] = []
+        self._syncing = False  # set while the code (not the user) changes a filter or the pager
         self._build()
 
     def _build(self) -> None:
         catalog = self.catalog
         ui.label(catalog.title).classes("text-h6")
-        ui.button(catalog.new_button, on_click=self.open_create).mark(f"{catalog.key}-new")
+        with ui.row().classes("w-full items-center gap-4"):
+            ui.button(catalog.new_button, on_click=self.open_create).mark(f"{catalog.key}-new")
+            self._build_filters()
         self.table = ui.element("div").classes("w-full overflow-x-auto").mark(f"{catalog.key}-table")
+        with ui.row().classes("items-center gap-4") as self.pager_row:
+            self.range_label = ui.label().mark(f"{catalog.table}-range")
+            self.pagination = (
+                ui.pagination(1, 1, direction_links=True, on_change=self._on_page)
+                .props("max-pages=7 boundary-numbers")
+                .mark(f"{catalog.table}-pager")
+            )
         self._build_dialog()
-        self.render_rows(catalog.load_rows())
+        self.set_rows(catalog.load_rows())
+
+    def _build_filters(self) -> None:
+        catalog, table = self.catalog, self.catalog.table
+        with ui.row().classes("items-center gap-2") as self.filter_row:
+            self.search = (
+                ui.input(catalog.search_label, value=self.filters[FILTER_TEXT], on_change=self._on_filter)
+                .props(f"clearable dense debounce=300 maxlength={catalog_list.TEXT_MAX_LENGTH}")
+                .mark(f"{table}-search")
+            )
+            if catalog.search_hint:
+                self.search.props(f'hint="{catalog.search_hint}"')
+            self.material_select = (
+                ui.select(
+                    {ALL_MATERIALS: messages.FILTER_ALL},
+                    value=ALL_MATERIALS,
+                    label=messages.FILTER_MATERIAL,
+                    on_change=self._on_filter,
+                )
+                .props("dense")
+                .classes("min-w-[8rem]")
+                .mark(f"{table}-material")
+                if catalog.material_filter
+                else None
+            )
+            self.status_select = (
+                ui.select(
+                    dict(catalog.status_options or {}),
+                    value=self.filters[STATUS],
+                    label=messages.FILTER_STATUS,
+                    on_change=self._on_filter,
+                )
+                .props("dense")
+                .classes("min-w-[7rem]")
+                .mark(f"{table}-status")
+            )
+            self.clear_button = (
+                ui.button(messages.CLEAR_FILTERS, on_click=self.clear_filters)
+                .props("flat")
+                .mark(f"{table}-clear-filters")
+            )
+
+    # --- Filters and paging (not mutating: no database access) ---
+
+    def has_filters(self) -> bool:
+        return bool(
+            self.filters[FILTER_TEXT].strip()
+            or self.filters[STATUS] != catalog_list.ALL
+            or self.filters.get(MATERIAL_KEY) is not None
+        )
+
+    def _read_filters(self) -> dict[str, Any]:
+        filters: dict[str, Any] = {
+            FILTER_TEXT: self.search.value or "",
+            STATUS: self.status_select.value or catalog_list.ALL,
+        }
+        if self.material_select is not None:
+            filters[MATERIAL_KEY] = self.material_select.value or None
+        return filters
+
+    def _on_filter(self) -> None:
+        if self._syncing:
+            return
+        self.filters = self._read_filters()
+        self.page = 1
+        if self.user_id is not None:
+            catalogs_prefs.save_filters(self.user_id, self.catalog.table, self.filters)
+        self.render()
+
+    def clear_filters(self) -> None:
+        self._syncing = True
+        try:
+            self.search.value = ""
+            self.status_select.value = catalog_list.ALL
+            if self.material_select is not None:
+                self.material_select.value = ALL_MATERIALS
+        finally:
+            self._syncing = False
+        self._on_filter()
+
+    def _on_page(self, event: Any) -> None:
+        if self._syncing or event.value is None:
+            return
+        self.page = event.value
+        self.render()
+
+    def _sync_material_options(self) -> None:
+        """The `Material` options from the loaded rows; a key no longer offered falls back to `Todos`."""
+        if self.material_select is None:
+            return
+        options = catalog_list.material_options(r["material"] for r in self.rows)
+        if self.filters.get(MATERIAL_KEY) not in options:
+            self.filters[MATERIAL_KEY] = None
+        self._syncing = True
+        try:
+            self.material_select.set_options(
+                {ALL_MATERIALS: messages.FILTER_ALL} | options,
+                value=self.filters[MATERIAL_KEY] or ALL_MATERIALS,
+            )
+        finally:
+            self._syncing = False
+
+    def set_rows(self, rows: Sequence[dict[str, Any]], show_id: int | None = None) -> None:
+        """Keep the loaded rows and render the current page (or the page of `show_id`)."""
+        self.rows = list(rows)
+        self._sync_material_options()
+        self.render(show_id)
+
+    def render(self, show_id: int | None = None) -> None:
+        """Filter, page and draw the table; `show_id`: open the page that shows that
+        item when the filters show it, else keep the current page (clamped)."""
+        catalog, size = self.catalog, self.catalog.page_size
+        filtered = catalog.filter_rows(self.rows, self.filters)
+        if show_id is not None:
+            index = next((i for i, r in enumerate(filtered) if r["id"] == show_id), None)
+            if index is not None:
+                self.page = catalog_list.page_of(index, size)
+        page = catalog_list.paginate(filtered, self.page, size)
+        self.page = page.page
+        self.filter_row.set_visibility(bool(self.rows))
+        self.clear_button.set_enabled(self.has_filters())
+        if not self.rows:
+            self.render_rows([], catalog.empty_text, f"{catalog.key}-empty")
+        elif not filtered:
+            self.render_rows([], catalog.no_results, f"{catalog.table}-no-results")
+        else:
+            self.render_rows(page.items)
+        self.pager_row.set_visibility(bool(page.items))
+        if page.items:
+            start = (page.page - 1) * size + 1
+            self.range_label.text = messages.PAGER_RANGE.format(
+                start=format_int(start),
+                end=format_int(start + len(page.items) - 1),
+                total=format_int(page.total),
+            )
+        pages = catalog_list.page_count(page.total, size)
+        self._syncing = True
+        try:
+            self.pagination.max = pages
+            self.pagination.value = page.page
+        finally:
+            self._syncing = False
+        self.pagination.set_visibility(pages > 1)
+
+    # --- Modal ---
 
     def _build_dialog(self) -> None:
         with ui.dialog().mark(f"{self.catalog.key}-dialog") as self.dialog, ui.card().classes("w-96"):
@@ -453,18 +680,19 @@ class CatalogSection:
     def open_edit(self, row: dict[str, Any]) -> None:
         self._open(row)
 
-    def reload(self) -> bool:
-        """Rebuild the table from the database; `False` (logged) if the read fails."""
+    def reload(self, show_id: int | None = None) -> bool:
+        """Rebuild the table from the database, keeping filters and page (or opening
+        the page of `show_id`); `False` (logged) if the read fails."""
         try:
             rows = self.catalog.load_rows()
         except Exception:
             logger.exception("Reloading the %s catalog failed", self.catalog.key)
             return False
-        self.render_rows(rows)
+        self.set_rows(rows, show_id)
         return True
 
-    def _reload_and_notify(self, text: str) -> None:
-        if self.reload():
+    def _reload_and_notify(self, text: str, show_id: int | None = None) -> None:
+        if self.reload(show_id):
             ui.notify(text, type="positive")
         else:
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
@@ -486,7 +714,7 @@ class CatalogSection:
             return
         item_id = None if self.editing is None else self.editing["id"]
         try:
-            await run.io_bound(_save_item, self.catalog, item_id, result.payload)
+            saved_id = await run.io_bound(_save_item, self.catalog, item_id, result.payload)
         except NotFoundError:
             self._not_found()
             return
@@ -495,7 +723,7 @@ class CatalogSection:
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
             return
         self.dialog.close()  # inside the guarded action (§5 *No double submit*)
-        self._reload_and_notify(self.catalog.saved)
+        self._reload_and_notify(self.catalog.saved, saved_id)
 
     @require_user
     async def set_active(self, row: dict[str, Any], active: bool) -> None:
@@ -513,12 +741,15 @@ class CatalogSection:
                 return
             self._reload_and_notify(self.catalog.reactivated if active else self.catalog.deactivated)
 
-    def render_rows(self, rows: Sequence[dict[str, Any]]) -> None:
+    def render_rows(
+        self, rows: Sequence[dict[str, Any]], message: str = "", marker: str = ""
+    ) -> None:
+        """The table with `rows`; with none, `message` (empty catalog or no results)."""
         catalog = self.catalog
         self.table.clear()
         with self.table:
             if not rows:
-                ui.label(catalog.empty_text).classes("text-grey-7 q-pa-sm")
+                ui.label(message).classes("text-grey-7 q-pa-sm").mark(marker)
                 return
             template = " ".join([c.width for c in catalog.columns] + ["auto", "auto"])
             with ui.element("div").classes("w-full items-center gap-x-4 gap-y-2").style(
@@ -559,11 +790,50 @@ class CatalogSection:
                 guard = InFlightGuard(toggle)
 
 
-def catalogs_page() -> None:
+def go_to_catalogs_url() -> str:
+    """**Ir a Catálogos** on `/` (D31): the tab of the missing item, read on the loop.
+
+    No active printer opens `Variables e impresoras`; else `Filamentos`.
+    """
+    with db_session() as db:
+        has_printer = bool(printer_service.list_printers(db, active_only=True))
+    return f"{CATALOGS_PATH}?tab={'filaments' if has_printer else 'variables'}"
+
+
+def _current_user_id() -> int | None:
+    session = parse_session(dict(nicegui_app.storage.user))
+    return None if session is None else session.user_id
+
+
+def catalogs_page(tab: str | None = None) -> None:
+    """`/catalogs[?tab=<key>]`: the tab from the URL, else the stored one, else the first."""
+    user_id = _current_user_id()
+    url_tab = catalogs_prefs.clean_tab(tab)
+    stored_tab = None if user_id is None else catalogs_prefs.load_tab(user_id)
+    current = url_tab or stored_tab or next(iter(TABS))
+    if url_tab is not None and user_id is not None:
+        catalogs_prefs.save_tab(user_id, url_tab)
+    if tab is not None:  # a reload opens the stored (last used) tab, not the link's
+        ui.navigate.history.replace(CATALOGS_PATH)
+
+    def on_tab_change(event: Any) -> None:
+        if user_id is not None and isinstance(event.value, str):
+            catalogs_prefs.save_tab(user_id, event.value)
+
     layout.header()
     with ui.column().classes("w-full max-w-screen-xl mx-auto q-pa-md gap-4"):
         ui.label(messages.CATALOGS_AND_VARIABLES).classes("text-h5")
-        VariablesSection()
         ui.label(messages.CATALOGS_HINT).classes("text-grey-8")
-        for catalog in CATALOGS:
-            CatalogSection(catalog)
+        with ui.tabs(value=current, on_change=on_tab_change).classes("w-full").props(
+            "align=left"
+        ).mark("catalogs-tabs") as tabs:
+            for key, label in TABS.items():
+                ui.tab(key, label).mark(f"catalogs-tab-{key}")
+        with ui.tab_panels(tabs, value=current).classes("w-full").mark("catalogs-panels"):
+            with ui.tab_panel("variables").classes("column gap-4").mark("catalogs-panel-variables"):
+                VariablesSection()
+                CatalogSection(PRINTERS, user_id)
+            with ui.tab_panel("filaments").classes("column gap-4").mark("catalogs-panel-filaments"):
+                CatalogSection(FILAMENTS, user_id)
+            with ui.tab_panel("supplies").classes("column gap-4").mark("catalogs-panel-supplies"):
+                CatalogSection(SUPPLIES, user_id)
