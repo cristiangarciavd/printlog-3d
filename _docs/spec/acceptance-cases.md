@@ -31,10 +31,10 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F1 | Startup & configuration | [`acceptance/f01-startup-config.md`](acceptance/f01-startup-config.md) | `AC-CFG-01` to `AC-CFG-15` (15) |
 | F2 | CLI user management | [`acceptance/f02-cli-users.md`](acceptance/f02-cli-users.md) | `AC-CLI-01` to `AC-CLI-15` (15) |
 | F3 | Login, session & access | [`acceptance/f03-login-session.md`](acceptance/f03-login-session.md) | `AC-AUTH-01` to `AC-AUTH-18` (18) |
-| F4 | Catalogs and variables: printers, filaments, supplies & variables | [`acceptance/f04-catalogs.md`](acceptance/f04-catalogs.md) | `AC-CAT-01` to `AC-CAT-42` (42; 05 superseded by D30) |
+| F4 | Catalogs and variables: printers, filaments, supplies & variables | [`acceptance/f04-catalogs.md`](acceptance/f04-catalogs.md) | `AC-CAT-01` to `AC-CAT-52` (52; 05 superseded by D30) |
 | F5 | Pricing & snapshots | [`acceptance/f05-pricing-snapshots.md`](acceptance/f05-pricing-snapshots.md) | `AC-PRC-01` to `AC-PRC-39` (39) |
 | F6 | Print jobs: create, edit, delete | [`acceptance/f06-print-jobs.md`](acceptance/f06-print-jobs.md) | `AC-JOB-01` to `AC-JOB-78` (78; 45 to 49 superseded by D23) |
-| F7 | Dashboard list | [`acceptance/f07-dashboard-list.md`](acceptance/f07-dashboard-list.md) | `AC-DSH-01` to `AC-DSH-74` (74) |
+| F7 | Dashboard list | [`acceptance/f07-dashboard-list.md`](acceptance/f07-dashboard-list.md) | `AC-DSH-01` to `AC-DSH-94` (94; 02, 03 and 14 superseded by D31) |
 | F8 | Images | [`acceptance/f08-images.md`](acceptance/f08-images.md) | `AC-IMG-01` to `AC-IMG-18` (18) |
 | F9 | Signed image route | [`acceptance/f09-image-route.md`](acceptance/f09-image-route.md) | `AC-RTE-01` to `AC-RTE-14` (14) |
 | F10 | es-AR number and date input | [`acceptance/f10-number-date-input.md`](acceptance/f10-number-date-input.md) | `AC-PRS-01` to `AC-PRS-10` (10) |
@@ -44,5 +44,5 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F14 | Automated UI tests (decision D3) | [`acceptance/f14-ui-tests.md`](acceptance/f14-ui-tests.md) | `AC-UIT-01` to `AC-UIT-13` (13) |
 | F15 | Repository, process & tracker (M0.1, M4.2) | [`acceptance/f15-repo-process-tracker.md`](acceptance/f15-repo-process-tracker.md) | `AC-DOC-01` to `AC-DOC-15` (15) |
 | F16 | Logging & privacy | [`acceptance/f16-logging-privacy.md`](acceptance/f16-logging-privacy.md) | `AC-LOG-01` to `AC-LOG-07` (7) |
-| F17 | Data layer, models & migration | [`acceptance/f17-data-layer.md`](acceptance/f17-data-layer.md) | `AC-DB-01` to `AC-DB-19` (19) |
+| F17 | Data layer, models & migration | [`acceptance/f17-data-layer.md`](acceptance/f17-data-layer.md) | `AC-DB-01` to `AC-DB-21` (21) |
 | F18 | User account in the UI (decision D25) | [`acceptance/f18-users-ui.md`](acceptance/f18-users-ui.md) | `AC-USR-01` to `AC-USR-23` (23) |
