@@ -64,7 +64,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Select, exists, func, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from printlog.models import (
@@ -97,7 +97,6 @@ logger = logging.getLogger(__name__)
 
 JobStatus = Literal["OK", "FAILED"]
 JobSortKey = Literal["printed_at", "total_cost", "part_name"]
-LIST_LIMIT = 200
 PAGE_SIZES = (10, 25, 50)
 
 
@@ -390,6 +389,50 @@ def count_jobs(db: Session, filters: JobFilter | None = None) -> int:
     """How many jobs match `filters` (`None`: all)."""
     query = _filtered(db, select(func.count()).select_from(PrintJob), filters or JobFilter())
     return db.scalar(query) or 0
+
+
+def job_page_of(
+    db: Session,
+    job_id: int,
+    filters: JobFilter | None = None,
+    sort: JobSort | None = None,
+    page_size: int = PAGE_SIZES[0],
+) -> int | None:
+    """The page of `list_jobs()` that shows job `job_id`; `None` when the filters hide it.
+
+    Counts the matching jobs that sort before it (§5 *Which page*).
+    """
+    if page_size < 1:
+        raise ValueError("page_size must be positive")
+    filters, sort = filters or JobFilter(), sort or JobSort()
+    job = db.scalar(_filtered(db, select(PrintJob), filters).where(PrintJob.id == job_id))
+    if job is None:
+        return None
+    query = _filtered(db, select(func.count()).select_from(PrintJob), filters)
+    before = db.scalar(query.where(_sorts_before(job, sort))) or 0
+    return before // page_size + 1
+
+
+def _sorts_before(job: PrintJob, sort: JobSort) -> ColumnElement[bool]:
+    """The rows that `_order_by(sort)` puts before `job`."""
+    if sort.key == "printed_at":
+        if sort.descending:
+            return or_(
+                PrintJob.printed_at > job.printed_at,
+                and_(PrintJob.printed_at == job.printed_at, PrintJob.id > job.id),
+            )
+        return or_(
+            PrintJob.printed_at < job.printed_at,
+            and_(PrintJob.printed_at == job.printed_at, PrintJob.id < job.id),
+        )
+    column = PrintJob.total_cost if sort.key == "total_cost" else PrintJob.part_name_key
+    value = job.total_cost if sort.key == "total_cost" else job.part_name_key
+    first = column > value if sort.descending else column < value
+    tie = or_(
+        PrintJob.printed_at > job.printed_at,
+        and_(PrintJob.printed_at == job.printed_at, PrintJob.id > job.id),
+    )
+    return or_(first, and_(column == value, tie))
 
 
 def list_job_materials(db: Session) -> list[tuple[str, str]]:

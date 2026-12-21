@@ -27,19 +27,38 @@ release. `--jl-w-<key>` is the header cell's `min-width` (so the track is at
 least the width and a wider table scrolls in its container, D11) and the text
 cells' `max-width` (so they fill the column and wrap inside it). A track is
 never narrower than its `min-content`, so nothing overlaps (#68).
+
+D31 keys (#137) in the same entry: `filters` (the `JobFilter` as JSON, dates
+as `YYYY-MM-DD`), `sort` (`{"key", "descending"}`) and `page_size`. Writing
+any key keeps the others; **Restablecer columnas** drops `hidden` and
+`widths` only. Each D31 value is checked on load and an invalid one falls
+back to its default alone (`stored_filters()`, `stored_sort()`,
+`stored_page_size()`); the page number is never stored.
 """
 
 import math
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import asdict, dataclass
+from datetime import date
+from typing import Any
 
 from nicegui import app as nicegui_app
 
+from printlog.services.print_job import PAGE_SIZES, JobFilter, JobSort
 from printlog.ui import messages
 
 STORAGE_KEY = "job_list_prefs"
 HIDDEN = "hidden"
 WIDTHS = "widths"
+FILTERS = "filters"
+SORT = "sort"
+PAGE_SIZE = "page_size"
+LIST_KEYS = (FILTERS, SORT, PAGE_SIZE)
+"""The D31 keys of an entry: kept verbatim by the column writes (checked on load)."""
+PART_NAME_MAX = 150
+"""`Buscar pieza` `maxlength`; a longer stored text is dropped."""
+_STATUSES = ("OK", "FAILED")
+_SORT_KEYS = ("printed_at", "total_cost", "part_name")
 
 # Text columns share the free width (`fr`) but never shrink below their
 # longest word (`min-content`); the other columns are as wide as their widest
@@ -215,13 +234,115 @@ def width_style(columns: Iterable[Column], widths: Mapping[str, float]) -> str:
 def updated_entry(entry: object, hidden: Iterable[str]) -> dict[str, object]:
     """A copy of `entry` with `hidden` set (list order, valid keys only).
 
-    The valid stored widths (#76) are kept; every other key is dropped.
+    The valid stored widths (#76) and the D31 keys (as stored; checked on
+    load) are kept; every other key is dropped.
     """
     hidden = frozenset(hidden)
     new: dict[str, object] = {HIDDEN: [c.key for c in HIDEABLE if c.key in hidden]}
     if isinstance(entry, Mapping) and isinstance(entry.get(WIDTHS), Mapping):
         new[WIDTHS] = stored_widths(entry)
+    new.update(_list_keys(entry))
     return new
+
+
+def _list_keys(entry: object) -> dict[str, object]:
+    """The D31 keys of `entry`, as stored."""
+    if not isinstance(entry, Mapping):
+        return {}
+    return {key: entry[key] for key in LIST_KEYS if key in entry}
+
+
+def entry_with_list_key(entry: object, key: str, value: object) -> dict[str, object]:
+    """A copy of `entry` with one D31 key set; `hidden`, `widths` and the other keys kept."""
+    new: dict[str, object] = {}
+    if isinstance(entry, Mapping):
+        if HIDDEN in entry:
+            new[HIDDEN] = [c.key for c in HIDEABLE if c.key in hidden_columns(entry)]
+        if isinstance(entry.get(WIDTHS), Mapping):
+            new[WIDTHS] = stored_widths(entry)
+    new.update(_list_keys(entry))
+    new[key] = value
+    return new
+
+
+def _parse_iso(value: object) -> date | None:
+    if not isinstance(value, str) or len(value) != 10:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def stored_filters(
+    entry: object, printer_ids: Collection[int], material_keys: Collection[str]
+) -> JobFilter:
+    """The stored job list filters; each invalid value falls back to its default alone.
+
+    `printer_ids` are the catalog printers and `material_keys` the current
+    `Material` options: a stored id or key not among them is dropped.
+    """
+    stored = entry.get(FILTERS) if isinstance(entry, Mapping) else None
+    if not isinstance(stored, Mapping):
+        return JobFilter()
+    status = stored.get("status")
+    part_name = stored.get("part_name")
+    printer_id = stored.get("printer_id")
+    material_key = stored.get("material_key")
+    return JobFilter(
+        status=status if status in _STATUSES else None,
+        part_name=(
+            part_name if isinstance(part_name, str) and len(part_name) <= PART_NAME_MAX else ""
+        ),
+        printer_id=(
+            printer_id
+            if isinstance(printer_id, int)
+            and not isinstance(printer_id, bool)
+            and printer_id in printer_ids
+            else None
+        ),
+        material_key=(
+            material_key
+            if isinstance(material_key, str) and material_key in material_keys
+            else None
+        ),
+        date_from=_parse_iso(stored.get("date_from")),
+        date_to=_parse_iso(stored.get("date_to")),
+    )
+
+
+def stored_sort(entry: object) -> JobSort:
+    """The stored sort; an unknown key or a non-bool direction falls back to its default."""
+    stored = entry.get(SORT) if isinstance(entry, Mapping) else None
+    if not isinstance(stored, Mapping):
+        return JobSort()
+    key = stored.get("key")
+    descending = stored.get("descending")
+    default = JobSort()
+    return JobSort(
+        key=key if key in _SORT_KEYS else default.key,
+        descending=descending if isinstance(descending, bool) else default.descending,
+    )
+
+
+def stored_page_size(entry: object) -> int:
+    """The stored page size when it is one of `PAGE_SIZES`, else `10`."""
+    size = entry.get(PAGE_SIZE) if isinstance(entry, Mapping) else None
+    if isinstance(size, int) and not isinstance(size, bool) and size in PAGE_SIZES:
+        return size
+    return PAGE_SIZES[0]
+
+
+def filters_json(filters: JobFilter) -> dict[str, Any]:
+    """`filters` as stored (dates as `YYYY-MM-DD`)."""
+    data = asdict(filters)
+    for key in ("date_from", "date_to"):
+        data[key] = None if data[key] is None else data[key].isoformat()
+    return data
+
+
+def sort_json(sort: JobSort) -> dict[str, Any]:
+    return asdict(sort)
 
 
 def entry_with_width(entry: object, key: str, width: int) -> dict[str, object]:
@@ -259,6 +380,21 @@ def save_width(user_id: int, key: str, width: int) -> None:
     nicegui_app.storage.general[STORAGE_KEY] = prefs
 
 
+def load_entry(user_id: int) -> object:
+    """The user's raw entry (untrusted: the `stored_*` helpers check it)."""
+    try:
+        return _all_prefs().get(str(user_id))
+    except Exception:  # noqa: BLE001 - storage content is untrusted
+        return None
+
+
+def save_list_key(user_id: int, key: str, value: object) -> None:
+    """Store one D31 key (`filters`, `sort`, `page_size`) for the user, keeping the rest."""
+    prefs = {k: v for k, v in _all_prefs().items() if isinstance(k, str)}
+    prefs[str(user_id)] = entry_with_list_key(prefs.get(str(user_id)), key, value)
+    nicegui_app.storage.general[STORAGE_KEY] = prefs
+
+
 def save_hidden(user_id: int, hidden: Iterable[str]) -> None:
     """Store the user's hidden columns, keeping the other users' entries."""
     prefs = {k: v for k, v in _all_prefs().items() if isinstance(k, str)}
@@ -267,6 +403,9 @@ def save_hidden(user_id: int, hidden: Iterable[str]) -> None:
 
 
 def reset_prefs(user_id: int) -> None:
-    """**Restablecer columnas**: drop the user's entry (every column shown, default widths)."""
-    prefs = {k: v for k, v in _all_prefs().items() if isinstance(k, str) and k != str(user_id)}
+    """**Restablecer columnas**: every column shown, default widths; the D31 keys are kept."""
+    prefs = {k: v for k, v in _all_prefs().items() if isinstance(k, str)}
+    kept = _list_keys(prefs.pop(str(user_id), None))
+    if kept:
+        prefs[str(user_id)] = kept
     nicegui_app.storage.general[STORAGE_KEY] = prefs
