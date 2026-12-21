@@ -226,7 +226,7 @@ One row per item of `_docs/spec/scope.md` §8 *Definition of Done (MVP)*.
 | 8 | First run generates missing secrets into `.env`, seeds the admin or logs `create-admin` (D6) | met | #9 / PR #15; run-log rows 2026-12-03 and 2026-12-05 (item 1) |
 | 9 | `uv run pytest` 100% in CI and in the two manual Windows runs; checklist meets the §7 run and re-run rules | CI and Windows runs met; checklist re-runs pending (items 12-23) | CI on `main` 06096df: <https://github.com/cristiangarciavd/printlog-3d/actions/runs/50904256591>; Windows runs: run-log rows 2026-12-03 (M1.1c) and 2026-12-21 (closeout); full run with no failed item: run-log row 2026-12-16 |
 | 10 | Dates `dd/mm/aaaa` in `TIMEZONE` (D22); naive timestamps read as UTC; no coverage threshold | met | #69 / PR #81; run-log row 2026-12-16 (part B, date only) |
-| 11 | Repository files, English docs, one issue per §10 task on a Project board with merged PRs (D4) | partly met; gaps below | `README.md` (screenshots pending owner), `AGENTS.md`, `_docs/agents.md`, `.claude/agents/`, this file, `_docs/task-template.md`, `_docs/lessons.md`, `_docs/spec/`, `.env.example`, `.gitignore`, `.gitattributes`, `.github/workflows/tests.yml`; board <https://github.com/users/cristiangarciavd/projects/1>; M0.1 / PR #4 |
+| 11 | Repository files, English docs, one issue per §10 task on a Project board with merged PRs (D4) | met, except the README screenshots (pending owner) and the tracker gaps below | `README.md` (configuration table added in the closeout PR; screenshots pending owner), `AGENTS.md`, `_docs/agents.md`, `.claude/agents/`, this file, `_docs/task-template.md`, `_docs/lessons.md`, `_docs/spec/`, `.github/ISSUE_TEMPLATE/task.md`, `.github/pull_request_template.md`, `.env.example`, `.gitignore`, `.gitattributes`, `.github/workflows/tests.yml`; board <https://github.com/users/cristiangarciavd/projects/1>; M0.1 / PR #4 |
 
 ### Known gaps
 
@@ -236,9 +236,11 @@ One row per item of `_docs/spec/scope.md` §8 *Definition of Done (MVP)*.
 | #7 and #9 have no Engineer start comment | Owner decision (2026-12-13, #63): recorded as a gap; an after-the-fact note on each issue points to PR #12 and PR #15 |
 | The GitHub Project board was created in M4 (2026-12-13), not in M0.1 | Recorded (#63); board: <https://github.com/users/cristiangarciavd/projects/1> |
 | Issues were created by hand with `gh` by the orchestrator, not by a committed `scripts/create_issues.py` (AC-DOC-05) | Recorded (#63) |
-| No GitHub issue or PR templates in `.github/` (DoD item 11) | Open: owner to decide (add them or accept the gap) |
+| No GitHub issue or PR templates in `.github/` (DoD item 11) | Done in the closeout PR: `.github/ISSUE_TEMPLATE/task.md`, `.github/pull_request_template.md` |
+| README had no configuration table (AC-DOC-01) | Done in the closeout PR: *Configuration* in `README.md` |
 | README screenshots (dashboard, job modal, quote PDF page) | Pending owner: slots marked TODO in `README.md` |
-| Umbrella issues #89 (D26) and #90 (D27) are open although their sub-issues (#92-#99) are closed; #102 (D30) and #134 (D31) were closed without a closing PR (split into #119-#122 and #136-#138; PR #135 is the D31 spec) | Open: owner to close #89 and #90 |
+| Umbrella issues #89 (D26) and #90 (D27) stayed open after their sub-issues (#92-#99) closed | Closed by the orchestrator on 2026-12-21 |
+| #102 (D30) and #134 (D31) were closed without a closing PR (split into #119-#122 and #136-#138; PR #135 is the D31 spec) | Recorded |
 | Browser checks for items 12-23 and the item 7 long-text step | Pending owner (table above) |
 
 ## Git rules

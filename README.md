@@ -54,6 +54,27 @@ Then open <http://127.0.0.1:8080>. The first `uv run printlog` generates
 logs their names, never their values), creates `data/`, and applies the
 database migrations. Every setting is listed in [`.env.example`](.env.example).
 
+### Configuration
+
+Settings are read from `.env` in `PRINTLOG_HOME` (or from the environment);
+relative paths are resolved against `PRINTLOG_HOME`.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `PRINTLOG_HOME` | the repository root | Folder that holds `.env`, `data/` and `.nicegui`; read only from the environment, never from `.env` |
+| `SECRET_KEY` | generated on the first run | Signs the image URLs; at least 32 characters |
+| `STORAGE_SECRET` | generated on the first run | Signs the NiceGUI browser storage (the session cookie); at least 32 characters |
+| `HOST` | `127.0.0.1` | Address to listen on; `0.0.0.0` exposes the app on the local network |
+| `PORT` | `8080` | Port to listen on (`1`-`65535`) |
+| `SESSION_EXPIRE_MINUTES` | `1440` | Absolute session lifetime in minutes (`1`-`43200`) |
+| `ALLOW_SIGNUP` | `true` | Shows **Crear usuario** on `/login` and enables `/signup` |
+| `DATABASE_URL` | `sqlite:///data/printlog.db` | SQLite database |
+| `UPLOAD_DIR` | `data/uploads` | Folder for job images |
+| `DEFAULT_KWH_COST` | `150` | kWh price in whole ARS (`0`-`10000`); seeds the kWh variable on the first start only |
+| `BUSINESS_NAME` | `3D Print Studio` | Name in the quote PDF header (1-100 characters) |
+| `TIMEZONE` | `America/Argentina/Mendoza` | IANA zone for visible dates; an invalid zone stops the start with an error naming it |
+| `PRINTLOG_ADMIN_USER`, `PRINTLOG_PASSWORD` | unset | First-run admin (see below); read only from the environment |
+
 ### First user
 
 To create the first user on the first run, set `PRINTLOG_ADMIN_USER` and
