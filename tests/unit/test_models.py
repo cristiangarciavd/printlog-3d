@@ -367,7 +367,7 @@ def test_lines_loaded_eagerly_in_position_order(engine, two_line_job):  # AC-DB-
     with Session(engine) as db:
         job = job_service.get_job(db, job_id)
     with Session(engine) as db:
-        (listed,) = job_service.list_jobs(db)
+        (listed,) = job_service.list_jobs(db, page_size=50).items
     for loaded in (job, listed):  # sessions closed: a lazy load would raise
         assert [line.filament_id for line in loaded.filament_lines] == [two, one]
         assert [line.position for line in loaded.filament_lines] == [1, 5]

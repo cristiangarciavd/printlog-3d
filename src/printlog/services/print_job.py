@@ -14,13 +14,17 @@ Public API:
   catalog supply line from its current `supplies` row (inactive ones too),
   and the costs are recalculated (decision D15); a job whose values do not change is
   not written
-- `recalculate_jobs(db, status=None) -> int`: the same refresh for every job of
-  the status filter (`None` = all, no list limit) in one transaction, one
+- `recalculate_jobs(db, filters=None) -> int`: the same refresh for every job
+  matching the `JobFilter` (`None` = all, every page) in one transaction, one
   commit; any error rolls back every job. Returns how many jobs changed
 - `delete_job(db, job_id) -> None`
 - `get_job(db, job_id) -> PrintJob`
-- `list_jobs(db, status=None, limit=200) -> list[PrintJob]`
-- `count_jobs(db, status=None) -> int`
+- `list_jobs(db, filters=None, sort=None, page=1, page_size=10) -> JobPage`:
+  one page of the matching jobs, sorted, with the total (D31, §5 *Paging,
+  filters and sort*)
+- `count_jobs(db, filters=None) -> int`
+- `list_job_materials(db) -> list[tuple[str, str]]`: the job list's
+  `Material` options, `(key, label)`
 - `validate_job_state(merged) -> str | None`
 
 A job has 1 to 16 filament lines (decision D26) and 0 to 10 supply lines
@@ -53,11 +57,14 @@ status filters and counts, never job text (no supply or **Otro** name).
 """
 
 import logging
+import math
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, Select, exists, func, select
 from sqlalchemy.orm import Session
 
 from printlog.models import (
@@ -68,6 +75,7 @@ from printlog.models import (
     Printer,
     Supply,
 )
+from printlog.config import get_settings
 from printlog.schemas.print_job import PrintJobCreate, PrintJobUpdate
 from printlog.services import clock, storage
 from printlog.services.errors import DomainError, ErrorCode, NotFoundError
@@ -80,6 +88,7 @@ from printlog.services.pricing import (
     compute_job_costs,
 )
 from printlog.services.printer import get_printer
+from printlog.services.sorting import sort_key
 from printlog.services.storage import ImageIntent
 from printlog.services.supply import get_supply
 from printlog.services.variables import get_variables
@@ -87,7 +96,38 @@ from printlog.services.variables import get_variables
 logger = logging.getLogger(__name__)
 
 JobStatus = Literal["OK", "FAILED"]
+JobSortKey = Literal["printed_at", "total_cost", "part_name"]
 LIST_LIMIT = 200
+PAGE_SIZES = (10, 25, 50)
+
+
+@dataclass(frozen=True)
+class JobFilter:
+    """The job list filters (D31), combined with AND; `JobFilter()` means no filter."""
+
+    status: JobStatus | None = None
+    part_name: str = ""
+    printer_id: int | None = None
+    material_key: str | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+@dataclass(frozen=True)
+class JobSort:
+    """The job list sort (D31); ties fall back to `printed_at DESC, id DESC`."""
+
+    key: JobSortKey = "printed_at"
+    descending: bool = True
+
+
+@dataclass(frozen=True)
+class JobPage:
+    """One page of `list_jobs()`: its jobs, the matching total and the page used."""
+
+    items: list[PrintJob]
+    total: int
+    page: int
 
 # The job columns a schema can set (the merged state is built from these,
 # `filaments`, the list of `{filament_id, grams_used}` lines, `supplies`,
@@ -243,10 +283,11 @@ def update_job(
     return job
 
 
-def recalculate_jobs(db: Session, status: JobStatus | None = None) -> int:
-    """Recapture snapshots and costs of every job with `status` (`None`: all).
+def recalculate_jobs(db: Session, filters: JobFilter | None = None) -> int:
+    """Recapture snapshots and costs of every job matching `filters` (`None`: all).
 
-    Every matching job, not only the `LIST_LIMIT` most recent. Each job gets
+    Every matching job on every page (D31), with the `list_jobs()` where
+    clause, by `id`. Only a `JobFilter` or `None` is accepted. Each job gets
     the values `update_job(..., refresh_snapshots=True)` would give it; only
     the jobs whose values change (job columns, any filament or supply line)
     are written, with `updated_at = clock.now()`. One transaction: any exception
@@ -257,9 +298,11 @@ def recalculate_jobs(db: Session, status: JobStatus | None = None) -> int:
     printers: dict[int, Printer] = {}
     filaments: dict[int, Filament] = {}
     supplies: dict[int, Supply] = {}
-    query = select(PrintJob).order_by(PrintJob.id)
-    if status is not None:
-        query = query.where(PrintJob.status == status)
+    if filters is None:
+        filters = JobFilter()
+    if not isinstance(filters, JobFilter):
+        raise TypeError("recalculate_jobs takes a JobFilter or None")
+    query = _filtered(db, select(PrintJob), filters).order_by(PrintJob.id)
     changed = 0
     try:
         for job in db.scalars(query).all():
@@ -297,7 +340,10 @@ def recalculate_jobs(db: Session, status: JobStatus | None = None) -> int:
     except BaseException:
         db.rollback()
         raise
-    logger.info("Recalculated %d print jobs (status filter: %s)", changed, status or "all")
+    # Only the status: no search text, printer, material or dates (§4.2 *Bulk*).
+    logger.info(
+        "Recalculated %d print jobs (status filter: %s)", changed, filters.status or "all"
+    )
     return changed
 
 
@@ -317,21 +363,101 @@ def delete_job(db: Session, job_id: int) -> None:
 
 
 def list_jobs(
-    db: Session, status: JobStatus | None = None, limit: int = LIST_LIMIT
-) -> list[PrintJob]:
-    """Jobs (with their lines) by `printed_at DESC, id DESC`, at most `limit`; `status=None`: both."""
-    query = select(PrintJob).order_by(PrintJob.printed_at.desc(), PrintJob.id.desc())
-    if status is not None:
-        query = query.where(PrintJob.status == status)
-    return list(db.scalars(query.limit(limit)))
+    db: Session,
+    filters: JobFilter | None = None,
+    sort: JobSort | None = None,
+    page: int = 1,
+    page_size: int = PAGE_SIZES[0],
+) -> JobPage:
+    """One page of the jobs matching `filters` (with their lines), sorted by `sort`.
+
+    One `COUNT`, then one `SELECT ... LIMIT ... OFFSET` (§5 *Service*). `page`
+    below 1 is taken as 1 and a page past the last is clamped to the last
+    (`1` with no match); the result carries the page used.
+    """
+    if page_size < 1:
+        raise ValueError("page_size must be positive")
+    filters = filters or JobFilter()
+    total = count_jobs(db, filters)
+    last = max(1, math.ceil(total / page_size))
+    page = min(max(page, 1), last)
+    query = _filtered(db, select(PrintJob), filters).order_by(*_order_by(sort or JobSort()))
+    items = list(db.scalars(query.limit(page_size).offset((page - 1) * page_size)))
+    return JobPage(items=items, total=total, page=page)
 
 
-def count_jobs(db: Session, status: JobStatus | None = None) -> int:
-    """How many jobs there are (with `status`, if given)."""
-    query = select(func.count()).select_from(PrintJob)
-    if status is not None:
-        query = query.where(PrintJob.status == status)
+def count_jobs(db: Session, filters: JobFilter | None = None) -> int:
+    """How many jobs match `filters` (`None`: all)."""
+    query = _filtered(db, select(func.count()).select_from(PrintJob), filters or JobFilter())
     return db.scalar(query) or 0
+
+
+def list_job_materials(db: Session) -> list[tuple[str, str]]:
+    """`(key, label)` per material of every job line, grouped by `sort_key()`.
+
+    Ordered by the key; the label is the group's spelling that sorts first
+    by plain string order (§5 *Filters*).
+    """
+    groups: dict[str, str] = {}
+    for spelling in db.scalars(select(PrintJobFilament.filament_material_snapshot).distinct()):
+        key = sort_key(spelling)
+        if key not in groups or spelling < groups[key]:
+            groups[key] = spelling
+    return sorted(groups.items())
+
+
+def _filtered[T: Select[Any]](db: Session, query: T, filters: JobFilter) -> T:
+    """`query` with the D31 where clause, shared by list, count and bulk refresh."""
+    return query.where(*_conditions(db, filters))
+
+
+def _conditions(db: Session, filters: JobFilter) -> list[ColumnElement[bool]]:
+    conditions: list[ColumnElement[bool]] = []
+    if filters.status is not None:
+        conditions.append(PrintJob.status == filters.status)
+    term = sort_key(filters.part_name.strip())
+    if term:
+        conditions.append(PrintJob.part_name_key.contains(term, autoescape=True))
+    if filters.printer_id is not None:
+        conditions.append(PrintJob.printer_id == filters.printer_id)
+    if filters.material_key is not None:
+        spellings = [
+            spelling
+            for spelling in db.scalars(
+                select(PrintJobFilament.filament_material_snapshot).distinct()
+            )
+            if sort_key(spelling) == filters.material_key
+        ]
+        conditions.append(
+            exists().where(
+                PrintJobFilament.print_job_id == PrintJob.id,
+                PrintJobFilament.filament_material_snapshot.in_(spellings),
+            )
+        )
+    if filters.date_from is not None:
+        conditions.append(PrintJob.printed_at >= _local_midnight(filters.date_from))
+    if filters.date_to is not None:
+        conditions.append(
+            PrintJob.printed_at < _local_midnight(filters.date_to + timedelta(days=1))
+        )
+    return conditions
+
+
+def _local_midnight(day: date) -> datetime:
+    """00:00 of `day` in `TIMEZONE` (`fold=0`), as UTC (§1.2)."""
+    local = datetime.combine(day, time(0), tzinfo=ZoneInfo(get_settings().timezone))
+    return local.astimezone(UTC)
+
+
+def _order_by(sort: JobSort) -> list[ColumnElement[Any]]:
+    """The `ORDER BY` of `sort`; ties by `printed_at DESC, id DESC` (§5 *Sort*)."""
+    if sort.key == "printed_at":
+        if sort.descending:
+            return [PrintJob.printed_at.desc(), PrintJob.id.desc()]
+        return [PrintJob.printed_at.asc(), PrintJob.id.asc()]
+    column = PrintJob.total_cost if sort.key == "total_cost" else PrintJob.part_name_key
+    first = column.desc() if sort.descending else column.asc()
+    return [first, PrintJob.printed_at.desc(), PrintJob.id.desc()]
 
 
 def _to_minute(value: datetime) -> datetime:

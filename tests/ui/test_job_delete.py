@@ -62,7 +62,7 @@ def _create(db, printer, filament, image: bytes | None = None, **overrides) -> P
 
 def _jobs(db) -> list[PrintJob]:
     db.expire_all()
-    return job_service.list_jobs(db)
+    return job_service.list_jobs(db, page_size=50).items
 
 
 def _uploads(settings) -> list[str]:

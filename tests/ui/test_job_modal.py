@@ -63,7 +63,7 @@ def _filament(db, material="PLA", color="Negro", brand="Grilon3", price=20000, a
 
 def _jobs(db) -> list[PrintJob]:
     db.expire_all()
-    return job_service.list_jobs(db)
+    return job_service.list_jobs(db, page_size=50).items
 
 
 async def _open_page(user: User) -> None:

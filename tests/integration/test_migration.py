@@ -1,6 +1,6 @@
 """The migration chain matches the models (§7 *Migration Test*, §3.1 *Migrations*).
 
-AC-DB-01, AC-DB-02, AC-DB-10, AC-DB-11, AC-DB-12, AC-DB-16 and AC-DB-17. The only tests that use Alembic.
+AC-DB-01, AC-DB-02, AC-DB-10, AC-DB-11, AC-DB-12, AC-DB-16, AC-DB-17 and AC-DB-20. The only tests that use Alembic.
 They run on a temporary SQLite file, never in memory, and reset the engine so
 the file is not left locked on Windows.
 """
@@ -26,7 +26,7 @@ from printlog.services.pricing import CostVariables, JobState, compute_job_costs
 
 VERSIONS = Path(database.__file__).resolve().parent / "migrations" / "versions"
 # The revision chain, oldest first (spec §3.1 *Migrations*).
-CHAIN = ["0001", "0002", "0003", "0004", "0005", "0006", "0007"]
+CHAIN = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]
 HEAD = CHAIN[-1]
 TABLES = {
     "alembic_version",
@@ -601,3 +601,109 @@ def test_0007_tier_sql_is_integer_only():
     assert "CEIL(" not in source.upper()
     assert "+ 99) / 100) * 100" in source
     assert "100.0" not in source
+
+
+# --- 0008: part_name_key and the job list indexes (D31) ---------------------------
+
+_INDEXES_0008 = {
+    "ix_print_jobs_printed_at_id",
+    "ix_print_jobs_total_cost",
+    "ix_print_jobs_part_name_key",
+    "ix_print_jobs_printer_id",
+}
+
+
+def _seed_0007(path: Path) -> None:
+    """At `0007`: `Soporte Ñandú` (2 filament lines, 1 supply line), `ß-Teil`,
+    and job 3 (the highest id) deleted (AC-DB-20)."""
+    _seed_0004(path)
+    command.upgrade(_alembic_config(f"sqlite:///{path}"), "0007")
+    con = sqlite3.connect(path)
+    try:
+        con.execute(f"INSERT INTO filaments VALUES (2, 'Grilon3', 'PETG', 'Rojo', 25000, 1, '{T0}')")
+        con.execute("UPDATE print_jobs SET part_name = 'Soporte Ñandú' WHERE id = 1")
+        con.execute("UPDATE print_jobs SET part_name = 'ß-Teil' WHERE id = 2")
+        con.execute(
+            "INSERT INTO print_job_filaments (print_job_id, position, filament_id, "
+            "grams_used, filament_label_snapshot, filament_material_snapshot, "
+            "filament_color_snapshot, filament_brand_snapshot, filament_price_kg_snapshot) "
+            "VALUES (1, 1, 2, 3.5, 'PETG Rojo (Grilon3)', 'PETG', 'Rojo', 'Grilon3', 25000)"
+        )
+        con.execute("DELETE FROM print_job_supplies WHERE print_job_id = 1 AND position = 1")
+        con.commit()
+    finally:
+        con.close()
+
+
+def _job_indexes(path: Path) -> set[str]:
+    rows = _query(path, "PRAGMA index_list(print_jobs)")
+    return {row[1] for row in rows if not row[1].startswith("sqlite_autoindex")}
+
+
+def test_0008_adds_part_name_key_and_indexes(tmp_path):  # AC-DB-20
+    path = tmp_path / "old.db"
+    _seed_0007(path)
+    jobs_before = _job_rows(path)
+    lines_before = _query(path, "SELECT * FROM print_job_filaments ORDER BY id")
+    supplies_before = _query(path, "SELECT * FROM print_job_supplies ORDER BY id")
+    assert [len(lines_before), len(supplies_before)] == [3, 3]
+    url = f"sqlite:///{path}"
+
+    database.migrate(url)  # the real `migrate()`; its engine has the FK listener
+
+    assert _query(path, "SELECT id, part_name_key FROM print_jobs ORDER BY id") == [
+        (1, "soporte nandu"),
+        (2, "ss-teil"),
+    ]
+    column = {row[1]: row for row in _query(path, "PRAGMA table_info(print_jobs)")}[
+        "part_name_key"
+    ]
+    assert column[3] == 1 and column[4] is None  # NOT NULL, no `server_default`
+    assert _job_indexes(path) == _INDEXES_0008
+    assert _job_rows(path) == jobs_before  # `updated_at` included
+    assert _query(path, "SELECT * FROM print_job_filaments ORDER BY id") == lines_before
+    assert _query(path, "SELECT * FROM print_job_supplies ORDER BY id") == supplies_before
+    assert _query(path, "PRAGMA foreign_key_check") == []
+
+    engine = database.build_engine(url)
+    try:
+        with engine.connect() as conn:
+            assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+            assert MigrationContext.configure(conn).get_current_revision() == "0008"
+        with Session(engine) as db:
+            job = db.get(PrintJob, 1)
+            new = PrintJob(
+                **{
+                    c.name: getattr(job, c.name)
+                    for c in PrintJob.__table__.columns
+                    if c.name not in ("id", "part_name_key")
+                }
+            )
+            db.add(new)
+            db.commit()
+            assert new.id == 4  # above the deleted job 3
+            assert new.part_name_key == "soporte nandu"
+    finally:
+        engine.dispose()
+
+    command.downgrade(_alembic_config(url), "0007")  # `env.py` turns the pragma off
+    assert "part_name_key" not in {
+        row[1] for row in _query(path, "PRAGMA table_info(print_jobs)")
+    }
+    assert _job_indexes(path) == set()
+    assert _query(path, "SELECT * FROM print_job_filaments ORDER BY id") == lines_before
+    assert _query(path, "SELECT * FROM print_job_supplies ORDER BY id") == supplies_before
+    assert _query(path, "SELECT COUNT(*) FROM print_jobs") == [(3,)]
+    assert _query(path, "SELECT seq FROM sqlite_sequence WHERE name = 'print_jobs'") == [(4,)]
+    assert _query(path, "PRAGMA foreign_key_check") == []
+
+
+def test_0008_sort_key_copy_matches_the_app():
+    """The frozen copy in `0008` folds like `sort_key()` today (§3.1 `0008`)."""
+    from printlog.services.sorting import sort_key
+
+    spec = importlib.util.spec_from_file_location("m0008", VERSIONS / "0008_job_list_search.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for text in ("Soporte Ñandú", "ß-Teil", "ÁRBOL", "ﬁ", "Ⅻ", "100%_off", ""):
+        assert module._sort_key(text) == sort_key(text)

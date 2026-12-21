@@ -826,27 +826,19 @@ def test_list_order(db, printer, filament):  # AC-DSH-01
     day, minute = timedelta(days=1), timedelta(minutes=1)
     specs = [("OK", t), ("FAILED", t), ("OK", t - day), ("OK", t + minute)]
     _seed(db, printer, filament, specs)
-    jobs = job_service.list_jobs(db)
+    jobs = job_service.list_jobs(db).items
     assert [j.id for j in jobs] == [4, 2, 1, 3]
     assert {j.status for j in jobs} == {"OK", "FAILED"}
 
 
-def test_list_limit_and_count(db, printer, filament):  # AC-DSH-02
-    t = datetime(2026, 2, 1, tzinfo=UTC)
-    _seed(db, printer, filament, [("OK", t + timedelta(minutes=i)) for i in range(201)])
-    jobs = job_service.list_jobs(db)
-    assert len(jobs) == 200
-    assert jobs[0].id == 201
-    assert job_service.count_jobs(db) == 201
-
-
-def test_list_and_count_by_status(db, printer, filament):  # AC-DSH-03
+def test_list_has_no_200_cap(db, printer, filament):  # AC-DSH-02/03 superseded by D31
     t = datetime(2026, 2, 1, tzinfo=UTC)
     _seed(db, printer, filament, [("FAILED", t)] * 250 + [("OK", t)] * 10)
-    assert len(job_service.list_jobs(db, status="FAILED")) == 200
-    assert job_service.count_jobs(db, status="FAILED") == 250
-    assert len(job_service.list_jobs(db, status="OK")) == 10
-    assert job_service.count_jobs(db, status="OK") == 10
+    failed = job_service.JobFilter(status="FAILED")
+    assert job_service.list_jobs(db, failed, page=5, page_size=50).total == 250
+    assert len(job_service.list_jobs(db, failed, page=5, page_size=50).items) == 50
+    assert job_service.count_jobs(db, failed) == 250
+    assert job_service.count_jobs(db, job_service.JobFilter(status="OK")) == 10
     assert job_service.count_jobs(db) == 260
 
 

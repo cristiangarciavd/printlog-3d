@@ -401,7 +401,7 @@ def test_e7_bulk_recalculation(db, engine, monkeypatch, e4):  # AC-PRC-22, AC-DS
         ),
     )
     change_catalog_e7(db, monkeypatch, printer, negro, iman)
-    assert job_service.recalculate_jobs(db, "OK") == 1
+    assert job_service.recalculate_jobs(db, job_service.JobFilter(status="OK")) == 1
     assert costs_of(engine, job_id) == E7
     assert job_service.recalculate_jobs(db) == 1
     assert costs_of(engine, failed.id) == (1059, 900, 1959, None, None, None)

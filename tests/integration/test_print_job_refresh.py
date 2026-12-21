@@ -282,13 +282,13 @@ def test_recalculate_all(db, engine, monkeypatch, three_jobs):  # AC-PRC-11
 
 def test_recalculate_by_status(db, engine, three_jobs):  # AC-PRC-12
     before = [stored_row(engine, job_id) for job_id in three_jobs]
-    assert job_service.recalculate_jobs(db, "FAILED") == 1
+    assert job_service.recalculate_jobs(db, job_service.JobFilter(status="FAILED")) == 1
     after = [stored_row(engine, job_id) for job_id in three_jobs]
     assert after[:2] == before[:2]
     assert after[2]["filament_price_kg_snapshot"] == 30000
     assert after[2]["updated_at"].replace(tzinfo=UTC) == LATER
 
-    assert job_service.recalculate_jobs(db, "OK") == 2
+    assert job_service.recalculate_jobs(db, job_service.JobFilter(status="OK")) == 2
 
 
 def test_recalculate_has_no_list_limit(db, engine, monkeypatch, printer, filament):
@@ -366,7 +366,7 @@ def test_recalculate_log_line(db, caplog, monkeypatch, printer, filament):  # AC
     change_prices(db, monkeypatch, printer, filament)
     caplog.set_level(logging.DEBUG)
 
-    assert job_service.recalculate_jobs(db, "FAILED") == 1
+    assert job_service.recalculate_jobs(db, job_service.JobFilter(status="FAILED")) == 1
     assert job_service.recalculate_jobs(db) == 1
     lines = [r for r in caplog.records if r.name == job_service.__name__]
     assert [(r.levelno, r.getMessage()) for r in lines] == [

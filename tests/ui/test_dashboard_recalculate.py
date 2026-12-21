@@ -62,7 +62,7 @@ def _raise_price(db, filament: Filament, price: int = 30000) -> None:
 
 def _costs(db) -> dict[int, tuple]:
     db.expire_all()
-    return {j.id: tuple(getattr(j, f) for f in COSTS) for j in job_service.list_jobs(db)}
+    return {j.id: tuple(getattr(j, f) for f in COSTS) for j in job_service.list_jobs(db, page_size=50).items}
 
 
 def _el(user: User, marker: str):
@@ -200,9 +200,9 @@ async def test_second_click_opens_no_second_confirmation(user: User, db, ana, mo
     reads = []
     real = job_service.count_jobs
 
-    def counting(db, status=None):
-        reads.append(status)
-        return real(db, status)
+    def counting(db, filters=None):
+        reads.append(filters.status)
+        return real(db, filters)
 
     monkeypatch.setattr(dashboard.job_service, "count_jobs", counting)
     button = user.find(marker="recalculate-all")
@@ -265,7 +265,7 @@ async def test_thousands_in_title(user: User, db, ana, monkeypatch):
     printer, filament = _catalogs(db)
     _create(db, printer, filament)
     await _open(user)
-    monkeypatch.setattr(dashboard.job_service, "count_jobs", lambda db, status=None: 1234)
+    monkeypatch.setattr(dashboard.job_service, "count_jobs", lambda db, filters=None: 1234)
     await _ask(user)
     assert _el(user, "recalculate-title").text == "¿Recalcular 1.234 trabajos con los precios actuales?"
 
@@ -277,7 +277,7 @@ async def test_service_error(user: User, db, ana, monkeypatch, caplog):
     _raise_price(db, filament)
     before = _costs(db)
 
-    def boom(db, status=None):
+    def boom(db, filters=None):
         raise RuntimeError("PIEZA-MARCADOR-1")
 
     monkeypatch.setattr(dashboard.job_service, "recalculate_jobs", boom)

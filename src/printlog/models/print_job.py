@@ -8,25 +8,47 @@ groups*). The two labour items (D30) are inputs, not snapshots. Money inputs
 and snapshots are whole ARS in `Integer` columns; the computed costs and
 tiers are `BigInteger` (D29, D30, §1.3 *Integer range*). A filament line's
 `grams_used` is the only `Numeric`.
+
+`part_name_key` (D31) is `sort_key(part_name)`, set by a `@validates` hook
+whenever `part_name` is assigned; the job list searches and sorts by it.
+Four indexes serve the list's sorts and filters (§3.1, migration `0008`).
 """
 
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import (
+    BigInteger,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from printlog.models import Base
 from printlog.models.types import UTCDateTime
+from printlog.services.sorting import sort_key
 
 
 class PrintJob(Base):
     __tablename__ = "print_jobs"
-    # SQLite never reuses the id of a deleted job.
-    __table_args__ = {"sqlite_autoincrement": True}
+    __table_args__ = (
+        Index("ix_print_jobs_printed_at_id", "printed_at", "id"),
+        Index("ix_print_jobs_total_cost", "total_cost"),
+        Index("ix_print_jobs_part_name_key", "part_name_key"),
+        Index("ix_print_jobs_printer_id", "printer_id"),
+        # SQLite never reuses the id of a deleted job.
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     part_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    # `Text`: folding can make it longer than `part_name` (`ß` -> `ss`).
+    part_name_key: Mapped[str] = mapped_column(Text, nullable=False)
     printer_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("printers.id"), nullable=False
     )
@@ -87,6 +109,11 @@ class PrintJob(Base):
         passive_deletes=True,
         lazy="selectin",
     )
+
+    @validates("part_name")
+    def _set_part_name_key(self, _key: str, value: str) -> str:
+        self.part_name_key = sort_key(value)
+        return value
 
 
 class PrintJobFilament(Base):
