@@ -66,11 +66,11 @@
     * Generation with an emoji and a CJK character in the part name does not fail (§1.1 *PDF*).
     * `fit_image()` with portrait, landscape, and small (not upscaled) images.
 * **Service Integration Tests (`tests/integration/`):** services against the test database, plus the image route through `TestClient`:
-  * **Catalogs:** create, update, deactivate, reactivate (printers, filaments and supplies); catalog ordering; editing a catalog item does not change existing jobs' snapshots.
+  * **Catalogs:** create, update, deactivate, reactivate (printers, filaments and supplies); catalog ordering; editing a catalog item does not change existing jobs' snapshots. The D31 pure helpers (catalog filters, `paginate()`, the stored-prefs loaders) are unit tests; the tabs, filters and pagers of `/catalogs` and `/` are `User` tests (AC-CAT-43 onwards, AC-DSH-75 onwards); `0008` has a data migration test (AC-DB-20).
   * **Jobs:**
     * Create and partial update (`exclude_unset`), including status transitions; an edit that only swaps two filament lines or two supply lines saves without `IntegrityError`, and supply lines keep their ids (§3.1 *Writing the lines*); an empty update is a no-op (`updated_at` unchanged).
     * `NotFoundError` for a missing job and for a missing referenced `printer_id` / line `filament_id` / line `supply_id` (with its `loc` and line index); `DomainError` for inactive catalog items and for a filament or catalog supply repeated on a job (`duplicate_filament`, `duplicate_supply`), on the right line.
-    * `printed_at` ordering, the 200-job list limit, and rejection of future dates.
+    * `printed_at` ordering and rejection of future dates; the D31 list queries: each filter alone and combined, each sort key and direction with its tie-break, `LIMIT` / `OFFSET` with the total count, page clamping, `count_jobs()` and `recalculate_jobs()` sharing the filter (AC-DSH-75 onwards), `part_name_key` written on create and rename.
     * Trimmed `failure_reason` validation.
     * Delete removes the image file.
     * Manual snapshot refresh (decision D15, §4.2): `update_job(..., refresh_snapshots=True)` recaptures the production group from the current printer, filaments (inactive too) and kWh, and every catalog supply line from its current row (inactive too) while **Otro** lines keep their values, also combined with a field change and on `FAILED` jobs; a refresh with nothing to change writes nothing; `recalculate_jobs()` by status filter, with no list limit, all-or-nothing on an error, and its one log line.
