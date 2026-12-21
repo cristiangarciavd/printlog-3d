@@ -245,18 +245,18 @@ async def test_jobs_gone_since_render_disables_button(user: User, db, ana):
     assert not _enabled(user)
 
 
-async def test_more_than_list_limit(user: User, db, ana):
-    # AC-DSH-21: every matching job, not only the 200 shown
+async def test_more_than_one_page(user: User, db, ana):
+    # AC-DSH-21, D31: every matching job on every page, not only the page shown
     printer, filament = _catalogs(db)
-    for _ in range(201):
+    for _ in range(12):
         _create(db, printer, filament)
     _raise_price(db, filament)
     await _open(user)
-    await user.should_see(messages.LIST_LIMIT_NOTE)
+    await user.should_see("1–10 de 12")
     await _ask(user)
-    assert _el(user, "recalculate-title").text == "¿Recalcular 201 trabajos con los precios actuales?"
+    assert _el(user, "recalculate-title").text == "¿Recalcular 12 trabajos con los precios actuales?"
     user.find(marker="recalculate-confirm").click()
-    await _notified(user, "Se recalcularon 201 trabajos.")
+    await _notified(user, "Se recalcularon 12 trabajos.")
     assert {c[0] for c in _costs(db).values()} == {931}
 
 
@@ -344,9 +344,9 @@ async def test_double_click_recalculates_once(user: User, db, ana, monkeypatch):
     calls = []
     real = dashboard._recalculate_jobs
 
-    def counting(status):
-        calls.append(status)
-        return real(status)
+    def counting(filters):
+        calls.append(filters)
+        return real(filters)
 
     monkeypatch.setattr(dashboard, "_recalculate_jobs", counting)
     await _open(user)
@@ -356,5 +356,5 @@ async def test_double_click_recalculates_once(user: User, db, ana, monkeypatch):
     confirm.click()
     await _notified(user, "Se recalculó 1 trabajo.")
     await asyncio.sleep(0.2)
-    assert calls == [None]
+    assert calls == [job_service.JobFilter()]
     assert user.notify.messages.count("Se recalculó 1 trabajo.") == 1

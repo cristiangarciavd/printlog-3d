@@ -1,7 +1,10 @@
 """Pure helpers of `ui/column_prefs.py` (decision D24, #72)."""
 
+from datetime import date
+
 import pytest
 
+from printlog.services.print_job import JobFilter, JobSort
 from printlog.ui import column_prefs as cp
 
 HIDEABLE = ["date", "printer", "filament", "grams", "duration", "status", "supplies", "cost", "x2", "x3", "x4", "x5"]
@@ -205,3 +208,104 @@ def test_updated_entry():
     assert cp.updated_entry({"widths": "bad"}, []) == {"hidden": []}
     cleaned = cp.updated_entry({"widths": {"part": 10, "bogus": 3}}, [])
     assert cleaned == {"hidden": [], "widths": {"part": 80}}
+
+
+# --- D31 keys (#137) ---
+
+
+def test_pre_d31_entry_loads_defaults():
+    """AC-DSH-87 (first entry): no D31 keys -> no filter, `Fecha` desc, `10`."""
+    entry = {"hidden": ["x2"], "widths": {"x4": 90}}
+    assert cp.stored_filters(entry, {1}, {"pla"}) == JobFilter()
+    assert cp.stored_sort(entry) == JobSort()
+    assert cp.stored_page_size(entry) == 10
+    for broken in (None, "x", [], {"filters": "x", "sort": 3, "page_size": "25"}):
+        assert cp.stored_filters(broken, {1}, set()) == JobFilter()
+        assert cp.stored_sort(broken) == JobSort()
+        assert cp.stored_page_size(broken) == 10
+
+
+def test_invalid_values_dropped_one_by_one():
+    """AC-DSH-87 (second entry): `OK` kept; printer, date, sort and size back to defaults."""
+    entry = {
+        "page_size": 7,
+        "sort": {"key": "notes"},
+        "filters": {"status": "OK", "printer_id": 999, "date_from": "31/12"},
+    }
+    assert cp.stored_filters(entry, {1, 2}, set()) == JobFilter(status="OK")
+    assert cp.stored_sort(entry) == JobSort()
+    assert cp.stored_page_size(entry) == 10
+
+
+def test_valid_values_kept():
+    entry = {
+        "page_size": 25,
+        "sort": {"key": "total_cost", "descending": False},
+        "filters": {
+            "status": "FAILED",
+            "part_name": "soporte",
+            "printer_id": 2,
+            "material_key": "pla",
+            "date_from": "2026-12-01",
+            "date_to": "2026-12-31",
+        },
+    }
+    assert cp.stored_filters(entry, {2}, {"pla"}) == JobFilter(
+        "FAILED", "soporte", 2, "pla", date(2026, 12, 1), date(2026, 12, 31)
+    )
+    assert cp.stored_sort(entry) == JobSort("total_cost", False)
+    assert cp.stored_page_size(entry) == 25
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("status", "BROKEN"),
+        ("part_name", "x" * 151),
+        ("part_name", 3),
+        ("printer_id", True),
+        ("printer_id", "2"),
+        ("material_key", "petg"),
+        ("date_to", "2026-02-31"),
+        ("date_to", 20261231),
+    ],
+)
+def test_each_invalid_filter_falls_back_alone(field, value):
+    entry = {"filters": {"status": "OK", field: value}}
+    expected = JobFilter() if field == "status" else JobFilter(status="OK")
+    assert cp.stored_filters(entry, {2}, {"pla"}) == expected
+
+
+def test_sort_and_size_edge_values():
+    assert cp.stored_sort({"sort": {"key": "part_name", "descending": "no"}}) == JobSort("part_name", True)
+    assert cp.stored_page_size({"page_size": True}) == 10
+    assert cp.stored_page_size({"page_size": 50}) == 50
+
+
+def test_json_round_trip():
+    filters = JobFilter("OK", "a", 1, "pla", date(2026, 1, 2), None)
+    data = cp.filters_json(filters)
+    assert data["date_from"] == "2026-01-02" and data["date_to"] is None
+    assert cp.stored_filters({"filters": data}, {1}, {"pla"}) == filters
+    assert cp.stored_sort({"sort": cp.sort_json(JobSort("part_name", False))}) == JobSort("part_name", False)
+
+
+def test_column_writes_keep_d31_keys():
+    """Hiding and resizing keep `filters`, `sort`, `page_size` (AC-DSH-86)."""
+    entry = {"hidden": ["x3"], "filters": {"status": "OK"}, "sort": {"key": "total_cost"}, "page_size": 25}
+    hidden = cp.updated_entry(entry, ["x2"])
+    assert hidden == {"hidden": ["x2"], "filters": {"status": "OK"}, "sort": {"key": "total_cost"}, "page_size": 25}
+    width = cp.entry_with_width(entry, "part", 300)
+    assert width["page_size"] == 25 and width["widths"] == {"part": 300}
+
+
+def test_list_key_write_keeps_columns():
+    entry = {"hidden": ["x3"], "widths": {"part": 300}, "page_size": 25, "other": 1}
+    new = cp.entry_with_list_key(entry, "sort", {"key": "part_name", "descending": False})
+    assert new == {
+        "hidden": ["x3"],
+        "widths": {"part": 300},
+        "page_size": 25,
+        "sort": {"key": "part_name", "descending": False},
+    }
+    assert cp.entry_with_list_key(None, "page_size", 50) == {"page_size": 50}

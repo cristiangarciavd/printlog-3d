@@ -1,6 +1,6 @@
 """`/` (job list) under the `User` fixture (spec §5 `/` -> *Job list*, §7 *UI tests* 3).
 
-AC-DSH-01 to 08, 10 (attributes), 12, 14 to 17, 24 to 26; AC-UIT-04; AC-QTE-10 (UI part).
+AC-DSH-01, 04 to 08, 10 (attributes), 12, 15 to 17 (AC-DSH-02, 03 and 14 are superseded by D31), 24 to 26; AC-UIT-04; AC-QTE-10 (UI part).
 
 Rows are plain elements: each row is a `display: contents` wrapper marked
 `job-row job-{id}`; its thumbnail is `job-{id}-thumb`, its buttons
@@ -253,47 +253,15 @@ async def test_order_follows_service(user: User, db, ana):
     assert _row_ids(user) == [new.id, tie_b.id, tie_a.id, old.id]
 
 
-@pytest.mark.parametrize(("count", "note"), [(201, True), (200, False)])
-async def test_list_limit(user: User, db, ana, count, note):
-    """AC-DSH-02: 201 jobs -> 200 rows + note; 200 jobs -> 200 rows, no note."""
-    printer, filament = _catalogs(db)
-    _seed(db, *(_job(printer, filament) for _ in range(count)))
-
-    await _open(user)
-    assert len(_row_ids(user)) == 200
-    if note:
-        await user.should_see(messages.LIST_LIMIT_NOTE)
-    else:
-        await user.should_not_see(messages.LIST_LIMIT_NOTE)
-
-
-async def test_list_limit_per_filter(user: User, db, ana):
-    """AC-DSH-03: 250 FAILED and 10 OK."""
-    printer, filament = _catalogs(db)
-    _seed(
-        db,
-        *(_job(printer, filament, status="FAILED") for _ in range(250)),
-        *(_job(printer, filament) for _ in range(10)),
-    )
-
-    await _open(user)
-    _set_filter(user, "FAILED")
-    await user.should_see(messages.LIST_LIMIT_NOTE)
-    assert len(_row_ids(user)) == 200
-    _set_filter(user, "OK")
-    await user.should_not_see(messages.LIST_LIMIT_NOTE)
-    assert len(_row_ids(user)) == 10
-
-
 async def test_filter_reads_service_with_status(user: User, db, ana, monkeypatch):
     """The filter passes `None` for **Todos** and the status otherwise, to list and count."""
     _catalogs(db)
     calls: list[tuple[str, object]] = []
     real_list, real_count = dashboard.job_service.list_jobs, dashboard.job_service.count_jobs
 
-    def list_jobs(db, filters=None, **kwargs):
+    def list_jobs(db, filters=None, *args, **kwargs):
         calls.append(("list", filters.status))
-        return real_list(db, filters, **kwargs)
+        return real_list(db, filters, *args, **kwargs)
 
     def count_jobs(db, filters=None):
         calls.append(("count", filters.status if filters else None))
@@ -622,8 +590,8 @@ async def test_thumbnails(user: User, db, ana):
     assert dashboard.PLACEHOLDER_SRC in dashboard.THUMBNAIL_ONERROR
 
 
-async def test_filter_resets_on_page_load(user: User, db, ana):
-    """AC-DSH-14: every page load starts on **Todos**."""
+async def test_status_filter_remembered_on_page_load(user: User, db, ana):
+    """AC-DSH-86 (supersedes AC-DSH-14): the status filter is remembered per user (D31)."""
     printer, filament = _catalogs(db)
     ok, failed = _seed(
         db, _job(printer, filament), _job(printer, filament, status="FAILED")
@@ -636,8 +604,8 @@ async def test_filter_resets_on_page_load(user: User, db, ana):
 
     await user.open("/")
     await user.should_see(marker="status-filter")
-    assert _one(user, "status-filter").value == dashboard.ALL
-    assert sorted(_row_ids(user)) == sorted([ok.id, failed.id])
+    assert _one(user, "status-filter").value == "FAILED"
+    assert _row_ids(user) == [failed.id]
 
 
 async def test_reload_reads_catalog_activity(user: User, db, ana):

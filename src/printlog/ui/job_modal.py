@@ -151,13 +151,15 @@ def _save_job(
     payload: BaseModel,
     image_intent: ImageIntent = "keep",
     image_data: bytes | None = None,
-) -> None:
-    """Worker (`run.io_bound`): create or update the job and its image in its own session."""
+) -> int:
+    """Worker (`run.io_bound`): create or update the job and its image in its own session.
+
+    Returns the job's id (the new one after a create).
+    """
     with db_session() as db:
         if job_id is None:
-            job_service.create_job(db, payload, image_intent, image_data)  # type: ignore[arg-type]
-        else:
-            job_service.update_job(db, job_id, payload, image_intent, image_data)  # type: ignore[arg-type]
+            return job_service.create_job(db, payload, image_intent, image_data).id  # type: ignore[arg-type]
+        return job_service.update_job(db, job_id, payload, image_intent, image_data).id  # type: ignore[arg-type]
 
 
 @dataclass
@@ -335,10 +337,20 @@ class _LabourBlock:
 
 
 class JobModal:
-    """The dialog, its inputs and handlers; `reload_list()` re-reads the list keeping the filter."""
+    """The dialog, its inputs and handlers; `reload_list()` re-reads the list keeping the filter.
 
-    def __init__(self, reload_list: Callable[[], bool]) -> None:
+    `show_created(job_id)`, when given, replaces the reload after a create: it
+    shows the page of the new job (D31 *Which page*) and returns the notify
+    text, or `None` when the reload failed (it notified already).
+    """
+
+    def __init__(
+        self,
+        reload_list: Callable[[], bool],
+        show_created: Callable[[int], str | None] | None = None,
+    ) -> None:
         self.reload_list = reload_list
+        self.show_created = show_created
         self.loaded: LoadedJob | None = None
         self.opened = JobForm()
         self.printers: list[PrinterOption] = []
@@ -919,7 +931,7 @@ class JobModal:
             payload = PrintJobUpdate()  # only the image changes
         job_id = None if loaded is None else loaded.id
         try:
-            await run.io_bound(_save_job, job_id, payload, image_intent, image_data)
+            saved_id = await run.io_bound(_save_job, job_id, payload, image_intent, image_data)
         except ValidationError as exc:
             self.show_errors(_validation_errors(exc))
             return
@@ -934,6 +946,11 @@ class JobModal:
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
             return
         self.dialog.close()  # inside the guarded action (§5 *No double submit*)
+        if loaded is None and self.show_created is not None and isinstance(saved_id, int):
+            message = self.show_created(saved_id)
+            if message is not None:
+                ui.notify(message, type="positive")
+            return
         if self.reload_list():
             ui.notify(messages.JOB_CREATED if loaded is None else messages.JOB_SAVED, type="positive")
 

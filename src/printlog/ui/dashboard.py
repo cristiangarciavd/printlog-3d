@@ -1,8 +1,7 @@
 """The `/` page: the print jobs dashboard (spec §5 `/` -> *Job list*).
 
-The list comes from `job_service.list_jobs(db, status)` in the service order
-(`printed_at DESC, id DESC`, at most 200) and is never re-sorted; the limit
-note shows when `count_jobs(db, status)` is over the limit. Like
+The list is one page of `job_service.list_jobs(db, filters, sort, page,
+page_size)` (D31) in the service order, never re-sorted. Like
 `ui/catalogs.py`, the table is a CSS grid of plain elements (one `display:
 contents` wrapper per row, marked `job-row job-{id}`), so the `User` fixture
 sees every cell text and finds each row's buttons by marker
@@ -10,9 +9,24 @@ sees every cell text and finds each row's buttons by marker
 
 States, in priority order (one message at a time): no active printer or
 filament (the list is still shown below it); then, with an empty list, *no
-jobs at all* or *no jobs with this filter*. The status filter is kept per
-page instance (every page load starts on **Todos**). Reads run on the loop
-(non-mutating); names and labels come only from the job's snapshot columns.
+jobs at all* or *no jobs with this filter* (with **Limpiar filtros**). Reads
+run on the loop (non-mutating); names and labels come only from the job's
+snapshot columns.
+
+Filters, sort and pager (D31, #137): the status toggle, `Buscar pieza`
+(debounced in the browser), `Impresora`, `Material`, `Desde` / `Hasta`
+(applied on blur, Enter or a picker choice; an invalid text shows its error
+and is not applied), **Limpiar filtros** and the *Filtros activos* badge;
+`Ordenar por`, the direction button and the clickable `Fecha` / `Pieza` /
+`Costo` headers; under the list the range, the `ui.pagination` and `Por
+página`. A filter, sort or page-size change goes to page 1; an edit, delete,
+recalculation or `not_found` reload keeps the page (the service clamps it); a
+create opens the page of the new job (`job_page_of()`), or page 1 with its own
+notify when the filters hide it. Code that sets a control (the pager after a
+load, the selects after an options refresh, **Limpiar filtros**) does so under
+`_syncing`, so its change handler does not run a second query. The filters,
+sort and page size are stored per user in `job_list_prefs` (`column_prefs`)
+and checked on load; the page is never stored.
 
 **Nueva impresión** (enabled exactly when `can_create`) and each row's
 **Editar** open the one `JobModal` (`ui/job_modal.py`), built once outside
@@ -29,10 +43,12 @@ Each row's **Presupuesto PDF** (enabled for `OK` jobs only) opens the one
 `QuoteModal` (`ui/quote_modal.py`), also built once outside the container.
 
 **Recalcular con precios actuales** (D15), next to the filter, is enabled
-exactly when the current filter has jobs (re-evaluated on every render). A
-click re-reads `count_jobs(db, status)` and opens the one bulk confirmation,
-built once outside the container and not `persistent` either; it keeps the
-filter shown when it opened. Its **Recalcular** follows the delete pattern
+exactly when the current filters have jobs and no date input holds an invalid
+text (D31 default 17; then its tooltip says why). A click first applies the
+`Buscar pieza` text the browser holds (a pending debounce), re-reads
+`count_jobs(db, filters)` and opens the one bulk confirmation, built once
+outside the container and not `persistent` either; it lists the filters under
+its title and keeps the filters shown when it opened. Its **Recalcular** follows the delete pattern
 (`InFlightGuard`, `@require_user`, `_recalculate_jobs()` in `run.io_bound`)
 and always closes the confirmation; only a success reloads the list.
 
@@ -72,8 +88,10 @@ the lines as rendered, then a bold `Total` row with `supplies_cost`).
 """
 
 import base64
+import dataclasses
 import logging
-from datetime import datetime
+from collections.abc import Mapping
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import PurePosixPath
 
@@ -88,12 +106,14 @@ from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
 from printlog.services.errors import NotFoundError
+from printlog.services.print_job import JobFilter, JobPage, JobSort
 from printlog.services.pricing import filament_line_cost, filament_summary
 from printlog.ui import column_prefs, layout, messages
 from printlog.ui.auth_guard import parse_session, require_user
 from printlog.ui.catalogs import go_to_catalogs_url
 from printlog.ui.inflight import InFlightGuard
 from printlog.ui.job_modal import JobModal
+from printlog.ui.parsing import PrintedAtParseError, parse_printed_date
 from printlog.ui.quote_modal import QuoteModal
 from printlog.ui.formatting import (
     failure_reason_preview,
@@ -102,6 +122,7 @@ from printlog.ui.formatting import (
     format_duration,
     format_grams,
     format_int,
+    selector_labels,
 )
 
 logger = logging.getLogger(__name__)
@@ -111,6 +132,14 @@ DASHBOARD_PATH = "/"
 ALL = "ALL"
 """Filter value for **Todos** (`status=None` in the job service)."""
 FILTER_OPTIONS = {ALL: messages.FILTER_ALL, "OK": "OK", "FAILED": "FAILED"}
+SORT_OPTIONS = {
+    "printed_at": messages.HEADER_DATE,
+    "total_cost": messages.HEADER_COST,
+    "part_name": messages.HEADER_PART,
+}
+SORT_COLUMNS = {"date": "printed_at", "part": "part_name", "cost": "total_cost"}
+"""The sortable columns (`column_prefs` key -> `JobSort.key`)."""
+DATE_FIELDS = ("date_from", "date_to")
 
 NO_PRICE = "—"
 """`2x` to `5x` cell of a `FAILED` job; `Insumos` cell of a job without supply lines."""
@@ -177,7 +206,13 @@ _RESIZE_JS = """(e) => {{
     document.removeEventListener("pointercancel", up);
     document.body.style.removeProperty("cursor");
     document.body.style.removeProperty("user-select");
-    if (moved) emit({{column: "{key}", width: width}});
+    if (moved) {{
+      // The click after a drag must not reach the sortable header (D31).
+      const swallow = (ev) => ev.stopPropagation();
+      window.addEventListener("click", swallow, {{capture: true, once: true}});
+      setTimeout(() => window.removeEventListener("click", swallow, {{capture: true}}), 0);
+      emit({{column: "{key}", width: width}});
+    }}
   }};
   document.body.style.cursor = "col-resize";
   document.body.style.userSelect = "none";
@@ -246,10 +281,83 @@ def _stored_values(job: PrintJob) -> dict[str, object]:
     return values
 
 
-def _recalculate_jobs(status: job_service.JobStatus | None) -> int:
+def _recalculate_jobs(filters: JobFilter) -> int:
     """The bulk recalculation worker (blocking; run in `run.io_bound`), with its own session."""
     with db_session() as db:
-        return job_service.recalculate_jobs(db, job_service.JobFilter(status=status))
+        return job_service.recalculate_jobs(db, filters)
+
+
+def default_descending(key: str) -> bool:
+    """A sort key's default direction: `Fecha` and `Costo` descending, `Pieza` ascending."""
+    return key != "part_name"
+
+
+def has_filters(filters: JobFilter) -> bool:
+    """Whether any filter is set (a blank `Buscar pieza` is none)."""
+    return bool(filters.part_name.strip()) or dataclasses.replace(filters, part_name="") != JobFilter()
+
+
+def filters_summary(
+    filters: JobFilter, printers: Mapping[int, str], materials: Mapping[str, str]
+) -> str:
+    """The bulk confirmation's filter line (D31 default 17), in toolbar order."""
+    items: list[str] = []
+    if filters.status is not None:
+        items.append(filters.status)
+    if text := filters.part_name.strip():
+        items.append(messages.RECALCULATE_FILTER_PART.format(text=text))
+    if filters.printer_id is not None:
+        name = printers.get(filters.printer_id, f"#{filters.printer_id}")
+        items.append(messages.RECALCULATE_FILTER_PRINTER.format(name=name))
+    if filters.material_key is not None:
+        material = materials.get(filters.material_key, filters.material_key)
+        items.append(messages.RECALCULATE_FILTER_MATERIAL.format(material=material))
+    if filters.date_from is not None:
+        items.append(messages.RECALCULATE_FILTER_FROM.format(date=filters.date_from.strftime("%d/%m/%Y")))
+    if filters.date_to is not None:
+        items.append(messages.RECALCULATE_FILTER_TO.format(date=filters.date_to.strftime("%d/%m/%Y")))
+    if not items:
+        return messages.RECALCULATE_NO_FILTERS
+    return messages.RECALCULATE_FILTERS.format(items=" · ".join(items))
+
+
+def pager_range(page: JobPage, page_size: int) -> str:
+    """*"{desde}–{hasta} de {total}"* of a non-empty page."""
+    start = (page.page - 1) * page_size + 1
+    return messages.PAGER_RANGE.format(
+        start=format_int(start),
+        end=format_int(start + len(page.items) - 1),
+        total=format_int(page.total),
+    )
+
+
+def page_count(total: int, page_size: int) -> int:
+    return max(1, -(-total // page_size))
+
+
+def parse_filter_date(text: str) -> date | None:
+    """A `Desde` / `Hasta` text as a date; raises `PrintedAtParseError` when invalid."""
+    return parse_printed_date(text, "UTC").date()
+
+
+@dataclasses.dataclass
+class Loaded:
+    """One read of the dashboard: states, the page and the filter options."""
+
+    can_create: bool
+    page: JobPage
+    any_jobs: bool
+    printers: dict[int, str]
+    materials: dict[str, str]
+    hidden_new: bool = False
+    """After a create: the filters hide the new job."""
+
+
+def _read_options(db) -> tuple[dict[int, str], dict[str, str]]:
+    """The `Impresora` options (every catalog printer, *Duplicate names* suffix) and `Material`."""
+    printers = printer_service.list_printers(db)
+    labels = selector_labels([(p.id, p.name, True) for p in printers])
+    return labels, dict(job_service.list_job_materials(db))
 
 
 def recalculate_title(n: int) -> str:
@@ -326,16 +434,15 @@ def quote_enabled(job: PrintJob) -> bool:
 
 
 class Dashboard:
-    """The section title, filter, **Nueva impresión**, state message, list and note."""
+    """The section title, toolbar, filters, state message, list and pager."""
 
     def __init__(self) -> None:
-        self.status = ALL
         self.new_job_buttons: list[ui.button] = []
-        self.modal = JobModal(self.reload)
+        self.modal = JobModal(self.reload, self.show_created)
         self.quote = QuoteModal(self.reload)
         self.deleting: int | None = None
         self._build_delete_dialog()
-        self.recalculate_status: job_service.JobStatus | None = None
+        self.recalculate_filters = JobFilter()
         self.row_recalculate_guards: dict[int, InFlightGuard] = {}
         self.row_recalculate_buttons: dict[int, ui.button] = {}
         self._build_recalculate_dialog()
@@ -343,26 +450,339 @@ class Dashboard:
         self._build_supplies_dialog()
         session = parse_session(dict(nicegui_app.storage.user))
         self.user_id = None if session is None else session.user_id
-        self.hidden = (
-            frozenset() if self.user_id is None else column_prefs.load_hidden(self.user_id)
+        entry = None if self.user_id is None else column_prefs.load_entry(self.user_id)
+        self.hidden = column_prefs.hidden_columns(entry)
+        self.widths: dict[str, int] = column_prefs.stored_widths(entry)
+        with db_session() as db:
+            self.printer_options, self.material_options = _read_options(db)
+        # Stored values are checked against the current options (§5 *Remembered per user*).
+        self.filters = column_prefs.stored_filters(
+            entry, self.printer_options.keys(), self.material_options.keys()
         )
-        self.widths: dict[str, int] = (
-            {} if self.user_id is None else column_prefs.load_widths(self.user_id)
-        )
+        self.sort = column_prefs.stored_sort(entry)
+        self.page_size = column_prefs.stored_page_size(entry)
+        self.page = 1
+        self.date_invalid = {field: False for field in DATE_FIELDS}
+        self._syncing = False
         self.grid: ui.element | None = None
         self.column_checks: dict[str, ui.checkbox] = {}
-        self.loaded: tuple[bool, list[PrintJob], int, int] | None = None
+        self.loaded: Loaded | None = None
         ui.label(messages.NAV_JOBS).classes("text-h5")
         with ui.row().classes("w-full items-center gap-4"):
-            ui.toggle(FILTER_OPTIONS, value=ALL, on_change=self._on_filter).mark("status-filter")
-            self.recalculate_all_button = ui.button(
-                messages.RECALCULATE_ALL, on_click=self.open_recalculate
-            ).props("outline").mark("recalculate-all")
+            self.status_toggle = ui.toggle(
+                FILTER_OPTIONS, value=self.filters.status or ALL, on_change=self._on_filter
+            ).mark("status-filter")
+            with ui.element("span") as self.recalculate_wrap:
+                self.recalculate_all_button = ui.button(messages.RECALCULATE_ALL).props(
+                    "outline"
+                ).mark("recalculate-all")
+            self.recalculate_tooltip: ui.tooltip | None = None
             ui.space()
             self._new_job_button("new-job")
             self._column_picker()
+        self._build_filters()
+        # The browser sends the `Buscar pieza` text it holds, so a pending
+        # debounce is applied before the count (D31 default 17).
+        self.recalculate_all_button.on(
+            "click", self._on_recalculate_all, js_handler=self._search_text_js()
+        )
         self.content = ui.column().classes("w-full gap-4").mark("job-content")
-        self.render(*self.load())
+        self._build_pager()
+        self.render(self.load())
+
+    # --- Toolbar: filters and sort (not mutating: a list query, §5) ---
+
+    def _search_text_js(self) -> str:
+        return (
+            "() => { const el = getHtmlElement(%d); "
+            "const input = el && el.querySelector('input'); "
+            "emit(input ? input.value : null); }" % self.search.id
+        )
+
+    def _build_filters(self) -> None:
+        filters = self.filters
+        with ui.row().classes("w-full items-center gap-2") as self.filter_row:
+            self.search = (
+                ui.input(messages.SEARCH_PART, value=filters.part_name, on_change=self._on_filter)
+                .props(f"clearable dense debounce=300 maxlength={column_prefs.PART_NAME_MAX}")
+                .mark("job-list-search")
+            )
+            self.printer_select = (
+                ui.select(
+                    {ALL: messages.FILTER_ALL_F} | self.printer_options,
+                    value=filters.printer_id or ALL,
+                    label=messages.FILTER_PRINTER,
+                    on_change=self._on_filter,
+                )
+                .props("dense")
+                .classes("min-w-[8rem]")
+                .mark("job-list-printer")
+            )
+            self.material_select = (
+                ui.select(
+                    {ALL: messages.FILTER_ALL} | self.material_options,
+                    value=filters.material_key or ALL,
+                    label=messages.FILTER_MATERIAL,
+                    on_change=self._on_filter,
+                )
+                .props("dense")
+                .classes("min-w-[7rem]")
+                .mark("job-list-material")
+            )
+            self.date_inputs = {
+                "date_from": self._date_input("date_from", messages.DATE_FROM, filters.date_from),
+                "date_to": self._date_input("date_to", messages.DATE_TO, filters.date_to),
+            }
+            self.clear_button = (
+                ui.button(messages.CLEAR_FILTERS, on_click=self.clear_filters)
+                .props("flat")
+                .mark("job-list-clear-filters")
+            )
+            self.filters_badge = ui.badge(messages.FILTERS_ACTIVE, color="warning").mark(
+                "job-list-filters-active"
+            )
+            ui.space()
+            self.sort_select = (
+                ui.select(
+                    SORT_OPTIONS,
+                    value=self.sort.key,
+                    label=messages.SORT_BY,
+                    on_change=self._on_sort_select,
+                )
+                .props("dense")
+                .classes("min-w-[7rem]")
+                .mark("job-list-sort")
+            )
+            self.sort_button = (
+                ui.button(on_click=self.toggle_direction)
+                .props("flat round dense")
+                .mark("job-list-sort-direction")
+            )
+            with self.sort_button:
+                self.sort_tooltip = ui.tooltip("")
+            self._sync_sort_controls()
+
+    def _date_input(self, field: str, label: str, value: date | None) -> ui.input:
+        """`Desde` / `Hasta`: `dd/mm/aaaa` with a picker, applied on blur, Enter or a pick."""
+        text = "" if value is None else value.strftime("%d/%m/%Y")
+        marker = "job-list-date-from" if field == "date_from" else "job-list-date-to"
+        with ui.input(label, value=text).props("clearable dense").classes("w-36").mark(
+            marker
+        ) as date_input:
+            with ui.menu().props("no-parent-event") as menu:
+                picker = ui.date(
+                    value=text or None,
+                    mask="DD/MM/YYYY",
+                    on_change=lambda e, f=field, m=menu: self._on_date_pick(f, e.value, m),
+                )
+            with date_input.add_slot("append"):
+                ui.icon("event").classes("cursor-pointer").on("click", menu.open)
+        date_input.on("blur", lambda f=field: self.apply_date(f))
+        date_input.on("keydown.enter", lambda f=field: self.apply_date(f))
+        date_input.on_value_change(lambda e, f=field: self._on_date_text(f, e.value))
+        date_input.picker = picker  # type: ignore[attr-defined]
+        return date_input
+
+    def _on_date_text(self, field: str, value: str | None) -> None:
+        """Emptying a date (or its clear icon) removes the bound at once; typing waits for blur."""
+        if self._syncing or (value or "").strip():
+            return
+        self.apply_date(field)
+
+    def _on_date_pick(self, field: str, value: str | None, menu: ui.menu) -> None:
+        if self._syncing:
+            return
+        menu.close()
+        self._set_silently(self.date_inputs[field], value or "")
+        self.apply_date(field)
+
+    def apply_date(self, field: str) -> None:
+        """Check a date input's text; a valid one (or empty) is applied, an invalid one is not."""
+        date_input = self.date_inputs[field]
+        text = (date_input.value or "").strip()
+        try:
+            bound = parse_filter_date(text) if text else None
+        except PrintedAtParseError:
+            date_input.error = messages.INVALID_DATE
+            self.date_invalid[field] = True
+            self._sync_toolbar()
+            return
+        date_input.error = None
+        self.date_invalid[field] = False
+        self._set_silently(date_input.picker, None if bound is None else bound.strftime("%d/%m/%Y"))
+        if getattr(self.filters, field) == bound:
+            self._sync_toolbar()
+            return
+        self._apply_filters(dataclasses.replace(self.filters, **{field: bound}))
+
+    def _set_silently(self, element: ui.element, value: object) -> None:
+        self._syncing = True
+        try:
+            element.value = value  # type: ignore[attr-defined]
+        finally:
+            self._syncing = False
+
+    def _on_filter(self) -> None:
+        if self._syncing:
+            return
+        status = self.status_toggle.value
+        printer = self.printer_select.value
+        material = self.material_select.value
+        filters = dataclasses.replace(
+            self.filters,
+            status=None if status in (ALL, None) else status,
+            part_name=self.search.value or "",
+            printer_id=None if printer in (ALL, None) else printer,
+            material_key=None if material in (ALL, None) else material,
+        )
+        self._apply_filters(filters)
+
+    def _apply_filters(self, filters: JobFilter) -> None:
+        """A filter change: store it and go to page 1."""
+        self.filters = filters
+        self.page = 1
+        if self.user_id is not None:
+            column_prefs.save_list_key(
+                self.user_id, column_prefs.FILTERS, column_prefs.filters_json(filters)
+            )
+        self.reload()
+
+    def clear_filters(self) -> None:
+        """**Limpiar filtros**: the filters only (not the sort or the page size)."""
+        self._syncing = True
+        try:
+            self.status_toggle.value = ALL
+            self.search.value = ""
+            self.printer_select.value = ALL
+            self.material_select.value = ALL
+            for field, date_input in self.date_inputs.items():
+                date_input.value = ""
+                date_input.error = None
+                date_input.picker.value = None  # type: ignore[attr-defined]
+                self.date_invalid[field] = False
+        finally:
+            self._syncing = False
+        self._apply_filters(JobFilter())
+
+    def _on_sort_select(self, event) -> None:
+        if self._syncing or event.value not in SORT_OPTIONS:
+            return
+        self.apply_sort(JobSort(key=event.value, descending=default_descending(event.value)))
+
+    def toggle_direction(self) -> None:
+        self.apply_sort(JobSort(key=self.sort.key, descending=not self.sort.descending))
+
+    def sort_by_column(self, key: str) -> None:
+        """A sortable header: toggle the sorted column, else sort by it in its default direction."""
+        if key == self.sort.key:
+            self.toggle_direction()
+        else:
+            self.apply_sort(JobSort(key=key, descending=default_descending(key)))  # type: ignore[arg-type]
+
+    def apply_sort(self, sort: JobSort) -> None:
+        self.sort = sort
+        self.page = 1
+        if self.user_id is not None:
+            column_prefs.save_list_key(self.user_id, column_prefs.SORT, column_prefs.sort_json(sort))
+        self._sync_sort_controls()
+        self.reload()
+
+    def _sync_sort_controls(self) -> None:
+        self._set_silently(self.sort_select, self.sort.key)
+        label = messages.SORT_DESCENDING if self.sort.descending else messages.SORT_ASCENDING
+        self.sort_button.props(f"icon={_arrow(self.sort.descending)}")
+        self.sort_button.props["aria-label"] = label
+        self.sort_tooltip.text = label
+
+    def _sync_toolbar(self) -> None:
+        """**Limpiar filtros**, the badge and the bulk button after any filter or date change."""
+        active = has_filters(self.filters)
+        self.clear_button.set_enabled(active or any(self.date_invalid.values()))
+        self.filters_badge.set_visibility(active)
+        date_invalid = any(self.date_invalid.values())
+        total = 0 if self.loaded is None else self.loaded.page.total
+        self.recalculate_all_button.set_enabled(total > 0 and not date_invalid)
+        if date_invalid and self.recalculate_tooltip is None:
+            with self.recalculate_wrap:
+                self.recalculate_tooltip = ui.tooltip(messages.RECALCULATE_FIX_DATE).mark(
+                    "recalculate-all-tooltip"
+                )
+        elif not date_invalid and self.recalculate_tooltip is not None:
+            self.recalculate_tooltip.delete()
+            self.recalculate_tooltip = None
+
+    def _sync_options(self, printers: dict[int, str], materials: dict[str, str]) -> None:
+        """Refresh the `Impresora` and `Material` options; a selected one that is gone stays selected."""
+        selected_printer, selected_material = self.filters.printer_id, self.filters.material_key
+        if selected_printer is not None and selected_printer not in printers:
+            printers = printers | {
+                selected_printer: self.printer_options.get(selected_printer, f"#{selected_printer}")
+            }
+        if selected_material is not None and selected_material not in materials:
+            materials = materials | {
+                selected_material: self.material_options.get(selected_material, selected_material)
+            }
+        self.printer_options, self.material_options = printers, materials
+        self._syncing = True
+        try:
+            self.printer_select.set_options(
+                {ALL: messages.FILTER_ALL_F} | printers, value=selected_printer or ALL
+            )
+            self.material_select.set_options(
+                {ALL: messages.FILTER_ALL} | materials, value=selected_material or ALL
+            )
+        finally:
+            self._syncing = False
+
+    # --- Pager ---
+
+    def _build_pager(self) -> None:
+        with ui.row().classes("items-center gap-4") as self.pager_row:
+            self.range_label = ui.label().mark("job-list-range")
+            self.pagination = (
+                ui.pagination(1, 1, direction_links=True, on_change=self._on_page)
+                .props("max-pages=7 boundary-links")
+                .mark("job-list-pager")
+            )
+            self.page_size_select = (
+                ui.select(
+                    list(job_service.PAGE_SIZES),
+                    value=self.page_size,
+                    label=messages.PAGE_SIZE,
+                    on_change=self._on_page_size,
+                )
+                .props("dense")
+                .classes("min-w-[6rem]")
+                .mark("job-list-page-size")
+            )
+
+    def _on_page(self, event) -> None:
+        if self._syncing or event.value is None:
+            return
+        self.page = event.value
+        self.reload()
+
+    def _on_page_size(self, event) -> None:
+        if self._syncing or event.value not in job_service.PAGE_SIZES:
+            return
+        self.page_size = event.value
+        self.page = 1
+        if self.user_id is not None:
+            column_prefs.save_list_key(self.user_id, column_prefs.PAGE_SIZE, event.value)
+        self.reload()
+
+    def _sync_pager(self, page: JobPage) -> None:
+        self.pager_row.set_visibility(page.total > 0)
+        if page.total > 0:
+            self.range_label.text = pager_range(page, self.page_size)
+        pages = page_count(page.total, self.page_size)
+        self._syncing = True
+        try:
+            self.pagination.max = pages
+            self.pagination.value = page.page
+        finally:
+            self._syncing = False
+        self.pagination.set_visibility(pages > 1)
 
     def _build_delete_dialog(self) -> None:
         with ui.dialog().mark("delete-dialog") as self.delete_dialog, ui.card().classes("max-w-md"):
@@ -413,6 +833,7 @@ class Dashboard:
             "max-w-md"
         ):
             self.recalculate_heading = ui.label().classes("text-h6").mark("recalculate-title")
+            self.recalculate_scope = ui.label().style(_DIALOG_TEXT).mark("recalculate-filters")
             ui.label(messages.RECALCULATE_TEXT).mark("recalculate-text")
             with ui.row().classes("w-full justify-end"):
                 ui.button(messages.CANCEL, on_click=self.recalculate_dialog.close).props(
@@ -488,14 +909,31 @@ class Dashboard:
                 ui.label(total).classes(f"text-weight-bold {_NUMBER}")
         self.supplies_dialog.open()
 
+    def _on_recalculate_all(self, event) -> None:
+        """The bulk button: apply the browser's `Buscar pieza` text first, then ask."""
+        text = event.args if isinstance(event.args, str) else None
+        if text is not None and text != (self.search.value or ""):
+            self._set_silently(self.search, text)
+            self.filters = dataclasses.replace(self.filters, part_name=text)
+            self.page = 1
+            if self.user_id is not None:
+                column_prefs.save_list_key(
+                    self.user_id, column_prefs.FILTERS, column_prefs.filters_json(self.filters)
+                )
+            if not self.reload():
+                return
+        self.open_recalculate()
+
     def open_recalculate(self) -> None:
         """**Recalcular con precios actuales**: ask for confirmation (not mutating)."""
         if self.recalculate_dialog.value:  # one confirmation at a time
             return
-        status = self.filter_status
+        if any(self.date_invalid.values()):
+            return
+        filters = self.filters
         try:
             with db_session() as db:
-                n = job_service.count_jobs(db, job_service.JobFilter(status=status))
+                n = job_service.count_jobs(db, filters)
         except Exception as exc:  # noqa: BLE001 - never customer text in logs
             logger.error("Counting print jobs failed: %s", type(exc).__name__)
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
@@ -503,8 +941,11 @@ class Dashboard:
         if n == 0:  # the jobs went away since the last render: disable the button
             self.reload()
             return
-        self.recalculate_status = status
+        self.recalculate_filters = filters
         self.recalculate_heading.set_text(recalculate_title(n))
+        self.recalculate_scope.set_text(
+            filters_summary(filters, self.printer_options, self.material_options)
+        )
         self.recalculate_dialog.open()
 
     async def _on_recalculate(self) -> None:
@@ -517,7 +958,7 @@ class Dashboard:
         if not self.recalculate_dialog.value:
             return
         try:
-            changed = await run.io_bound(_recalculate_jobs, self.recalculate_status)
+            changed = await run.io_bound(_recalculate_jobs, self.recalculate_filters)
         except Exception as exc:  # noqa: BLE001 - the service rolled back
             logger.error("Recalculating print jobs failed: %s", type(exc).__name__)
             self.recalculate_dialog.close()
@@ -626,48 +1067,63 @@ class Dashboard:
 
     def _rerender(self) -> None:
         if self.loaded is not None:
-            self.render(*self.loaded)
+            self.render(self.loaded)
 
     def _new_job_button(self, marker: str) -> ui.button:
         button = ui.button(messages.NEW_JOB, on_click=self.modal.open_create).mark(marker)
         self.new_job_buttons.append(button)
         return button
 
-    @property
-    def filter_status(self) -> job_service.JobStatus | None:
-        return None if self.status == ALL else self.status
+    def load(self, show_id: int | None = None) -> Loaded:
+        """States, the current page and the filter options, read in one session on the loop.
 
-    def load(self) -> tuple[bool, list[PrintJob], int, int]:
-        """`(can_create, jobs, matching, total)`, read in one session on the loop."""
-        status = self.filter_status
+        `show_id` (a created job): open the page that shows it, or page 1 when
+        the filters hide it (`hidden_new`).
+        """
+        hidden_new = False
         with db_session() as db:
             has_printer = bool(printer_service.list_printers(db, active_only=True))
             has_filament = bool(filament_service.list_filaments(db, active_only=True))
-            # Until the paged list (#137): the first `LIST_LIMIT` jobs of the status.
-            listed = job_service.list_jobs(
-                db, job_service.JobFilter(status=status), page_size=job_service.LIST_LIMIT
-            )
-            jobs, matching = listed.items, listed.total
-            total = matching if status is None else job_service.count_jobs(db)
-        return has_printer and has_filament, jobs, matching, total
+            printers, materials = _read_options(db)
+            page = self.page
+            if show_id is not None:
+                found = job_service.job_page_of(db, show_id, self.filters, self.sort, self.page_size)
+                hidden_new = found is None
+                page = found or 1
+            listed = job_service.list_jobs(db, self.filters, self.sort, page, self.page_size)
+            # "No jobs at all" is asked only when the filtered total is 0 (§5 *States*).
+            any_jobs = listed.total > 0 or job_service.count_jobs(db) > 0
+        return Loaded(has_printer and has_filament, listed, any_jobs, printers, materials, hidden_new)
 
     def reload(self) -> bool:
-        """Re-read states, list and note keeping the filter; `False` (logged) if it fails."""
+        """Re-read states, list and options keeping the filters, sort and page; `False` (logged) if it fails."""
         try:
             loaded = self.load()
         except Exception:
             logger.exception("Reloading the job list failed")
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
             return False
-        self.render(*loaded)
+        self.render(loaded)
         return True
 
-    def _on_filter(self, event) -> None:
-        self.status = event.value
-        self.reload()
+    def show_created(self, job_id: int) -> str | None:
+        """After a create: the page of the new job; the notify text, or `None` if the reload failed."""
+        try:
+            loaded = self.load(show_id=job_id)
+        except Exception:
+            logger.exception("Reloading the job list failed")
+            ui.notify(messages.UNEXPECTED_ERROR, type="negative")
+            return None
+        self.render(loaded)
+        return messages.JOB_CREATED_HIDDEN if loaded.hidden_new else messages.JOB_CREATED
 
-    def render(self, can_create: bool, jobs: list[PrintJob], matching: int, total: int) -> None:
-        self.loaded = (can_create, jobs, matching, total)
+    def render(self, loaded: Loaded) -> None:
+        self.loaded = loaded
+        page = loaded.page
+        self.page = page.page
+        jobs = page.items
+        can_create = loaded.can_create
+        self._sync_options(loaded.printers, loaded.materials)
         self.new_job_buttons = self.new_job_buttons[:1]
         self.row_recalculate_buttons = {}
         self.content.clear()
@@ -680,15 +1136,19 @@ class Dashboard:
                     ).props("outline").mark("go-to-catalogs")
             elif not jobs:
                 with ui.column().classes("items-start gap-2").mark("state-message"):
-                    ui.label(messages.NO_JOBS if total == 0 else messages.NO_FILTERED_JOBS)
+                    ui.label(messages.NO_FILTERED_JOBS if loaded.any_jobs else messages.NO_JOBS)
+                    if loaded.any_jobs:
+                        ui.button(messages.CLEAR_FILTERS, on_click=self.clear_filters).props(
+                            "flat"
+                        ).mark("job-list-no-results")
                     self._new_job_button("new-job-empty")
             if jobs:
                 self._render_list(jobs)
-                if matching > job_service.LIST_LIMIT:
-                    ui.label(messages.LIST_LIMIT_NOTE).classes("text-grey-8").mark("list-note")
+        self.filter_row.set_visibility(loaded.any_jobs)
+        self._sync_pager(page)
         for button in self.new_job_buttons:
             button.set_enabled(can_create)
-        self.recalculate_all_button.set_enabled(matching > 0)
+        self._sync_toolbar()
         # Keep only the guards of shown jobs, and any still in flight.
         self.row_recalculate_guards = {
             job_id: guard
@@ -721,6 +1181,18 @@ class Dashboard:
         """A header cell; a resizable one has the drag handle on its right edge (#76)."""
         align = _NUMBER if column.numeric else _LEFT
         header = ui.label(column.header).classes(f"text-weight-bold {align}")
+        sort_key = SORT_COLUMNS.get(column.key)
+        if sort_key is not None:
+            # The header is the sort button (D31); the drag handle stops its
+            # clicks, so releasing a drag never changes the sort.
+            header.classes("cursor-pointer").mark(f"job-list-sort-header-{sort_key}")
+            header.props["role"] = "button"
+            header.on("click", lambda k=sort_key: self.sort_by_column(k))
+            if self.sort.key == sort_key:
+                with header:
+                    ui.icon(_arrow(self.sort.descending)).classes("q-ml-xs").mark(
+                        "job-list-sort-arrow"
+                    )
         if not column.resizable:
             return
         # `relative` anchors the handle (inside the cell, not a grid child);
@@ -731,6 +1203,7 @@ class Dashboard:
                 _HANDLE_STYLE
             ).mark(f"job-list-resize-{column.key}")
             handle.props["aria-hidden"] = "true"
+            handle.props["onclick"] = "event.stopPropagation()"
             handle.on("pointerdown", self._on_resize, js_handler=resize_js(column))
 
     def _render_row(
@@ -873,6 +1346,10 @@ class Dashboard:
             guard is None or not guard.in_flight,
             lambda j=job_id: self._on_recalculate_job(j),
         )
+
+
+def _arrow(descending: bool) -> str:
+    return "arrow_downward" if descending else "arrow_upward"
 
 
 def _action(

@@ -265,3 +265,30 @@ def test_recalculate_jobs_uses_the_filter(db, caplog):  # AC-DSH-80
 def test_recalculate_jobs_rejects_a_bare_status(db):
     with pytest.raises(TypeError):
         job_service.recalculate_jobs(db, "OK")
+
+
+@pytest.mark.parametrize("key", ["printed_at", "total_cost", "part_name"])
+@pytest.mark.parametrize("descending", [True, False])
+def test_job_page_of_matches_list_jobs(db, key, descending):
+    """`job_page_of()` is the page `list_jobs()` shows the job on (§5 *Which page*), ties included."""
+    printer = _printer(db)
+    other = _printer(db, "P2")
+    jobs = [
+        _job(
+            db,
+            printer if i % 3 else other,
+            part_name=f"Pieza {i % 4}",
+            printed_at=NOW - timedelta(days=i % 5),
+            total_cost=100 * (i % 6),
+        )
+        for i in range(23)
+    ]
+    sort = JobSort(key=key, descending=descending)
+    for filters in (JobFilter(), JobFilter(printer_id=printer.id)):
+        pages: dict[int, int] = {}
+        for page in range(1, 5):
+            for job in job_service.list_jobs(db, filters, sort, page, 10).items:
+                pages.setdefault(job.id, page)
+        for job in jobs:
+            assert job_service.job_page_of(db, job.id, filters, sort, 10) == pages.get(job.id)
+    assert job_service.job_page_of(db, 99999) is None
