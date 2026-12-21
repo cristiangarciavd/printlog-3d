@@ -54,7 +54,7 @@
   * *Labour rate variable set to `0`:* **Por hora** pre-fills `0`, and the item saves with `labour_cost 0` and no warning.
   * *Two tabs save the variables:* last write wins, with no conflict detection; each tab shows its own loaded values until reload.
   * *Custom price above the cap:* a typed custom price stays capped at `300.000.000`, while a tier quote uses the stored tier with no cap (§4.4).
-* **Accepted edge cases of paging and filters (decision D31; proposed, owner review):**
+* **Accepted edge cases of paging and filters (decision D31; approved 2026-12-21):**
   * *Jobs change between two page loads (another tab saves or deletes):* `LIMIT` / `OFFSET` paging may show a job on two pages or skip one until the list reloads; no warning (the list reloads after every action in this tab).
   * *Stored filters hide jobs:* filters are remembered, so a later visit can open a filtered list; **Limpiar filtros** is enabled and the no-results state names the filter; no banner.
   * *A remembered material or printer that no longer applies:* a material no job uses any more (its last job deleted or edited) is dropped from the stored filter on the next load; printers are never deleted (§3.2), so a stored printer stays valid.
