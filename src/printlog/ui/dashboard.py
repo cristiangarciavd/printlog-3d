@@ -249,7 +249,7 @@ def _stored_values(job: PrintJob) -> dict[str, object]:
 def _recalculate_jobs(status: job_service.JobStatus | None) -> int:
     """The bulk recalculation worker (blocking; run in `run.io_bound`), with its own session."""
     with db_session() as db:
-        return job_service.recalculate_jobs(db, status)
+        return job_service.recalculate_jobs(db, job_service.JobFilter(status=status))
 
 
 def recalculate_title(n: int) -> str:
@@ -495,7 +495,7 @@ class Dashboard:
         status = self.filter_status
         try:
             with db_session() as db:
-                n = job_service.count_jobs(db, status)
+                n = job_service.count_jobs(db, job_service.JobFilter(status=status))
         except Exception as exc:  # noqa: BLE001 - never customer text in logs
             logger.error("Counting print jobs failed: %s", type(exc).__name__)
             ui.notify(messages.UNEXPECTED_ERROR, type="negative")
@@ -643,9 +643,12 @@ class Dashboard:
         with db_session() as db:
             has_printer = bool(printer_service.list_printers(db, active_only=True))
             has_filament = bool(filament_service.list_filaments(db, active_only=True))
-            jobs = job_service.list_jobs(db, status, limit=job_service.LIST_LIMIT)
-            matching = job_service.count_jobs(db, status)
-            total = matching if status is None else job_service.count_jobs(db, None)
+            # Until the paged list (#137): the first `LIST_LIMIT` jobs of the status.
+            listed = job_service.list_jobs(
+                db, job_service.JobFilter(status=status), page_size=job_service.LIST_LIMIT
+            )
+            jobs, matching = listed.items, listed.total
+            total = matching if status is None else job_service.count_jobs(db)
         return has_printer and has_filament, jobs, matching, total
 
     def reload(self) -> bool:

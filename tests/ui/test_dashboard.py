@@ -291,13 +291,13 @@ async def test_filter_reads_service_with_status(user: User, db, ana, monkeypatch
     calls: list[tuple[str, object]] = []
     real_list, real_count = dashboard.job_service.list_jobs, dashboard.job_service.count_jobs
 
-    def list_jobs(db, status=None, limit=200):
-        calls.append(("list", status))
-        return real_list(db, status, limit=limit)
+    def list_jobs(db, filters=None, **kwargs):
+        calls.append(("list", filters.status))
+        return real_list(db, filters, **kwargs)
 
-    def count_jobs(db, status=None):
-        calls.append(("count", status))
-        return real_count(db, status)
+    def count_jobs(db, filters=None):
+        calls.append(("count", filters.status if filters else None))
+        return real_count(db, filters)
 
     monkeypatch.setattr(dashboard.job_service, "list_jobs", list_jobs)
     monkeypatch.setattr(dashboard.job_service, "count_jobs", count_jobs)
