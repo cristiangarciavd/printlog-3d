@@ -25,6 +25,16 @@ of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
   part, and a pager (10, 25 or 50 per page), all remembered per user
 - **Quote PDF:** one page in Spanish (es-AR), with tier, quantity and discount
 
+## Screenshots
+
+TODO (owner): three screenshots with sample data only (no real customer
+names), committed under `docs/screenshots/` and linked relatively. Each slot
+below is replaced by its image.
+
+- **Dashboard with jobs:** TODO, `docs/screenshots/dashboard.png`
+- **Job modal:** TODO, `docs/screenshots/job-modal.png`
+- **Quote PDF page:** TODO, `docs/screenshots/quote-pdf.png`
+
 Architecture in one line: browser ↔ NiceGUI websocket ↔ `services/` ↔
 SQLite. There is no REST API. Stack: Python 3.12, `uv`, FastAPI, NiceGUI 3,
 SQLAlchemy 2, Alembic, `fpdf2`.
