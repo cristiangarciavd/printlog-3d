@@ -133,6 +133,23 @@ The manual UI checklist (spec §7).
     horizontal scroll.
 20. Download a quote PDF at `5x` (#123). Expected: the tier button `5x`
     exists, the PDF shows the `5x` price, and a `FAILED` job has no tier.
+21. Job list (#137, D31): set `Buscar pieza`, `Impresora`, `Material`,
+    `Desde` / `Hasta` and the status, change `Ordenar por` and the direction
+    arrow (or click the `Fecha`, `Pieza` and `Costo` headers), and move
+    through the pager (10, 25, 50 per page). Expected: the list narrows,
+    the order and the range *"{desde}–{hasta} de {total}"* follow, the
+    badge *"Filtros activos"* shows while a filter is set (also after a
+    reload, because filters are remembered), and **Limpiar filtros** clears
+    it. An invalid date shows *"Ingresá una fecha válida (dd/mm/aaaa)."*.
+22. With filters set, press **Recalcular con precios actuales** (#137).
+    Expected: the confirmation lists the active filters and recalculates
+    only the matching jobs.
+23. Open **Catálogos y variables** (#138). Expected: three tabs (`Variables
+    e Impresoras`, `Filamentos`, `Insumos`), printers 5 per page, filaments
+    and supplies 15 per page, each with its search and `Estado` filter (and
+    `Material` on filaments); the last tab and the filters are remembered.
+    From `/` with no printer or filament, **Ir a Catálogos** opens the tab
+    of the missing item.
 
 ### Run log
 
@@ -162,6 +179,9 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-17 | 5425299 (#122) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #122 branch (job modal **Mano de obra**): 2057 passed, 1 skipped (POSIX-only test); the browser check (item 18) is the owner's | none | software-engineer agent |
 | 2026-12-17 | e797cfb (#123) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #123 branch (`5x` in list, picker, quote modal and PDF): see PR #131; AC-DSH-73 at 1280 px (item 19) and the `5x` PDF (item 20) are the owner's | none | software-engineer agent |
 | 2026-12-17 | 76f9983 (#121) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #121 branch (Variables section): 2071 passed, 1 skipped (POSIX-only test) after the section-order fix; the browser check (item 16) is the owner's | none | software-engineer agent |
+| 2026-12-21 | 211aa61 (#136) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #136 branch (D31 data layer, migration 0008): see PR #139 | none | software-engineer agent |
+| 2026-12-21 | 6e40005 (#137) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #137 branch (job list filters, sort, pager): see PR #141; the browser checks (items 21 and 22) are the owner's | none | software-engineer agent |
+| 2026-12-21 | 2f89e6c (#138) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #138 branch (catalog tabs, paging, filters): see PR #140; the browser check (item 23) is the owner's | none | software-engineer agent |
 
 ## Git rules
 
