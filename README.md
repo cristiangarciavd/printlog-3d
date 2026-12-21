@@ -16,9 +16,13 @@ of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
 - **Catalogs and variables:** printers (spare parts and useful life, so wear
   is derived), filaments and supplies, with deactivate and reactivate; the
   **Catálogos y variables** page also holds the kWh price, the error margin
-  and the labour rate
+  and the labour rate;
+  each catalog table has search and status filters and a pager, and the page
+  has three tabs (**Variables e Impresoras**, **Filamentos**, **Insumos**)
 - **Print jobs:** grams, minutes, status, optional image, labour (design and
-  post-processing), cost snapshot and `2x / 3x / 4x / 5x` suggested prices
+  post-processing), cost snapshot and `2x / 3x / 4x / 5x` suggested prices; the list has
+  filters (part, printer, material, dates, status), sorting by date, cost or
+  part, and a pager (10, 25 or 50 per page), all remembered per user
 - **Quote PDF:** one page in Spanish (es-AR), with tier, quantity and discount
 
 Architecture in one line: browser ↔ NiceGUI websocket ↔ `services/` ↔
@@ -102,7 +106,8 @@ one-way: the copy is the only way back to the old version. Migration `0002`
 reversed, and `0004` (supply lines per job, `supplies_cost` and `total_cost`)
 is one-way too. `0005` (the cost variables table) can be reversed; `0006`
 (printer spare parts and useful life) and `0007` (job cost snapshots, labour
-and the `5x` tier) are one-way (decisions D29 and D30). `DEFAULT_KWH_COST`
+and the `5x` tier) are one-way (decisions D29 and D30). `0008` (a part-name search key and
+indexes for the job list filters, D31) can be reversed. `DEFAULT_KWH_COST`
 only seeds the kWh variable on the first start; after that the price is
 edited on **Catálogos y variables**.
 
@@ -120,7 +125,8 @@ edited on **Catálogos y variables**.
   and the quote extras (D28: notes, selected supplies and the **Filamentos**
   row in the PDF) are merged too; the new cost model (D29 and D30: printer spare parts and useful life, the
   error margin, labour, the `5x` tier and the **Variables** section on
-  **Catálogos y variables**) is merged as well; what remains is the M4
+  **Catálogos y variables**) is merged as well, and so is the D31 list work (job list filters, sort and
+  paging, the **Catálogos y variables** tabs and catalog paging); what remains is the M4
   closeout (#63)
 - Work is tracked on the
   [project board](https://github.com/users/cristiangarciavd/projects/1)
