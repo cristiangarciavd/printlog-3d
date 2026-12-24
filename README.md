@@ -25,6 +25,22 @@ of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
   part, and a pager (10, 25 or 50 per page), all remembered per user
 - **Quote PDF:** one page in Spanish (es-AR), with tier, quantity and discount
 
+## Screenshots
+
+Sample data only, taken at 1280 px on 2026-12-23.
+
+**Dashboard with jobs**
+
+![Job list with filters, pager and price tiers](docs/screenshots/dashboard.png)
+
+**Job modal**
+
+![Edit job modal with the price preview](docs/screenshots/job-modal.png)
+
+**Quote PDF page**
+
+![Quote PDF with filaments, notes and supplies](docs/screenshots/quote-pdf.png)
+
 Architecture in one line: browser ↔ NiceGUI websocket ↔ `services/` ↔
 SQLite. There is no REST API. Stack: Python 3.12, `uv`, FastAPI, NiceGUI 3,
 SQLAlchemy 2, Alembic, `fpdf2`.
@@ -43,6 +59,27 @@ Then open <http://127.0.0.1:8080>. The first `uv run printlog` generates
 `SECRET_KEY` and `STORAGE_SECRET` into `.env` at the repository root (it
 logs their names, never their values), creates `data/`, and applies the
 database migrations. Every setting is listed in [`.env.example`](.env.example).
+
+### Configuration
+
+Settings are read from `.env` in `PRINTLOG_HOME` (or from the environment);
+relative paths are resolved against `PRINTLOG_HOME`.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `PRINTLOG_HOME` | the repository root | Folder that holds `.env`, `data/` and `.nicegui`; read only from the environment, never from `.env` |
+| `SECRET_KEY` | generated on the first run | Signs the image URLs; at least 32 characters |
+| `STORAGE_SECRET` | generated on the first run | Signs the NiceGUI browser storage (the session cookie); at least 32 characters |
+| `HOST` | `127.0.0.1` | Address to listen on; `0.0.0.0` exposes the app on the local network |
+| `PORT` | `8080` | Port to listen on (`1`-`65535`) |
+| `SESSION_EXPIRE_MINUTES` | `1440` | Absolute session lifetime in minutes (`1`-`43200`) |
+| `ALLOW_SIGNUP` | `true` | Shows **Crear usuario** on `/login` and enables `/signup` |
+| `DATABASE_URL` | `sqlite:///data/printlog.db` | SQLite database |
+| `UPLOAD_DIR` | `data/uploads` | Folder for job images |
+| `DEFAULT_KWH_COST` | `150` | kWh price in whole ARS (`0`-`10000`); seeds the kWh variable on the first start only |
+| `BUSINESS_NAME` | `3D Print Studio` | Name in the quote PDF header (1-100 characters) |
+| `TIMEZONE` | `America/Argentina/Mendoza` | IANA zone for visible dates; an invalid zone stops the start with an error naming it |
+| `PRINTLOG_ADMIN_USER`, `PRINTLOG_PASSWORD` | unset | First-run admin (see below); read only from the environment |
 
 ### First user
 

@@ -165,6 +165,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-05 | e51172d | Windows 11 | owner's browser | partial: #43 steps 1-4 (D17 discard guard on a dirty catalog modal: outside click and Esc shake and show *¿Descartar los cambios?*; **Seguir editando** keeps the data; **Cancelar** then **Descartar** saves nothing; a clean modal closes without asking) | none | owner |
 | 2026-12-09 | d192ff0 | Windows 11 (10.0.26300) | none | `uv run pytest` on the #58 branch (D20 disabled Guardar): 1136 passed, 1 skipped (POSIX-only test); the browser check is the owner's | none | software-engineer agent |
 | 2026-12-09 | e08ec10 + #50 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #50 branch (per-job recalculation): 1158 passed, 1 skipped (POSIX-only test); the browser check of per-job recalculation is the owner's | none | software-engineer agent |
+| 2026-12-14 | b9f08dd | Windows 11 | owner's browser | full: 1-11, first full pass after the M4.2a merge (catalogs, new job + preview, `27.32` comma message, D17 discard guard, FAILED/OK badges and filters, image upload/replace/remove, bulk and per-job recalculation, quote modal with discount and download, delete, sessions, startup); the 204-character filament label check was not possible as written (each part max 50) | 7 (job list layout: #68), plus owner changes filed as #69, #70, #71 | owner |
 | 2026-12-16 | f986f37 + #92 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #92 branch (filament lines, migration 0002): 1567 passed, 1 skipped (POSIX-only test); the manual job-modal check is the owner's | none | software-engineer agent |
 | 2026-12-16 | task-95 branch (after merging #92) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #95 branch (supplies catalog, migration 0003): 1631 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
 | 2026-12-16 | task-93 branch | Windows 11 | none | `uv run pytest` on the #93 branch (job modal filament lines): 1598 passed, 1 skipped (POSIX-only test); the 16-line 1280 x 720 layout (AC-JOB-57) is the owner's check | none | software-engineer agent |
@@ -172,6 +173,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-16 | task-98 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #98 branch (job list `Insumos` column and supplies dialog): 1751 passed, 1 skipped (POSIX-only test); the 1280 px check (AC-DSH-68) is the owner's | none | software-engineer agent |
 | 2026-12-16 | task-97 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #97 branch (job modal supply lines with **Otro**): 1813 passed, 1 skipped (POSIX-only test); the 16 + 10 line layout at 1280 x 720 (AC-JOB-66) is the owner's check | none | software-engineer agent |
 | 2026-12-16 | task-99 branch | Windows 11 (10.0.26300) | none | `uv run pytest` on the #99 branch (quote notes, selected supplies, `Filamentos` row): 1788 passed, 1 skipped (POSIX-only test); the browser check of the quote modal (notes, **Incluir insumos**, discard guard) and a 2-page PDF is the owner's | none | software-engineer agent |
+| 2026-12-16 | 2d16aba (main after #87) | Windows 11 | owner's browser | full: 1-11 in parts A-G (A: sign-up, password rules, **Mi cuenta**, other session logged out, `ALLOW_SIGNUP=false`; B: catalogs, new/edit job, date only, preview, comma message, D17/D20, duplicate names, inactive, FAILED; C: **Elegir imagen**, replace/remove, errors, placeholder; D: layout, column picker, widths; E: row and bulk recalculation; F: quote PDF, delete; G: start from another folder); not run: the 204-character label / 150-character part name step of item 7 | none | owner |
 | 2026-12-17 | 16a1e5b (#119) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #119 branch (cost variables, migration 0005): 1885 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
 | 2026-12-17 | 4cd04fe (#118) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #118 branch (client fixture scope): 1859 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
 | 2026-12-17 | 637ddc7 (#127) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #127 branch (logging restored after each test): 1885 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
@@ -182,6 +184,65 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-21 | 211aa61 (#136) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #136 branch (D31 data layer, migration 0008): see PR #139 | none | software-engineer agent |
 | 2026-12-21 | 6e40005 (#137) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #137 branch (job list filters, sort, pager): see PR #141; the browser checks (items 21 and 22) are the owner's | none | software-engineer agent |
 | 2026-12-21 | 2f89e6c (#138) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #138 branch (catalog tabs, paging, filters): see PR #140; the browser check (item 23) is the owner's | none | software-engineer agent |
+| 2026-12-21 | 06096df (closeout branch, docs only) | Windows 11 (10.0.26300) | none | closeout `uv run pytest -q`: 2146 passed, 1 skipped (POSIX-only test), 776 s | none | software-engineer agent |
+| 2026-12-21 | 694c0b4 (after D30) | Windows 11, browser | none | owner pass of items 12-20 (D26-D30: filament lines, supplies, quote notes and supplies, variables, labour, 5x and rounded tiers) | none | owner |
+| 2026-12-23 | 06096df | Windows 11, browser, 1280 px, demo data (45 jobs, 7 printers, 30 filaments, 20 supplies) | none | owner pass of items 21-23 (D31) and the item 7 long-text step; README screenshots taken | none | owner |
+
+## MVP closeout (M4.2b, #63)
+
+Status on 2026-12-23: **done**. The owner ran every pending browser check
+with no failed item and supplied the README screenshots.
+
+### Closeout Windows run
+
+`uv run pytest -q` on `main` at 06096df (branch `task-63-mvp-closeout`,
+docs only), Windows 11 (10.0.26300), 2026-12-21: 2146 passed, 1 skipped (POSIX-only test), 1 warning, in 776 s (12 min 56 s). Logged in the
+run log above. The M1.1c Windows run is its first row (147 passed, 1
+skipped).
+
+### Owner browser checks
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Pending steps collected on #35 (from #34, #35, #36, #37, #51, #58), #50's steps, M4.2a item 9 steps | done | run-log rows 2026-12-14 and 2026-12-16; #63 comments |
+| First full pass, items 1-11 (after the M4.2a merge) | done, item 7 failed; fixes #68-#71 merged | run-log row 2026-12-14 (b9f08dd) |
+| Second full pass, items 1-11, parts A-G | done, no failed item | run-log row 2026-12-16 (2d16aba) |
+| Item 7 long-text step (150-character part name, 204-character label = material 50 + color 50 + brand 100) and item 13 | done, no failed item | run-log row 2026-12-23 |
+| Items 12-20 (D26-D30 work after the second full pass) | done, no failed item | run-log row 2026-12-21 (owner) |
+| D31: items 21-23 (job list filters, sort, pager; scoped bulk recalculation; catalog tabs) | done, no failed item | run-log row 2026-12-23 |
+
+### Definition of Done
+
+One row per item of `_docs/spec/scope.md` §8 *Definition of Done (MVP)*.
+
+| # | DoD item (short) | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | `uv run printlog`: `data/`, migrations from empty, any working directory, `PRINTLOG_HOME` paths logged, `HOST`:`PORT`, config errors name the variable | met | #7 / PR #12, #8 / PR #14, #9 / PR #15; run-log rows 2026-12-03 (item 11) and 2026-12-16 (part G) |
+| 2 | Users via CLI, duplicate exit `1`, `set-password` revokes sessions, `/account` (D25), sign-up behind `ALLOW_SIGNUP`, login/logout, 24 h expiry, `@require_user` | met | #10 / PR #17, #11 / PR #21, #74 / PR #82, #77 / PR #85; run-log rows 2026-12-05 (items 1, 2) and 2026-12-16 (part A) |
+| 3 | **Variables** section: kWh price, error margin, labour rate (D30), first-run seed from `DEFAULT_KWH_COST` | met | #119 / PR #125, #121 / PR #132 |
+| 4 | Printers, filaments, supplies: create, edit, deactivate, reactivate; inactive at the bottom; paged and filtered on three tabs (D31); edits do not change jobs | met | #24 / PR #29, #26 / PR #42, #28 / PR #49, #95 / PR #103, #120 / PR #126, #138 / PR #140; run-log rows 2026-12-05 and 2026-12-16 (part B) |
+| 5 | Print jobs: create, edit, filter, sort, page, delete; per-row and bulk recalculation (D23, D15); image; signed thumbnails; filament lines (D26), supply lines (D27), labour (D30), cost model and rounded tiers (D29) | met | #32 / PR #49, #33 / PR #52, #34 / PR #55, #35 / PR #56, #36 / PR #57, #37 / PR #59, #18 / PR #53, #51 / PR #61, #70 / PR #80, #92-#98 / PRs #106-#112, #122 / PR #130, #123 / PR #131, #136 / PR #139, #137 / PR #141; run-log row 2026-12-16 (parts B-E) |
+| 6 | es-AR number parsing and hints, Spanish validation errors, no-catalog block, in-flight guard, `run.io_bound` | met | #25 / PR #41, #43 / PR #47, #58 / PR #60; run-log rows 2026-12-05 (item 3) and 2026-12-16 (part B) |
+| 7 | Quote PDF: ARS, DejaVu, image box only with an image, single page for the §4.4 inputs, `2x`-`5x`/custom, quantity and discount bounds, zero-price rejection, slug fallback, `Filamentos` row, notes and supplies (D28) | met | #62 / PR #66, M4.2a / PR #67, #99 / PR #114, #123 / PR #131; run-log rows 2026-12-14 and 2026-12-16 (part F) |
+| 8 | First run generates missing secrets into `.env`, seeds the admin or logs `create-admin` (D6) | met | #9 / PR #15; run-log rows 2026-12-03 and 2026-12-05 (item 1) |
+| 9 | `uv run pytest` 100% in CI and in the two manual Windows runs; checklist meets the §7 run and re-run rules | met | CI on `main` 06096df: <https://github.com/cristiangarciavd/printlog-3d/actions/runs/50904256591>; Windows runs: run-log rows 2026-12-03 (M1.1c) and 2026-12-21 (closeout); full run with no failed item: run-log row 2026-12-16 |
+| 10 | Dates `dd/mm/aaaa` in `TIMEZONE` (D22); naive timestamps read as UTC; no coverage threshold | met | #69 / PR #81; run-log row 2026-12-16 (part B, date only) |
+| 11 | Repository files, English docs, one issue per §10 task on a Project board with merged PRs (D4) | met, except the tracker gaps below | `README.md` (configuration table added in the closeout PR; screenshots in `docs/screenshots/`), `AGENTS.md`, `_docs/agents.md`, `.claude/agents/`, this file, `_docs/task-template.md`, `_docs/lessons.md`, `_docs/spec/`, `.github/ISSUE_TEMPLATE/task.md`, `.github/pull_request_template.md`, `.env.example`, `.gitignore`, `.gitattributes`, `.github/workflows/tests.yml`; board <https://github.com/users/cristiangarciavd/projects/1>; M0.1 / PR #4 |
+
+### Known gaps
+
+| Gap | Owner decision or status |
+| --- | --- |
+| M0.1 has no issue; its work is PR #4 | Owner decision (2026-12-13, #63): PR #4 is the evidence |
+| #7 and #9 have no Engineer start comment | Owner decision (2026-12-13, #63): recorded as a gap; an after-the-fact note on each issue points to PR #12 and PR #15 |
+| The GitHub Project board was created in M4 (2026-12-13), not in M0.1 | Recorded (#63); board: <https://github.com/users/cristiangarciavd/projects/1> |
+| Issues were created by hand with `gh` by the orchestrator, not by a committed `scripts/create_issues.py` (AC-DOC-05) | Recorded (#63) |
+| No GitHub issue or PR templates in `.github/` (DoD item 11) | Done in the closeout PR: `.github/ISSUE_TEMPLATE/task.md`, `.github/pull_request_template.md` |
+| README had no configuration table (AC-DOC-01) | Done in the closeout PR: *Configuration* in `README.md` |
+| README screenshots (dashboard, job modal, quote PDF page) | Done: owner screenshots of 2026-12-23 in `docs/screenshots/` |
+| Umbrella issues #89 (D26) and #90 (D27) stayed open after their sub-issues (#92-#99) closed | Closed by the orchestrator on 2026-12-21 |
+| #102 (D30) and #134 (D31) were closed without a closing PR (split into #119-#122 and #136-#138; PR #135 is the D31 spec) | Recorded |
+| Browser checks for items 12-23 and the item 7 long-text step | Done (table above) |
 
 ## Git rules
 
