@@ -22,6 +22,13 @@
 * **Execution order (solo, one task at a time):** `M0.1` → `M1.1a` → `M1.1b` → `M1.1c` → `M1.2a` → `M1.2b` → `M2.1` → `M3.1` → *checkpoint 1* → `M3.2` → `M2.0` → `M2.2` → `M3.3a` → `M3.6a` → `M3.3b` → `M3.4` → `M3.5a` → `M3.5b` → `M3.6b` → `M3.5c` → `M3.6c` → *checkpoint 2* → `M4.1` → `M4.2`. This order keeps every contingency-cut target (cut A → `M3.2`; cuts B/C → `M4.1`/`M4.2`) unstarted at its checkpoint. A task ID without a letter (e.g., "`M1.1` done") means all its lettered parts are merged.
 * **Every task** follows `_docs/task-template.md`: *Read first* (spec sections), *Context*, *Depends on*, *Acceptance Criteria*, and *Tests* (the tests the PR adds; a task is not done while CI is red). Manual checks name their `_docs/process.md` checklist item numbers and add a run-log row.
 
+### After the MVP — Calculadora (#104, decision D32)
+Spec #145 (this spec, ~6 h). Strictly sequential; each issue holds its full task (template) and its cases in `acceptance/f19-calculator.md`:
+* **#148 — Pure calculator pricing function** (~5 h): `pricing.compute_piece_costs()`, `PieceInputs`, `PieceCosts`, the commission; `compute_job_costs()` takes its numbers from it (§4.1 *Calculator*). Depends on #145.
+* **#149 — `/calculator` page, part 1** (~10 h): header link, filaments, print time, printer and power, kWh and margin, live result and tiers, `—` state, **Limpiar** (§5 `/calculator`). Depends on #148.
+* **#150 — `/calculator` page, part 2** (~8 h): supplies, labour, commission, `Ganancia` and `Con comisión`; the owner's browser check. Depends on #149.
+* Follow-ups, not estimated: #146 (profiles), #147 (job, quote or summary from the result).
+
 ### M0 — Repo & Agent Process
 * **M0.1 — Repository, Agent Process & CI Setup:**
   * *Read first:* header, §2, §7 *CI*, §8 *DoD*, §10.

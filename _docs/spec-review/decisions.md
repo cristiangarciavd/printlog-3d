@@ -146,3 +146,26 @@ The owner approved PR #135 on 2026-12-21: D31, every default below and every new
   16. **Tabs and D17 / D20:** every catalog modal is a dialog over the page, so the tabs cannot be clicked while one is open; D17 (discard guard) and D20 (**Guardar** disabled until a change) apply as before. The **Variables** section is not a modal: leaving its tab does not drop or warn about its unsaved text (default 15), and leaving the page drops it as before.
   17. **Bulk recalculation shows its scope (spec-review round 11 H4):** **Recalcular con precios actuales** is disabled while `Desde` or `Hasta` holds an invalid date (tooltip *"Corregí la fecha para recalcular."*); a click first applies the `Buscar pieza` text still waiting for its debounce, then counts; the confirmation lists the applied filters under its title (*"Filtros: FAILED · pieza «soporte» · Impresora P1"*, or *"Todos los trabajos."*). The recalculation cannot be undone, so its scope must be the one the toolbar shows.
   18. **Task split:** after the owner approves this spec, the PM splits D31 into §10 tasks with estimates and re-points the *Task* column of the new cases (now `#134`, the spec issue). *(Process, as D30 default 14.)*
+
+## Owner decisions, the Calculadora page (decided 2026-12-24 on #145; spec PR pending owner approval)
+
+- **D32 — Calculadora page (`/calculator`, after the MVP, #104):** a page for what-if piece costs and prices that writes nothing. The owner answered the #104 questions on 2026-12-24 (#145), each as the PM recommended:
+  1. **Commission:** the price with commission grosses the tier up so that the tier is what is left after the channel keeps `c %`: `round_up_100(price_k / (1 − c/100))`, computed exactly as `round_up_100(ceil(price_k · 100 / (100 − c)))`. `c` is typed only on the calculator (no variable on `/catalogs`); default `0 %`, which leaves the tiers unchanged.
+  2. **Tiers:** the four fixed tiers `2x`-`5x` of D29; no custom multiplier and no percentage-profit mode.
+  3. **Persistence:** the calculator does not keep its inputs after a reload (or after leaving the page).
+  4. **No job or quote from the result in v1:** creating a job, a quick quote PDF or a copied summary from the result is #147; saved profiles and pieces from other profiles are #146.
+  5. **Header order:** **Trabajos** | **Calculadora** | **Catálogos y variables** | **Mi cuenta** | **Salir**.
+- **Spec defaults for D32 (proposed in the spec PR for #145; the owner may change them before approving):**
+  1. **One formula:** a pure function `pricing.compute_piece_costs(inputs: PieceInputs) -> PieceCosts` over raw values computes the piece; `compute_job_costs()` calls it for `production_cost`, `supplies_cost`, `labour_cost`, `total_cost` and the tiers (§4.1 *Calculator*), so a job and the calculator with the same inputs cannot disagree (E17, E18, E20).
+  2. **Breakdown terms:** `Material`, `Electricidad`, `Desgaste` and `Margen de error` are display-only ceilings of each term; they need not add up to `Costo de producción`, which keeps the one exact ceiling (E21, like E3).
+  3. **Profit:** `Ganancia` per tier is `price_k − total_cost` (shown only on the calculator; the job list still shows no profit, §4.1).
+  4. **Commission input:** `Comisión de venta (%)`, a whole number `0`-`99` (`parse_int`); empty means `0`. An invalid value shows its error and `—` in the `Con comisión` column only; the rest of the result stays.
+  5. **Inputs and bounds:** the job and catalog limits (§3.1) and their error texts; the calculator's only new bound is the commission (`El máximo es 99.`).
+  6. **Print time:** one `Tiempo de impresión (min)` input with the duration helper, as the job modal (not separate hours and minutes).
+  7. **Pre-fills:** a filament pick fills `Precio ($/kg)`, a printer pick fills `Potencia (W)`, `Precio de repuestos ($)` and `Vida útil (h)`, all editable; kWh and margin come from the variables when the page opens, the labour rate on the first switch to **Por hora** (as the job modal). Only active catalog items are offered. With exactly one active printer (or filament) it is preselected, as in the job modal.
+  8. **Lines:** filaments `1`-`16` (as a job; the same filament may be on two lines, since nothing is validated against the catalog), supplies `0`-`10` as the job modal (catalog supply at its current unit cost, or **Otro** with name and unit cost).
+  9. **Live result and `—`:** the result updates on every change; while a needed input is empty or invalid every amount shows `—` with a hint naming the first incomplete group (production, then supplies, then labour).
+  10. **Limpiar:** resets every input to the state the page opened with (no confirmation).
+  11. **Nothing written:** the page reads the catalogs and the variables once when it opens; it never writes to the database or disk, has no `@require_user` handler, and logs no input or result values.
+  12. **Layout:** inputs on the left; the **Resultado** card on the right stays visible while the inputs scroll (1280 px wide target, D11).
+  13. **Task split:** the implementation is #148 (pricing function), #149 (page with filaments, time, printer and power) and #150 (supplies, labour, commission, profit), in that order (§10 *After the MVP*); their acceptance cases are in `acceptance/f19-calculator.md`.
