@@ -23,10 +23,25 @@
 * **Every task** follows `_docs/task-template.md`: *Read first* (spec sections), *Context*, *Depends on*, *Acceptance Criteria*, and *Tests* (the tests the PR adds; a task is not done while CI is red). Manual checks name their `_docs/process.md` checklist item numbers and add a run-log row.
 
 ### After the MVP — Calculadora (#104, decision D32)
-Spec #145 (this spec, ~6 h). Strictly sequential; each issue holds its full task (template) and its cases in `acceptance/f19-calculator.md`:
-* **#148 — Pure calculator pricing function** (~5 h): `pricing.compute_piece_costs()`, `PieceInputs`, `PieceCosts`, the commission; `compute_job_costs()` takes its numbers from it (§4.1 *Calculator*). Depends on #145.
-* **#149 — `/calculator` page, part 1** (~10 h): header link, filaments, print time, printer and power, kWh and margin, live result and tiers, `—` state, **Limpiar** (§5 `/calculator`). Depends on #148.
-* **#150 — `/calculator` page, part 2** (~8 h): supplies, labour, commission, `Ganancia` and `Con comisión`; the owner's browser check. Depends on #149.
+Spec #145 (~6 h). Normative like the M0-M4 tasks: each issue body copies its entry below. Strictly sequential.
+* **#148 — Pure calculator pricing function (~5 h):**
+  * *Read first:* §4.1 *Rounding*, *Implementation*, *Calculator*; §4.2 *Single cost function*; E1-E23; `_docs/lessons.md` *Exact cost rounding*.
+  * *Context:* one formula for jobs and the calculator (D32 default 1).
+  * *Depends on:* #145.
+  * *Acceptance Criteria:* `compute_piece_costs()`, `PieceInputs`, `PieceCosts`, `TierCosts` in `services/pricing.py` per §4.1; `compute_job_costs()` takes its numbers from it with its signature and snapshot rules unchanged; cases AC-CALC-01 to 10; every F5 case passes unchanged; no `float`; only `pricing.py` and its unit tests change.
+  * *Tests:* unit tests for AC-CALC-01 to 10, including the `fractions.Fraction` property test (AC-CALC-10).
+* **#149 — `/calculator` page, part 1 (~10 h):**
+  * *Read first:* §5 *Layout* (header) and `/calculator`; *UI texts* `/calculator` row and the `{le}` map; §3.1 bounds; D32.
+  * *Context:* filaments, print time, printer and power, kWh and margin, the live result and tiers, the `—` state, **Limpiar**; supplies, labour and commission come in #150.
+  * *Depends on:* #148.
+  * *Acceptance Criteria:* `schemas/calculator.py` (`CalculatorInput`), `ui/calculator.py`, the header link; cases AC-CALC-11 to 24; the existing header assertions in the UI tests are updated to the D32 order, and AC-USR-01's header is superseded by AC-CALC-11; nothing is written (AC-CALC-23).
+  * *Tests:* `User` tests for AC-CALC-11 to 24; a schema unit test for each field's bounds and error key.
+* **#150 — `/calculator` page, part 2 (~8 h):**
+  * *Read first:* §5 `/calculator` *Insumos*, *Mano de obra*, *Comisión de venta*, *Resultado*; §4.1 *Calculator* (profit, commission); D32.
+  * *Context:* completes #104.
+  * *Depends on:* #149.
+  * *Acceptance Criteria:* cases AC-CALC-25 to 30; `_docs/process.md` gets manual checklist item 24 (the calculator at 1280 × 720: sticky **Resultado**, E11 with `13 %`) and the owner's run-log row; README feature list mentions the Calculadora.
+  * *Tests:* `User` tests for AC-CALC-25 to 29 and the automatable part of AC-CALC-30.
 * Follow-ups, not estimated: #146 (profiles), #147 (job, quote or summary from the result).
 
 ### M0 — Repo & Agent Process

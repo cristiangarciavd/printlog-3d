@@ -167,5 +167,6 @@ The owner approved PR #135 on 2026-12-21: D31, every default below and every new
   9. **Live result and `—`:** the result updates on every change; while a needed input is empty or invalid every amount shows `—` with a hint naming the first incomplete group (production, then supplies, then labour).
   10. **Limpiar:** resets every input to the state the page opened with (no confirmation).
   11. **Nothing written:** the page reads the catalogs and the variables once when it opens; it never writes to the database or disk, has no `@require_user` handler, and logs no input or result values.
-  12. **Layout:** inputs on the left; the **Resultado** card on the right stays visible while the inputs scroll (1280 px wide target, D11).
-  13. **Task split:** the implementation is #148 (pricing function), #149 (page with filaments, time, printer and power) and #150 (supplies, labour, commission, profit), in that order (§10 *After the MVP*); their acceptance cases are in `acceptance/f19-calculator.md`.
+  12. **Labels:** the result reuses `Costo total` (the job modal preview's label) for the total cost (spec-review round 12 L2).
+  13. **Layout:** inputs on the left; the **Resultado** card on the right stays visible while the inputs scroll (1280 px wide target, D11).
+  14. **Task split:** the implementation is #148 (pricing function), #149 (page with filaments, time, printer and power) and #150 (supplies, labour, commission, profit), in that order (§10 *After the MVP*); their acceptance cases are in `acceptance/f19-calculator.md`.
