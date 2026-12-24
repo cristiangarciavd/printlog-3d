@@ -185,12 +185,13 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-21 | 6e40005 (#137) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #137 branch (job list filters, sort, pager): see PR #141; the browser checks (items 21 and 22) are the owner's | none | software-engineer agent |
 | 2026-12-21 | 2f89e6c (#138) | Windows 11 (10.0.26300) | none | `uv run pytest` on the #138 branch (catalog tabs, paging, filters): see PR #140; the browser check (item 23) is the owner's | none | software-engineer agent |
 | 2026-12-21 | 06096df (closeout branch, docs only) | Windows 11 (10.0.26300) | none | closeout `uv run pytest -q`: 2146 passed, 1 skipped (POSIX-only test), 776 s | none | software-engineer agent |
+| 2026-12-21 | 694c0b4 (after D30) | Windows 11, browser | none | owner pass of items 12-20 (D26-D30: filament lines, supplies, quote notes and supplies, variables, labour, 5x and rounded tiers) | none | owner |
+| 2026-12-23 | 06096df | Windows 11, browser, 1280 px, demo data (45 jobs, 7 printers, 30 filaments, 20 supplies) | none | owner pass of items 21-23 (D31) and the item 7 long-text step; README screenshots taken | none | owner |
 
 ## MVP closeout (M4.2b, #63)
 
-Status on 2026-12-21: **draft**. The closeout PR uses `Refs #63`; #63 stays
-open until the owner adds the README screenshots and logs the pending browser
-checks below.
+Status on 2026-12-23: **done**. The owner ran every pending browser check
+with no failed item and supplied the README screenshots.
 
 ### Closeout Windows run
 
@@ -206,9 +207,9 @@ skipped).
 | Pending steps collected on #35 (from #34, #35, #36, #37, #51, #58), #50's steps, M4.2a item 9 steps | done | run-log rows 2026-12-14 and 2026-12-16; #63 comments |
 | First full pass, items 1-11 (after the M4.2a merge) | done, item 7 failed; fixes #68-#71 merged | run-log row 2026-12-14 (b9f08dd) |
 | Second full pass, items 1-11, parts A-G | done, no failed item | run-log row 2026-12-16 (2d16aba) |
-| Item 7 long-text step (150-character part name, 204-character label = material 50 + color 50 + brand 100) and item 13 | pending owner | not yet run |
-| Items 12-20 (D26-D30 work after the second full pass) | pending owner: no run-log row yet | PRs #107, #111, #112, #114, #126, #130, #131, #132 list the steps |
-| D31: items 21-23 (job list filters, sort, pager; scoped bulk recalculation; catalog tabs) | pending owner | PRs #140, #141 |
+| Item 7 long-text step (150-character part name, 204-character label = material 50 + color 50 + brand 100) and item 13 | done, no failed item | run-log row 2026-12-23 |
+| Items 12-20 (D26-D30 work after the second full pass) | done, no failed item | run-log row 2026-12-21 (owner) |
+| D31: items 21-23 (job list filters, sort, pager; scoped bulk recalculation; catalog tabs) | done, no failed item | run-log row 2026-12-23 |
 
 ### Definition of Done
 
@@ -218,15 +219,15 @@ One row per item of `_docs/spec/scope.md` §8 *Definition of Done (MVP)*.
 | --- | --- | --- | --- |
 | 1 | `uv run printlog`: `data/`, migrations from empty, any working directory, `PRINTLOG_HOME` paths logged, `HOST`:`PORT`, config errors name the variable | met | #7 / PR #12, #8 / PR #14, #9 / PR #15; run-log rows 2026-12-03 (item 11) and 2026-12-16 (part G) |
 | 2 | Users via CLI, duplicate exit `1`, `set-password` revokes sessions, `/account` (D25), sign-up behind `ALLOW_SIGNUP`, login/logout, 24 h expiry, `@require_user` | met | #10 / PR #17, #11 / PR #21, #74 / PR #82, #77 / PR #85; run-log rows 2026-12-05 (items 1, 2) and 2026-12-16 (part A) |
-| 3 | **Variables** section: kWh price, error margin, labour rate (D30), first-run seed from `DEFAULT_KWH_COST` | met in code and CI; browser check pending (item 16) | #119 / PR #125, #121 / PR #132 |
-| 4 | Printers, filaments, supplies: create, edit, deactivate, reactivate; inactive at the bottom; paged and filtered on three tabs (D31); edits do not change jobs | met in code and CI; browser check of the tabs pending (item 23) | #24 / PR #29, #26 / PR #42, #28 / PR #49, #95 / PR #103, #120 / PR #126, #138 / PR #140; run-log rows 2026-12-05 and 2026-12-16 (part B) |
-| 5 | Print jobs: create, edit, filter, sort, page, delete; per-row and bulk recalculation (D23, D15); image; signed thumbnails; filament lines (D26), supply lines (D27), labour (D30), cost model and rounded tiers (D29) | met in code and CI; browser checks of items 12, 13, 18, 19, 21, 22 pending | #32 / PR #49, #33 / PR #52, #34 / PR #55, #35 / PR #56, #36 / PR #57, #37 / PR #59, #18 / PR #53, #51 / PR #61, #70 / PR #80, #92-#98 / PRs #106-#112, #122 / PR #130, #123 / PR #131, #136 / PR #139, #137 / PR #141; run-log row 2026-12-16 (parts B-E) |
+| 3 | **Variables** section: kWh price, error margin, labour rate (D30), first-run seed from `DEFAULT_KWH_COST` | met | #119 / PR #125, #121 / PR #132 |
+| 4 | Printers, filaments, supplies: create, edit, deactivate, reactivate; inactive at the bottom; paged and filtered on three tabs (D31); edits do not change jobs | met | #24 / PR #29, #26 / PR #42, #28 / PR #49, #95 / PR #103, #120 / PR #126, #138 / PR #140; run-log rows 2026-12-05 and 2026-12-16 (part B) |
+| 5 | Print jobs: create, edit, filter, sort, page, delete; per-row and bulk recalculation (D23, D15); image; signed thumbnails; filament lines (D26), supply lines (D27), labour (D30), cost model and rounded tiers (D29) | met | #32 / PR #49, #33 / PR #52, #34 / PR #55, #35 / PR #56, #36 / PR #57, #37 / PR #59, #18 / PR #53, #51 / PR #61, #70 / PR #80, #92-#98 / PRs #106-#112, #122 / PR #130, #123 / PR #131, #136 / PR #139, #137 / PR #141; run-log row 2026-12-16 (parts B-E) |
 | 6 | es-AR number parsing and hints, Spanish validation errors, no-catalog block, in-flight guard, `run.io_bound` | met | #25 / PR #41, #43 / PR #47, #58 / PR #60; run-log rows 2026-12-05 (item 3) and 2026-12-16 (part B) |
-| 7 | Quote PDF: ARS, DejaVu, image box only with an image, single page for the §4.4 inputs, `2x`-`5x`/custom, quantity and discount bounds, zero-price rejection, slug fallback, `Filamentos` row, notes and supplies (D28) | met in code and CI; browser checks of items 14, 15, 20 pending | #62 / PR #66, M4.2a / PR #67, #99 / PR #114, #123 / PR #131; run-log rows 2026-12-14 and 2026-12-16 (part F) |
+| 7 | Quote PDF: ARS, DejaVu, image box only with an image, single page for the §4.4 inputs, `2x`-`5x`/custom, quantity and discount bounds, zero-price rejection, slug fallback, `Filamentos` row, notes and supplies (D28) | met | #62 / PR #66, M4.2a / PR #67, #99 / PR #114, #123 / PR #131; run-log rows 2026-12-14 and 2026-12-16 (part F) |
 | 8 | First run generates missing secrets into `.env`, seeds the admin or logs `create-admin` (D6) | met | #9 / PR #15; run-log rows 2026-12-03 and 2026-12-05 (item 1) |
-| 9 | `uv run pytest` 100% in CI and in the two manual Windows runs; checklist meets the §7 run and re-run rules | CI and Windows runs met; checklist re-runs pending (items 12-23) | CI on `main` 06096df: <https://github.com/cristiangarciavd/printlog-3d/actions/runs/50904256591>; Windows runs: run-log rows 2026-12-03 (M1.1c) and 2026-12-21 (closeout); full run with no failed item: run-log row 2026-12-16 |
+| 9 | `uv run pytest` 100% in CI and in the two manual Windows runs; checklist meets the §7 run and re-run rules | met | CI on `main` 06096df: <https://github.com/cristiangarciavd/printlog-3d/actions/runs/50904256591>; Windows runs: run-log rows 2026-12-03 (M1.1c) and 2026-12-21 (closeout); full run with no failed item: run-log row 2026-12-16 |
 | 10 | Dates `dd/mm/aaaa` in `TIMEZONE` (D22); naive timestamps read as UTC; no coverage threshold | met | #69 / PR #81; run-log row 2026-12-16 (part B, date only) |
-| 11 | Repository files, English docs, one issue per §10 task on a Project board with merged PRs (D4) | met, except the README screenshots (pending owner) and the tracker gaps below | `README.md` (configuration table added in the closeout PR; screenshots pending owner), `AGENTS.md`, `_docs/agents.md`, `.claude/agents/`, this file, `_docs/task-template.md`, `_docs/lessons.md`, `_docs/spec/`, `.github/ISSUE_TEMPLATE/task.md`, `.github/pull_request_template.md`, `.env.example`, `.gitignore`, `.gitattributes`, `.github/workflows/tests.yml`; board <https://github.com/users/cristiangarciavd/projects/1>; M0.1 / PR #4 |
+| 11 | Repository files, English docs, one issue per §10 task on a Project board with merged PRs (D4) | met, except the tracker gaps below | `README.md` (configuration table added in the closeout PR; screenshots in `docs/screenshots/`), `AGENTS.md`, `_docs/agents.md`, `.claude/agents/`, this file, `_docs/task-template.md`, `_docs/lessons.md`, `_docs/spec/`, `.github/ISSUE_TEMPLATE/task.md`, `.github/pull_request_template.md`, `.env.example`, `.gitignore`, `.gitattributes`, `.github/workflows/tests.yml`; board <https://github.com/users/cristiangarciavd/projects/1>; M0.1 / PR #4 |
 
 ### Known gaps
 
@@ -238,10 +239,10 @@ One row per item of `_docs/spec/scope.md` §8 *Definition of Done (MVP)*.
 | Issues were created by hand with `gh` by the orchestrator, not by a committed `scripts/create_issues.py` (AC-DOC-05) | Recorded (#63) |
 | No GitHub issue or PR templates in `.github/` (DoD item 11) | Done in the closeout PR: `.github/ISSUE_TEMPLATE/task.md`, `.github/pull_request_template.md` |
 | README had no configuration table (AC-DOC-01) | Done in the closeout PR: *Configuration* in `README.md` |
-| README screenshots (dashboard, job modal, quote PDF page) | Pending owner: slots marked TODO in `README.md` |
+| README screenshots (dashboard, job modal, quote PDF page) | Done: owner screenshots of 2026-12-23 in `docs/screenshots/` |
 | Umbrella issues #89 (D26) and #90 (D27) stayed open after their sub-issues (#92-#99) closed | Closed by the orchestrator on 2026-12-21 |
 | #102 (D30) and #134 (D31) were closed without a closing PR (split into #119-#122 and #136-#138; PR #135 is the D31 spec) | Recorded |
-| Browser checks for items 12-23 and the item 7 long-text step | Pending owner (table above) |
+| Browser checks for items 12-23 and the item 7 long-text step | Done (table above) |
 
 ## Git rules
 

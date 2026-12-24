@@ -27,13 +27,19 @@ of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
 
 ## Screenshots
 
-TODO (owner): three screenshots with sample data only (no real customer
-names), committed under `docs/screenshots/` and linked relatively. Each slot
-below is replaced by its image.
+Sample data only, taken at 1280 px on 2026-12-23.
 
-- **Dashboard with jobs:** TODO, `docs/screenshots/dashboard.png`
-- **Job modal:** TODO, `docs/screenshots/job-modal.png`
-- **Quote PDF page:** TODO, `docs/screenshots/quote-pdf.png`
+**Dashboard with jobs**
+
+![Job list with filters, pager and price tiers](docs/screenshots/dashboard.png)
+
+**Job modal**
+
+![Edit job modal with the price preview](docs/screenshots/job-modal.png)
+
+**Quote PDF page**
+
+![Quote PDF with filaments, notes and supplies](docs/screenshots/quote-pdf.png)
 
 Architecture in one line: browser ↔ NiceGUI websocket ↔ `services/` ↔
 SQLite. There is no REST API. Stack: Python 3.12, `uv`, FastAPI, NiceGUI 3,
