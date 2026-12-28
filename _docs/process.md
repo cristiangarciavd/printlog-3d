@@ -198,7 +198,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-21 | 694c0b4 (after D30) | Windows 11, browser | none | owner pass of items 12-20 (D26-D30: filament lines, supplies, quote notes and supplies, variables, labour, 5x and rounded tiers) | none | owner |
 | 2026-12-23 | 06096df | Windows 11, browser, 1280 px, demo data (45 jobs, 7 printers, 30 filaments, 20 supplies) | none | owner pass of items 21-23 (D31) and the item 7 long-text step; README screenshots taken | none | owner |
 | 2026-12-28 | a9ff566 (#149) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #149 branch (`/calculator` page part 1): 2204 passed, 1 skipped (POSIX-only test); the browser check is the owner's (PR steps) | none | software-engineer agent |
-| 2026-12-28 | task-150 branch (#150) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #150 branch (`/calculator` supplies, labour, commission): RESULT; the browser check (item 24) is the owner's | none | software-engineer agent |
+| 2026-12-28 | task-150 branch (#150) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #150 branch (`/calculator` supplies, labour, commission): 2221 passed, 1 skipped (POSIX-only test); the browser check (item 24) is the owner's | none | software-engineer agent |
 
 ## MVP closeout (M4.2b, #63)
 
