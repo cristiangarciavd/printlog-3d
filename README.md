@@ -9,7 +9,7 @@ Official example (spec §4.3): a job with a production cost of `$ 758`
 suggested prices of `$ 1.600 / $ 2.300 / $ 3.100 / $ 3.800`, and a quote
 of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
 
-## Features (MVP)
+## Features
 
 - **Access:** single-role login; users created from the CLI, on first run,
   or with **Crear usuario** on the login page (`ALLOW_SIGNUP`)
@@ -156,23 +156,14 @@ edited on **Catálogos y variables**.
 
 - Specification v1.8 approved; split by topic in
   [`_docs/spec/`](_docs/spec/index.md)
-- M1 (walking skeleton), M2 (catalogs) and M3 (print jobs) are done. **M4
-  (quote PDF and closeout)** is in progress: the quote PDF service and modal,
-  the job list layout and column widths, the column picker, **Mi cuenta** and
-  sign-up are merged, and so are the multi-filament jobs (D26: filament
-  lines, the job modal **Filamentos** section, the list filament dialog) and
-  the supplies catalog (D27); supplies on jobs (the job modal **Insumos**
-  section, the list **Insumos** column and dialog, and the job's `Costo total`)
-  and the quote extras (D28: notes, selected supplies and the **Filamentos**
-  row in the PDF) are merged too; the new cost model (D29 and D30: printer spare parts and useful life, the
-  error margin, labour, the `5x` tier and the **Variables** section on
-  **Catálogos y variables**) is merged as well, and so is the D31 list work (job list filters, sort and
-  paging, the **Catálogos y variables** tabs and catalog paging); what remains is the M4
-  closeout (#63)
+- The MVP (milestones M0 to M4: skeleton, catalogs, print jobs, quote PDF
+  and closeout) was closed on 2026-12-23
+- Added after the MVP: **Calculadora** (decision D32, #104); its owner browser
+  check (item 24 of the [manual checks](_docs/process.md)) is not logged yet
 - Work is tracked on the
   [project board](https://github.com/users/cristiangarciavd/projects/1)
-- MVP plan: milestones M0 to M4 ([backlog](_docs/spec/backlog.md));
-  production work comes after ([roadmap](_docs/spec/roadmap.md))
+- Plan: [backlog](_docs/spec/backlog.md); production work is in the
+  [roadmap](_docs/spec/roadmap.md)
 
 ## Working on it
 

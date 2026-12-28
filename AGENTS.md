@@ -17,6 +17,7 @@
 Checked against the installed 3.19.0 in M1.1c; 2.x names differ.
 
 - Mount: `ui.run_with(app, storage_secret=...)` once, in `printlog.main`; pages are registered with `ui.page(path)(func)` inside `register_ui()`, and `nicegui.client.Client.page_routes` (func -> path) lists them
+- Input errors: a value change runs the element's auto validation *after* the change handlers, and with no `validation=` that clears `.error`; an input whose error a handler sets needs `.without_auto_validation()` (`ui/calculator.py`)
 - Upload: `ui.upload(on_upload=handler, auto_upload=True)`; the handler gets `events.UploadEventArguments`, whose file is `e.file` (`FileUpload`: `.name`, `.content_type`, `await e.file.read()` -> bytes, `await e.file.text()`, `await e.file.save(path)`)
 - Download: `ui.download.content(data: bytes, filename)` (also `ui.download.file(path)`, `ui.download.from_url(url)`)
 - Middleware and storage: `from nicegui import app as nicegui_app`; `nicegui_app.add_middleware(...)`, `nicegui_app.user_middleware`, `nicegui_app.middleware_stack`, `nicegui_app.storage.user`

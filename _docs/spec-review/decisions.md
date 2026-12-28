@@ -155,7 +155,7 @@ The owner approved PR #135 on 2026-12-21: D31, every default below and every new
   3. **Persistence:** the calculator does not keep its inputs after a reload (or after leaving the page).
   4. **No job or quote from the result in v1:** creating a job, a quick quote PDF or a copied summary from the result is #147; saved profiles and pieces from other profiles are #146.
   5. **Header order:** **Trabajos** | **Calculadora** | **Catálogos y variables** | **Mi cuenta** | **Salir**.
-- **Spec defaults for D32 (proposed in the spec PR for #145; the owner may change them before approving):**
+- **Spec defaults for D32 (proposed in PR #151 for #145; the owner approved them, and the 15 new es-AR texts, as written on 2026-12-28):**
   1. **One formula:** a pure function `pricing.compute_piece_costs(inputs: PieceInputs) -> PieceCosts` over raw values computes the piece; `compute_job_costs()` calls it for `production_cost`, `supplies_cost`, `labour_cost`, `total_cost` and the tiers (§4.1 *Calculator*), so a job and the calculator with the same inputs cannot disagree (E17, E18, E20).
   2. **Breakdown terms:** `Material`, `Electricidad`, `Desgaste` and `Margen de error` are display-only ceilings of each term; they need not add up to `Costo de producción`, which keeps the one exact ceiling (E21, like E3).
   3. **Profit:** `Ganancia` per tier is `price_k − total_cost` (shown only on the calculator; the job list still shows no profit, §4.1).
