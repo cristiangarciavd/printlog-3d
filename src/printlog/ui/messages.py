@@ -79,6 +79,7 @@ MAX_VALUES: dict[str | tuple[str, str], str] = {
     "quantity": "1.000",
     ("supplies", "quantity"): "100",
     "discount_percent": "100",
+    "commission_percent": "99",  # D32, calculator
 }
 
 
@@ -152,6 +153,7 @@ USER_CREATED = "Usuario creado."
 
 # --- Header (every authenticated page) ---
 NAV_JOBS = "Trabajos"
+NAV_CALCULATOR = "Calculadora"  # D32, between Trabajos and Catálogos y variables
 NAV_CATALOGS = "Catálogos"
 # D30: the header link and the `/catalogs` title become this (#121 switches them)
 CATALOGS_AND_VARIABLES = "Catálogos y variables"
@@ -438,3 +440,25 @@ QUOTE_NOTES = "Notas (opcional)"
 QUOTE_INCLUDE_SUPPLIES = "Incluir insumos"
 QUOTE_ROW_NOTES = "Notas"
 QUOTE_ROW_SUPPLIES = "Insumos utilizados"
+
+# --- /calculator (D32; the title is `NAV_CALCULATOR`; shared labels reuse the
+# job modal's: `HEADER_FILAMENT`, `JOB_GRAMS`, `FILAMENT_PRICE`, `JOB_MINUTES`,
+# `HEADER_PRINTER`, `PRINTER_POWER`, ..., `PREVIEW_COST`, `HEADER_2X`...) ---
+CALC_HINT = "Calculá el costo y los precios de una pieza sin registrar un trabajo. No se guarda nada."
+CALC_FILAMENTS = "Filamentos"
+CALC_TIME = "Tiempo de impresión"
+CALC_PRINTER_AND_POWER = "Impresora y luz"
+CALC_RESULT = "Resultado"
+CALC_OTRO = "Otro"
+CALC_MATERIAL = "Material"
+CALC_ELECTRICITY = "Electricidad"
+CALC_WEAR = "Desgaste"
+CALC_ERROR_MARGIN = "Margen de error"
+CALC_ROUNDING_NOTE = (
+    "Cada fila se redondea por separado; el costo de producción se redondea una sola vez."
+)
+CALC_PRICE = "Precio"
+CALC_PROFIT = "Ganancia"
+CALC_WITH_COMMISSION = "Con comisión"
+CALC_PRODUCTION_HINT = "Completá filamentos, tiempo, impresora y luz para ver el costo."
+CALC_CLEAR = "Limpiar"

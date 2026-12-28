@@ -43,8 +43,15 @@ async def test_root_without_session_ends_on_login(user: User):
 async def test_login_ends_on_root_with_header(user: User, ana):
     # UI test (2), AC-UIT-03, AC-AUTH-01
     await log_in(user, "ana", ANA_PASSWORD)
-    for text in (messages.NAV_JOBS, messages.CATALOGS_AND_VARIABLES, messages.NAV_LOGOUT):
-        await user.should_see(text)
+    # The header in the D32 order (AC-CALC-11)
+    links = [e.text for e in user.current_layout.descendants() if isinstance(e, ui.link)]
+    assert links == [
+        messages.NAV_JOBS,
+        messages.NAV_CALCULATOR,
+        messages.CATALOGS_AND_VARIABLES,
+        messages.NAV_ACCOUNT,
+    ]
+    await user.should_see(messages.NAV_LOGOUT)
     stored = _stored(user)
     assert set(stored) == {"user_id", "token_version", "login_at"}
     assert stored["user_id"] == ana.id and stored["token_version"] == 0
