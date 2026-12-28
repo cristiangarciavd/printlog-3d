@@ -322,6 +322,133 @@ def _supply_lines(
     return tuple(lines)
 
 
+@dataclass(frozen=True)
+class PieceInputs:
+    """A piece as raw, already validated values (§4.1 *Calculator*, decision D32).
+
+    `filament_lines` holds `(grams, price_kg)` per line (grams rounded up to
+    `0.1`, 1-16 lines); `supply_lines` holds `(quantity, unit_cost)` (0-10
+    lines); `design` / `postprocess` are the labour items (`None`: **No**).
+    `commission_percent` (`c`) must be `0..99`; the other bounds are the
+    caller's (`CalculatorInput`, or `compute_job_costs()`), not re-checked here.
+    """
+
+    filament_lines: tuple[tuple[Decimal, int], ...]
+    minutes: int
+    watts: int
+    spare_parts_cost: int
+    useful_life_hours: int
+    kwh_cost: int
+    error_margin_percent: int
+    supply_lines: tuple[tuple[int, int], ...] = ()
+    design: LabourState | None = None
+    postprocess: LabourState | None = None
+    commission_percent: int = 0
+
+
+@dataclass(frozen=True)
+class TierCosts:
+    """One suggested tier: `price = round_up_100(production_cost · factor + supplies + labour)`,
+    `profit = price − total_cost`, and the price grossed up for the commission (D32)."""
+
+    factor: int
+    price: int
+    profit: int
+    price_with_commission: int
+
+
+@dataclass(frozen=True)
+class PieceCosts:
+    """The calculator's result (§4.1 *Calculator*, decision D32).
+
+    `material`, `electricity`, `wear` and `error_margin` are display terms,
+    each one exact ceiling of its own term; they are used in no other value
+    and need not add up to `production_cost` (E21).
+    """
+
+    material: int
+    electricity: int
+    wear: int
+    error_margin: int
+    production_cost: int
+    supplies_cost: int
+    labour_cost: int
+    total_cost: int
+    tiers: tuple[TierCosts, ...]
+
+
+def price_with_commission(price: int, commission_percent: int) -> int:
+    """`round_up_100(ceil(price · 100 / (100 − c)))` (§4.1 *Calculator*, D32).
+
+    The listed price that leaves `price` after the channel keeps `c %`
+    (gross-up). Integer arithmetic only; `c` outside `0..99` raises `ValueError`.
+    """
+    if (
+        isinstance(commission_percent, bool)
+        or not isinstance(commission_percent, int)
+        or not 0 <= commission_percent <= 99
+    ):
+        raise ValueError("commission_percent must be a whole number from 0 to 99")
+    return round_up_100(-(-price * 100 // (100 - commission_percent)))
+
+
+def compute_piece_costs(inputs: PieceInputs) -> PieceCosts:
+    """Costs, tiers, profit and commission of one piece from raw values (§4.1, D32).
+
+    The only implementation of the cost arithmetic: `compute_job_costs()`
+    takes its numbers from here. `production_cost` is one exact ceiling over a
+    single integer numerator (§4.1 *Implementation*), `labour_cost` one
+    ceiling over both items; never `float`.
+    """
+    # Validate the commission first, so a bad value gives no result at all.
+    price_with_commission(0, inputs.commission_percent)
+
+    # One integer numerator over the common denominator 6.000.000 · L, and one
+    # ceiling over the whole sum, never one per line or per term (§4.1
+    # *Implementation*). With `t_i` the grams in tenths and `m` the minutes:
+    #   M  = Σ t_i · p_i / 10000            = L · Σ t_i · p_i · 6 / (60000 · L)
+    #   E  = W / 1000 · m / 60 · kwh        = L · W · m · kwh / (60000 · L)
+    #   Wr = R / L · m / 60                 = R · m · 1000 / (60000 · L)
+    #   (M + E + Wr) · (100 + f) / 100      -> denominator 6.000.000 · L
+    life = inputs.useful_life_hours
+    minutes = inputs.minutes
+    material_6 = sum(_tenths(grams) * price_kg * 6 for grams, price_kg in inputs.filament_lines)
+    energy = inputs.watts * minutes * inputs.kwh_cost
+    wear = inputs.spare_parts_cost * minutes * 1000
+    base = life * (material_6 + energy) + wear  # (M + E + Wr) · 60000 · L
+    production_cost = _ceil_div(
+        base * (100 + inputs.error_margin_percent), 6_000_000 * life
+    )
+
+    supplies_cost = sum(quantity * unit_cost for quantity, unit_cost in inputs.supply_lines)
+    labour = labour_cost(inputs.design, inputs.postprocess)
+    total_cost = production_cost + supplies_cost + labour
+
+    tiers = []
+    for k in TIER_FACTORS:
+        price = round_up_100(production_cost * k + supplies_cost + labour)
+        tiers.append(
+            TierCosts(
+                factor=k,
+                price=price,
+                profit=price - total_cost,
+                price_with_commission=price_with_commission(price, inputs.commission_percent),
+            )
+        )
+
+    return PieceCosts(
+        material=_ceil_div(material_6, 60_000),
+        electricity=_ceil_div(energy, 60_000),
+        wear=_ceil_div(wear, 60_000 * life),
+        error_margin=_ceil_div(base * inputs.error_margin_percent, 6_000_000 * life),
+        production_cost=production_cost,
+        supplies_cost=supplies_cost,
+        labour_cost=labour,
+        total_cost=total_cost,
+        tiers=tuple(tiers),
+    )
+
+
 def compute_job_costs(
     job_state: JobState,
     existing_job: PrintJob | None,
@@ -399,28 +526,28 @@ def compute_job_costs(
     if useful_life < 1:
         raise ValueError("useful_life_hours must be at least 1")
 
-    # One integer numerator over the common denominator 6.000.000 · L, and one
-    # ceiling over the whole sum, never one per line or per term (§4.1
-    # *Implementation*). With `t_i` the grams in tenths and `m` the minutes:
-    #   M  = Σ t_i · p_i / 10000            = L · Σ t_i · p_i · 6 / (60000 · L)
-    #   E  = W / 1000 · m / 60 · kwh        = L · W · m · kwh / (60000 · L)
-    #   Wr = R / L · m / 60                 = R · m · 1000 / (60000 · L)
-    #   (M + E + Wr) · (100 + f) / 100      -> denominator 6.000.000 · L
-    minutes = job_state.print_time_minutes
-    material = sum(_tenths(line.grams_used) * line.filament_price_kg_snapshot * 6 for line in lines)
-    numerator = (
-        useful_life * (material + power_watts * minutes * kwh) + spare_parts * minutes * 1000
-    ) * (100 + margin)
-    production_cost = _ceil_div(numerator, 6_000_000 * useful_life)
-
     supply_lines = _supply_lines(job_state, existing_job, supplies)
-    supplies_cost = sum(line.quantity * line.unit_cost_snapshot for line in supply_lines)
-    labour = labour_cost(job_state.design, job_state.postprocess)
+    # The arithmetic is compute_piece_costs()'s (§4.2, decision D32); the
+    # snapshot rule above stays here.
+    piece = compute_piece_costs(
+        PieceInputs(
+            filament_lines=tuple(
+                (line.grams_used, line.filament_price_kg_snapshot) for line in lines
+            ),
+            minutes=job_state.print_time_minutes,
+            watts=power_watts,
+            spare_parts_cost=spare_parts,
+            useful_life_hours=useful_life,
+            kwh_cost=kwh,
+            error_margin_percent=margin,
+            supply_lines=tuple((line.quantity, line.unit_cost_snapshot) for line in supply_lines),
+            design=job_state.design,
+            postprocess=job_state.postprocess,
+        )
+    )
 
     if job_state.status == "OK":
-        price_2x, price_3x, price_4x, price_5x = (
-            round_up_100(production_cost * k + supplies_cost + labour) for k in TIER_FACTORS
-        )
+        price_2x, price_3x, price_4x, price_5x = (tier.price for tier in piece.tiers)
     else:
         price_2x = price_3x = price_4x = price_5x = None
 
@@ -432,15 +559,15 @@ def compute_job_costs(
         kwh_cost_snapshot=kwh,
         error_margin_percent_snapshot=margin,
         filament_lines=lines,
-        production_cost=production_cost,
+        production_cost=piece.production_cost,
         price_2x=price_2x,
         price_3x=price_3x,
         price_4x=price_4x,
         price_5x=price_5x,
         supply_lines=supply_lines,
-        supplies_cost=supplies_cost,
-        labour_cost=labour,
-        total_cost=production_cost + supplies_cost + labour,
+        supplies_cost=piece.supplies_cost,
+        labour_cost=piece.labour_cost,
+        total_cost=piece.total_cost,
     )
 
 
