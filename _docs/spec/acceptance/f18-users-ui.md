@@ -6,7 +6,7 @@ Task #74 (`/account`, AC-USR-01 to 14): user `ana` is logged in unless the row s
 
 | ID | Task | Given | When | Then | Ref |
 | --- | --- | --- | --- | --- | --- |
-| AC-USR-01 | #74 | Logged in / no session | Look at the header; `GET /account` | The header shows **Trabajos** \| **Catálogos** \| **Mi cuenta** (`/account`) \| **Salir**; without a session `/account` redirects to `/login` | §1.1, §5 *Layout* |
+| AC-USR-01 | #74 | Logged in / no session | Look at the header; `GET /account` | *(Header order superseded by D30 and D32, see AC-CALC-11.)* The header shows **Trabajos** \| **Catálogos** \| **Mi cuenta** (`/account`) \| **Salir**; without a session `/account` redirects to `/login` | §1.1, §5 *Layout* |
 | AC-USR-02 | #74 | — | Open `/account` | Title `Mi cuenta`, the line *"Usuario actual: ana"*, a `Usuario` form (`Nombre de usuario` prefilled with `ana`, **Guardar usuario**) and a `Contraseña` form (`Contraseña actual`, `Nueva contraseña`, `Repetir nueva contraseña`, **Cambiar contraseña**) | §5 `/account` |
 | AC-USR-03 | #74 | — | Save the username `Ana.Perez2` | Stored as `ana.perez2`; notify *"Usuario actualizado."* (`positive`); the page shows *"Usuario actual: ana.perez2"*; the session stays valid (same `token_version`); login works as `ana.perez2` and no longer as `ana` | §1.1 *Username rules*, §5 |
 | AC-USR-04 | #74 | — | Save `ab`, `ana perez`, or 51 characters | *"Usá de 3 a 50 caracteres: letras, números, punto, guion o guion bajo."* under the input; nothing saved | §1.1 *Username rules* |

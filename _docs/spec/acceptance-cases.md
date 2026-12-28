@@ -46,3 +46,4 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F16 | Logging & privacy | [`acceptance/f16-logging-privacy.md`](acceptance/f16-logging-privacy.md) | `AC-LOG-01` to `AC-LOG-07` (7) |
 | F17 | Data layer, models & migration | [`acceptance/f17-data-layer.md`](acceptance/f17-data-layer.md) | `AC-DB-01` to `AC-DB-21` (21) |
 | F18 | User account in the UI (decision D25) | [`acceptance/f18-users-ui.md`](acceptance/f18-users-ui.md) | `AC-USR-01` to `AC-USR-23` (23) |
+| F19 | Calculadora (decision D32, after the MVP) | [`acceptance/f19-calculator.md`](acceptance/f19-calculator.md) | `AC-CALC-01` to `AC-CALC-30` (30) |
