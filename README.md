@@ -24,6 +24,10 @@ of 4 units at `3x` with a 10 % discount totals `$ 8.280`.
   filters (part, printer, material, dates, status), sorting by date, cost or
   part, and a pager (10, 25 or 50 per page), all remembered per user
 - **Quote PDF:** one page in Spanish (es-AR), with tier, quantity and discount
+- **Calculadora** (`/calculator`, after the MVP): what-if cost and prices of
+  one piece with the job's cost model (filaments, time, printer and power,
+  supplies, labour), the `2x / 3x / 4x / 5x` tiers with profit and the price
+  with a sales commission; nothing is saved
 
 ## Screenshots
 

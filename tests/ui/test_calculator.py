@@ -1,8 +1,9 @@
 """The `/calculator` page under the `User` fixture (spec §5 `/calculator`, D32, #149).
 
-AC-CALC-11 to 24. Catalog of the F19 preamble: printers `A1` and `P1S`,
-filaments `PLA Negro (Grilon3)` and `PETG Gris (Printalot)`, variables kWh
-`150`, margin `15 %`, labour rate `5.000`.
+AC-CALC-11 to 24 (#149) and 25 to 30 (#150). Catalog of the F19 preamble:
+printers `A1` and `P1S`, filaments `PLA Negro (Grilon3)` and `PETG Gris
+(Printalot)`, supply `Imán 10 mm` (`$ 150`), variables kWh `150`, margin
+`15 %`, labour rate `5.000`.
 """
 
 import logging
@@ -19,13 +20,15 @@ from printlog.schemas.cost_variables import CostVariablesUpdate
 from printlog.schemas.filament import FilamentCreate
 from printlog.schemas.print_job import PrintJobCreate
 from printlog.schemas.printer import PrinterCreate
+from printlog.schemas.supply import SupplyCreate
 from printlog.services import filament as filament_service
 from printlog.services import print_job as job_service
 from printlog.services import printer as printer_service
+from printlog.services import supply as supply_service
 from printlog.services.variables import update_variables
 from printlog.ui import messages
 from printlog.ui.calculator import CALCULATOR_PATH
-from printlog.ui.job_form import OTRO
+from printlog.ui.job_form import FIXED, HOURLY, NO, OTRO
 from tests.helpers import ANA_PASSWORD, current_variables, log_in
 
 pytestmark = pytest.mark.asyncio
@@ -71,7 +74,15 @@ def catalog(db, ana):
         "PLA": _filament(db, "PLA", "Negro", "Grilon3", 20000),
         "PETG": _filament(db, "PETG", "Gris", "Printalot", 32000),
     }
+    supply_service.create_supply(db, SupplyCreate(name="Imán 10 mm", unit_cost=150))
     return printers, filaments
+
+
+@pytest.fixture
+def magnet(db, catalog) -> int:
+    """The id of the catalog supply `Imán 10 mm` (`$ 150`)."""
+    (supply,) = supply_service.list_supplies(db, active_only=True)
+    return supply.id
 
 
 async def _open(user: User) -> None:
@@ -129,6 +140,10 @@ def _assert_opening_state(user: User) -> None:
     assert _el(user, "calc-useful-life").value == "5.000"
     assert _el(user, "calc-kwh").value == "150"
     assert _el(user, "calc-margin").value == "15"
+    assert not _exists(user, "calc-supply_id-0")
+    assert _el(user, "calc-design-mode").value == NO
+    assert _el(user, "calc-postprocess-mode").value == NO
+    assert _el(user, "calc-commission").value == ""
     assert all(_text(user, m) == DASH for m in AMOUNTS)
     hint = _el(user, "calc-hint")
     assert hint.visible and hint.text == messages.CALC_PRODUCTION_HINT
@@ -475,3 +490,235 @@ async def test_single_items_preselected_and_same_filament_twice(user: User, db, 
     assert _line_count(user) == 1
     assert _el(user, "calc-filament_id-0").value == filaments["PETG"].id
     assert _el(user, "calc-printer").value == printers["P1S"].id
+
+
+# --- #150: supplies, labour, commission (AC-CALC-25 to 30) ---
+
+
+def _enter_e18(user: User, margin: str = "15") -> None:
+    """The official inputs (E18; E1 with margin `0`)."""
+    _set(user, "calc-grams-0", "27,2")
+    _set(user, "calc-price-0", "20.000")
+    _set(user, "calc-minutes", "56")
+    _set(user, "calc-power", "150")
+    _set(user, "calc-spare-parts", "500.000")
+    _set(user, "calc-useful-life", "5.000")
+    _set(user, "calc-kwh", "150")
+    _set(user, "calc-margin", margin)
+
+
+def _shown(user: User, marker: str) -> bool:
+    """The element and every ancestor are visible."""
+    element = _el(user, marker)
+    while element is not None:
+        if not element.visible:
+            return False
+        element = element.parent_slot.parent if element.parent_slot else None
+    return True
+
+
+def _column(user: User, column: str) -> list[str]:
+    return [_text(user, f"calc-tier-{k}-{column}") for k in (2, 3, 4, 5)]
+
+
+def _money(*values: str) -> list[str]:
+    return [f"$ {v}" for v in values]
+
+
+def _add_supply(user: User) -> None:
+    user.find(marker="calc-supply-add").click()
+
+
+def _enter_e11_labour(user: User) -> None:
+    _set(user, "calc-design-mode", FIXED)
+    _set(user, "calc-design-amount", "3.000")
+    _set(user, "calc-postprocess-mode", HOURLY)
+    _set(user, "calc-postprocess-minutes", "30")
+
+
+async def test_e4_supplies(user: User, magnet):  # AC-CALC-25 (E4)
+    await _open(user)
+    _enter_e18(user, margin="0")
+    _add_supply(user)
+    _set(user, "calc-supply_id-0", magnet)
+    _set(user, "calc-supply-quantity-0", "2")
+    assert not _shown(user, "calc-supply-name-0")  # only for Otro
+    _add_supply(user)
+    _set(user, "calc-supply_id-1", OTRO)
+    assert _shown(user, "calc-supply-name-1")
+    _set(user, "calc-supply-name-1", "Caja")
+    _set(user, "calc-supply-unit_cost-1", "500")
+    _set(user, "calc-supply-quantity-1", "1")
+    assert _text(user, "calc-supply-total-0") == "= $ 300"
+    assert _text(user, "calc-supply-total-1") == "= $ 500"
+    assert _text(user, "calc-production") == "$ 659"
+    assert _text(user, "calc-supplies") == "$ 800"
+    assert _text(user, "calc-total") == "$ 1.459"
+    assert _column(user, "price") == _money("2.200", "2.800", "3.500", "4.100")
+    assert _column(user, "profit") == _money("741", "1.341", "2.041", "2.641")
+    assert _column(user, "commission") == _column(user, "price")
+    assert not _el(user, "calc-hint").visible
+
+
+async def test_supply_options_same_supply_twice_and_ten_lines(user: User, db, magnet):  # §5 *Insumos*, D32 default 8
+    await _open(user)
+    assert _el(user, "calc-supply-add").enabled
+    _add_supply(user)
+    assert list(_el(user, "calc-supply_id-0").options.values()) == ["Imán 10 mm", messages.SUPPLY_OTRO]
+    _enter_e18(user, margin="0")
+    for i in range(2):
+        if i:
+            _add_supply(user)
+        _set(user, f"calc-supply_id-{i}", magnet)
+        _set(user, f"calc-supply-quantity-{i}", "1")
+    assert not _el(user, "calc-supply_id-1").error
+    assert _text(user, "calc-supplies") == "$ 300"
+    for _ in range(8):
+        _add_supply(user)
+    assert _exists(user, "calc-supply_id-9")
+    assert not _el(user, "calc-supply-add").enabled
+    user.find(marker="calc-supply-remove-1").click()
+    assert not _exists(user, "calc-supply_id-9")
+    assert _el(user, "calc-supply-add").enabled
+    assert _el(user, "calc-supply_id-0").value == magnet  # re-indexed: line 0 kept
+    user.find(marker="calc-supply-remove-0").click()  # every line can be removed
+    for i in range(7, -1, -1):
+        user.find(marker=f"calc-supply-remove-{i}").click()
+    assert not _exists(user, "calc-supply_id-0")
+    assert _text(user, "calc-supplies") == "$ 0"
+
+
+async def test_otro_supply_needs_name_and_cost(user: User, catalog):  # §5 *The `—` state*
+    await _open(user)
+    _enter_e18(user)
+    _add_supply(user)
+    _set(user, "calc-supply_id-0", OTRO)
+    _set(user, "calc-supply-quantity-0", "1")
+    _set(user, "calc-supply-unit_cost-0", "100")
+    assert all(_text(user, m) == DASH for m in AMOUNTS)
+    assert _text(user, "calc-hint") == messages.PREVIEW_SUPPLIES_HINT
+    _set(user, "calc-supply-name-0", "Caja")
+    _set(user, "calc-supply-name-0", "")
+    assert _el(user, "calc-supply-name-0").error == messages.REQUIRED
+    _set(user, "calc-supply-name-0", "Caja")
+    assert _text(user, "calc-supplies") == "$ 100"
+    _set(user, "calc-supply-quantity-0", "101")
+    assert _el(user, "calc-supply-quantity-0").error == "El máximo es 100."
+    assert _text(user, "calc-total") == DASH
+
+
+async def test_e11_labour(user: User, catalog):  # AC-CALC-26 (E11, E20)
+    await _open(user)
+    _enter_e18(user)
+    assert not _shown(user, "calc-design-amount")
+    _set(user, "calc-design-mode", FIXED)
+    assert _shown(user, "calc-design-amount")
+    _set(user, "calc-design-amount", "3.000")
+    _set(user, "calc-postprocess-mode", HOURLY)
+    assert _el(user, "calc-postprocess-rate").value == "5.000"  # the labour rate variable
+    _set(user, "calc-postprocess-minutes", "30")
+    assert _text(user, "calc-postprocess-total") == "= $ 2.500"
+    assert _text(user, "calc-labour") == "$ 5.500"
+    assert _text(user, "calc-total") == "$ 6.258"
+    assert _column(user, "price") == _money("7.100", "7.800", "8.600", "9.300")
+    assert _text(user, "calc-tier-3-profit") == "$ 1.542"
+
+
+async def test_rate_prefilled_once_and_again_after_clear(user: User, catalog):  # §5 *Mano de obra*
+    await _open(user)
+    _set(user, "calc-design-mode", HOURLY)
+    assert _el(user, "calc-design-rate").value == "5.000"
+    _set(user, "calc-design-rate", "")
+    _set(user, "calc-design-mode", NO)
+    _set(user, "calc-design-mode", HOURLY)
+    assert _el(user, "calc-design-rate").value == ""  # only the first switch pre-fills
+    user.find(marker="calc-clear").click()
+    _set(user, "calc-design-mode", HOURLY)
+    assert _el(user, "calc-design-rate").value == "5.000"
+
+
+async def test_incomplete_supply_then_labour_hint(user: User, catalog):  # AC-CALC-27
+    await _open(user)
+    _enter_e13(user)
+    _add_supply(user)
+    assert all(_text(user, m) == DASH for m in AMOUNTS)
+    assert _text(user, "calc-hint") == messages.PREVIEW_SUPPLIES_HINT
+    assert _el(user, "calc-hint").visible
+    user.find(marker="calc-supply-remove-0").click()
+    assert _text(user, "calc-total") == "$ 2.172"
+    _set(user, "calc-design-mode", FIXED)
+    assert all(_text(user, m) == DASH for m in AMOUNTS)
+    assert _text(user, "calc-hint") == messages.PREVIEW_LABOUR_HINT
+    assert not _el(user, "calc-design-amount").error  # empty, never edited
+    # production first: an empty minutes input names the production group
+    _set(user, "calc-minutes", "")
+    assert _text(user, "calc-hint") == messages.CALC_PRODUCTION_HINT
+
+
+async def test_commission(user: User, catalog):  # AC-CALC-28 (E18, E19, E20)
+    await _open(user)
+    _enter_e18(user)
+    prices = _money("1.600", "2.300", "3.100", "3.800")
+    profits = _money("842", "1.542", "2.342", "3.042")
+    assert _column(user, "commission") == prices
+    _set(user, "calc-commission", "0")
+    assert _column(user, "commission") == prices
+    _set(user, "calc-commission", "10")
+    assert _text(user, "calc-commission-helper") == "= 10 %"
+    assert _column(user, "commission") == _money("1.800", "2.600", "3.500", "4.300")
+    assert _column(user, "price") == prices
+    assert _column(user, "profit") == profits
+    _enter_e11_labour(user)
+    _set(user, "calc-commission", "13")
+    assert _column(user, "price") == _money("7.100", "7.800", "8.600", "9.300")
+    assert _column(user, "commission") == _money("8.200", "9.000", "9.900", "10.700")
+
+
+async def test_invalid_commission_blanks_only_its_column(user: User, catalog):  # AC-CALC-29
+    await _open(user)
+    _enter_e18(user)
+    prices = _money("1.600", "2.300", "3.100", "3.800")
+    for text, error in (
+        ("100", "El máximo es 99."),
+        ("-1", messages.NOT_NEGATIVE),
+        ("12,5", messages.INVALID_NUMBER),
+    ):
+        _set(user, "calc-commission", text)
+        assert _el(user, "calc-commission").error == error, text
+        assert _column(user, "commission") == [DASH] * 4
+        assert _column(user, "price") == prices
+        assert _column(user, "profit") == _money("842", "1.542", "2.342", "3.042")
+        assert _text(user, "calc-production") == "$ 758"
+        assert not _el(user, "calc-hint").visible
+    _set(user, "calc-commission", "99")
+    assert not _el(user, "calc-commission").error
+    assert _column(user, "commission") == _money("160.000", "230.000", "310.000", "380.000")
+
+
+async def test_clear_resets_supplies_labour_and_commission(user: User, db, magnet):  # AC-CALC-30
+    before = _snapshot(db)
+    await _open(user)
+    _enter_e18(user)
+    _add_supply(user)
+    _set(user, "calc-supply_id-0", magnet)
+    _set(user, "calc-supply-quantity-0", "2")
+    _enter_e11_labour(user)
+    _set(user, "calc-commission", "13")
+    _set(user, "calc-design-amount", "")
+    assert _el(user, "calc-design-amount").error
+    user.find(marker="calc-clear").click()
+    _assert_opening_state(user)
+    assert _el(user, "calc-design-amount").value == ""
+    assert _el(user, "calc-postprocess-rate").value == ""
+    assert _el(user, "calc-postprocess-minutes").value == ""
+    assert _el(user, "calc-supply-add").enabled
+    assert _snapshot(db) == before
+
+
+async def test_result_card_is_sticky(user: User, catalog):  # AC-CALC-30 (automatable part), §5 *Layout*
+    await _open(user)
+    assert _el(user, "calc-result")._style.get("position") == "sticky"
+    titles = [messages.JOB_SUPPLIES, messages.JOB_LABOUR, messages.CALC_COMMISSION]
+    for title in titles:
+        await user.should_see(title)
+    await user.should_see(messages.CALC_COMMISSION_HINT)

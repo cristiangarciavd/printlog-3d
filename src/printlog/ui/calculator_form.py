@@ -4,15 +4,21 @@ No NiceGUI import: the page (`ui/calculator.py`) keeps the input texts in a
 `CalculatorForm`; `validate()` parses them (es-AR, `ui/parsing.py`) and
 validates a `CalculatorInput`, and `result_texts()` formats the
 `compute_piece_costs()` result. No arithmetic on amounts happens here.
+
+Supply lines and labour items use the job modal's form values
+(`SupplyLineForm`, `LabourForm`) and parsers (`ui/job_form.py`), so their
+texts, bounds and errors are the job modal's. The commission is validated on
+its own: an invalid commission blanks only the `Con comisión` column (D32
+default 4).
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from printlog.schemas.calculator import CalculatorInput
+from printlog.schemas.calculator import CalculatorInput, CommissionPercent
 from printlog.schemas.printer import USEFUL_LIFE_HOURS_DEFAULT
 from printlog.services.pricing import (
     TIER_FACTORS,
@@ -22,8 +28,25 @@ from printlog.services.pricing import (
 )
 from printlog.ui import messages
 from printlog.ui.formatting import format_ars, format_int
-from printlog.ui.job_form import FilamentOption, PrinterOption, error_key, line_key
+from printlog.ui.job_form import (
+    FILAMENTS,
+    LABOUR_ITEMS,
+    SUPPLIES,
+    FilamentOption,
+    LabourForm,
+    PrinterOption,
+    SupplyLineForm,
+    _parse_labour,
+    _parse_supplies,
+    error_key,
+    line_key,
+)
 from printlog.ui.parsing import NumberParseError, parse_decimal, parse_int
+
+COMMISSION = "commission_percent"
+"""Error key of `Comisión de venta (%)`."""
+
+_COMMISSION = TypeAdapter(CommissionPercent)
 
 # The scalar inputs: schema field -> (`CalculatorForm` attribute, parser).
 SCALAR_FIELDS: dict[str, tuple[str, Callable[[str], Any]]] = {
@@ -79,6 +102,10 @@ class CalculatorForm:
     useful_life: str = ""
     kwh: str = ""
     margin: str = ""
+    supplies: tuple[SupplyLineForm, ...] = ()
+    design: LabourForm = LabourForm()
+    postprocess: LabourForm = LabourForm()
+    commission: str = ""
 
 
 def printer_texts(printer: PrinterOption) -> dict[str, str]:
@@ -117,11 +144,27 @@ def opening_form(
 
 @dataclass
 class CalcResult:
-    """`errors` by error key (`print_time_minutes`, `filaments.0.grams_used`), and
-    the costs when every input is valid."""
+    """`errors` by error key (`print_time_minutes`, `filaments.0.grams_used`,
+    `supplies.0.quantity`, `design.amount`, `commission_percent`), the costs when
+    every input but the commission is valid, and whether the commission is valid
+    (else `costs` holds commission `0` and `Con comisión` shows `—`)."""
 
     errors: dict[str, str] = field(default_factory=dict)
     costs: PieceCosts | None = None
+    commission_valid: bool = True
+
+    @property
+    def hint(self) -> str:
+        """The hint under a result without costs: the first incomplete group decides,
+        production, then supplies, then labour (§5 *The `—` state*)."""
+        groups = {key.split(".")[0] for key in self.errors}
+        if groups & ({FILAMENTS} | set(SCALAR_FIELDS)):
+            return messages.CALC_PRODUCTION_HINT
+        if SUPPLIES in groups:
+            return messages.PREVIEW_SUPPLIES_HINT
+        if groups & set(LABOUR_ITEMS):
+            return messages.PREVIEW_LABOUR_HINT
+        return messages.CALC_PRODUCTION_HINT
 
 
 def _parse_into(
@@ -137,8 +180,26 @@ def _parse_into(
         errors[key] = exc.message
 
 
-def validate(form: CalculatorForm) -> CalcResult:
-    """Parse and validate the form; the costs come only from `compute_piece_costs()`."""
+def _commission(text: str, errors: dict[str, str]) -> int | None:
+    """The commission (empty means `0`), or `None` with its error in `errors`."""
+    if not text.strip():
+        return 0
+    try:
+        return _COMMISSION.validate_python(parse_int(text))
+    except NumberParseError as exc:
+        errors[COMMISSION] = exc.message
+    except ValidationError as exc:
+        error = exc.errors()[0]
+        errors[COMMISSION] = messages.validation_message({**error, "loc": (COMMISSION,)})
+    return None
+
+
+def validate(form: CalculatorForm, supply_costs: Mapping[int, int] | None = None) -> CalcResult:
+    """Parse and validate the form; the costs come only from `compute_piece_costs()`.
+
+    `supply_costs` is the active catalog's unit cost by supply id (a catalog
+    line counts at its current cost).
+    """
     errors: dict[str, str] = {}
     data: dict[str, Any] = {}
     for name, (attr, parse) in SCALAR_FIELDS.items():
@@ -150,6 +211,11 @@ def validate(form: CalculatorForm) -> CalcResult:
             _parse_into(values, line_key(index, name), name, getattr(line, attr), parse, errors)
         lines.append(values)
     data["filaments"] = lines
+    data["supplies"] = _parse_supplies(form, errors)  # type: ignore[arg-type]  # reads `.supplies`
+    for item in LABOUR_ITEMS:
+        data[item] = _parse_labour(getattr(form, item), item, errors)
+    commission = _commission(form.commission, errors)
+    commission_valid = commission is not None
     try:
         payload = CalculatorInput.model_validate(data)
     except ValidationError as exc:
@@ -157,14 +223,17 @@ def validate(form: CalculatorForm) -> CalcResult:
             key = error_key(error["loc"])
             if key is not None and key not in errors:
                 errors[key] = messages.validation_message(error)
-        return CalcResult(errors)
-    if errors:
-        return CalcResult(errors)
-    return CalcResult({}, compute_piece_costs(payload.to_piece_inputs()))
+        return CalcResult(errors, commission_valid=commission_valid)
+    if set(errors) - {COMMISSION}:
+        return CalcResult(errors, commission_valid=commission_valid)
+    payload = payload.model_copy(update={"commission_percent": commission or 0})
+    costs = compute_piece_costs(payload.to_piece_inputs(supply_costs))
+    return CalcResult(errors, costs, commission_valid)
 
 
-def result_texts(costs: PieceCosts | None) -> dict[str, str]:
-    """Each result marker's text: money as `$ 1.600`, or `—` for every amount."""
+def result_texts(costs: PieceCosts | None, commission_valid: bool = True) -> dict[str, str]:
+    """Each result marker's text: money as `$ 1.600`, or `—` for every amount
+    (only for the `Con comisión` column while the commission is invalid)."""
     texts: dict[str, str] = {}
     values: dict[str, int | None] = dict.fromkeys((m for m, _ in RESULT_ROWS), None)
     if costs is not None:
@@ -181,7 +250,9 @@ def result_texts(costs: PieceCosts | None) -> dict[str, str]:
         for tier in costs.tiers:
             values[tier_marker(tier.factor, "price")] = tier.price
             values[tier_marker(tier.factor, "profit")] = tier.profit
-            values[tier_marker(tier.factor, "commission")] = tier.price_with_commission
+            values[tier_marker(tier.factor, "commission")] = (
+                tier.price_with_commission if commission_valid else None
+            )
     for factor in TIER_FACTORS:
         for column in TIER_COLUMNS:
             values.setdefault(tier_marker(factor, column), None)

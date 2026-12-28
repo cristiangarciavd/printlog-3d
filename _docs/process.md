@@ -150,6 +150,16 @@ The manual UI checklist (spec §7).
     `Material` on filaments); the last tab and the filters are remembered.
     From `/` with no printer or filament, **Ir a Catálogos** opens the tab
     of the missing item.
+24. Open **Calculadora** in a 1280 x 720 window (#149, #150, D32): enter
+    E18's inputs (`27,2` g at `20.000`, `56` min, `150` W, `500.000`,
+    `5.000` h, kWh `150`, margin `15`), **Diseño** **Monto fijo** `3.000`,
+    **Posprocesado** **Por hora** `30` min and commission `13`; scroll the
+    inputs; then press **Limpiar**. Expected: `Tarifa ($/h)` is pre-filled
+    `5.000`; `Mano de obra $ 5.500`, `Costo total $ 6.258`, `Precio`
+    `$ 7.100 / $ 7.800 / $ 8.600 / $ 9.300`, `Con comisión`
+    `$ 8.200 / $ 9.000 / $ 9.900 / $ 10.700`; the **Resultado** card stays
+    visible while the inputs scroll; **Limpiar** removes the supplies, sets
+    both labour items to `No`, empties the commission and shows `—`.
 
 ### Run log
 
@@ -188,6 +198,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-21 | 694c0b4 (after D30) | Windows 11, browser | none | owner pass of items 12-20 (D26-D30: filament lines, supplies, quote notes and supplies, variables, labour, 5x and rounded tiers) | none | owner |
 | 2026-12-23 | 06096df | Windows 11, browser, 1280 px, demo data (45 jobs, 7 printers, 30 filaments, 20 supplies) | none | owner pass of items 21-23 (D31) and the item 7 long-text step; README screenshots taken | none | owner |
 | 2026-12-28 | a9ff566 (#149) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #149 branch (`/calculator` page part 1): 2204 passed, 1 skipped (POSIX-only test); the browser check is the owner's (PR steps) | none | software-engineer agent |
+| 2026-12-28 | task-150 branch (#150) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #150 branch (`/calculator` supplies, labour, commission): 2221 passed, 1 skipped (POSIX-only test); the browser check (item 24) is the owner's | none | software-engineer agent |
 
 ## MVP closeout (M4.2b, #63)
 

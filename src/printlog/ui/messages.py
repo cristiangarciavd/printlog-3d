@@ -462,3 +462,9 @@ CALC_PROFIT = "Ganancia"
 CALC_WITH_COMMISSION = "Con comisión"
 CALC_PRODUCTION_HINT = "Completá filamentos, tiempo, impresora y luz para ver el costo."
 CALC_CLEAR = "Limpiar"
+CALC_COMMISSION = "Comisión de venta"
+CALC_COMMISSION_INPUT = "Comisión de venta (%)"
+CALC_COMMISSION_HINT = (
+    "Lo que se queda el canal de venta (por ejemplo, un marketplace). "
+    "El precio con comisión te deja el precio sugerido después de pagarla."
+)
