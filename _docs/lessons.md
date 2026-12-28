@@ -139,3 +139,11 @@
   handlers, filters and propagate of `printlog`, `fpdf` and `uvicorn.access`.
 - **Rule:** a test that changes global state (loggers, env, caches) restores it
   in a fixture; a failure only after other tests points at leaked state.
+
+## Out-of-scope line against an acceptance case (#149, 2026-12-28)
+
+- **Symptom:** #149 put the `Ganancia` and `Con comisión` rows out of scope,
+  but its case AC-CALC-17 lists both columns; the PR had to state a deviation.
+- **Rule:** when splitting a feature, check each sub-issue's *Out of scope*
+  against the acceptance cases it cites. If they still conflict, the case and
+  the backlog entry win, and the PR says so.
