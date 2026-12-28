@@ -1,7 +1,8 @@
 """Pages and NiceGUI-side middleware, registered by one idempotent `register_ui()`.
 
 `/` is the print jobs dashboard (`ui/dashboard.py`), `/catalogs` the catalogs
-page, `/account` the user's own account (`ui/account.py`), `/login` the login form, `/signup` the public sign-up form (`ui/signup.py`, D25). The auth middleware (`ui/auth_guard.py`) runs
+page, `/account` the user's own account (`ui/account.py`), `/calculator` the
+calculator (`ui/calculator.py`, D32), `/login` the login form, `/signup` the public sign-up form (`ui/signup.py`, D25). The auth middleware (`ui/auth_guard.py`) runs
 on NiceGUI's own app, inside NiceGUI's session middleware, both under the
 parent app and under the `User` fixture.
 """
@@ -13,6 +14,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from printlog.ui.account import ACCOUNT_PATH, account_page
 from printlog.ui.auth_guard import LOGIN_PATH, AuthMiddleware
+from printlog.ui.calculator import CALCULATOR_PATH, calculator_page
 from printlog.ui.catalogs import CATALOGS_PATH, catalogs_page
 from printlog.ui.dashboard import DASHBOARD_PATH, dashboard_page
 from printlog.ui.login import SIGNUP_PATH, login_page
@@ -23,6 +25,7 @@ PAGES = {
     DASHBOARD_PATH: dashboard_page,
     CATALOGS_PATH: catalogs_page,
     ACCOUNT_PATH: account_page,
+    CALCULATOR_PATH: calculator_page,
     SIGNUP_PATH: signup_page,
 }
 

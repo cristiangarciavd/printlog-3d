@@ -14,9 +14,11 @@ def logout() -> None:
 
 
 def header() -> None:
-    """**Trabajos** (`/`) | **Catálogos y variables** (`/catalogs`, D30) | **Mi cuenta** (`/account`) | **Salir**."""
+    """**Trabajos** (`/`) | **Calculadora** (`/calculator`, D32) | **Catálogos y variables**
+    (`/catalogs`, D30) | **Mi cuenta** (`/account`) | **Salir**."""
     with ui.header().classes("items-center gap-4"):
         ui.link(messages.NAV_JOBS, "/").classes("text-white")
+        ui.link(messages.NAV_CALCULATOR, "/calculator").classes("text-white")
         ui.link(messages.CATALOGS_AND_VARIABLES, "/catalogs").classes("text-white")
         ui.link(messages.NAV_ACCOUNT, "/account").classes("text-white")
         ui.space()

@@ -149,6 +149,7 @@ def test_max_values_map():
         "quantity": "1.000",
         ("supplies", "quantity"): "100",  # D27: a supply line's quantity, by the loc tail
         "discount_percent": "100",
+        "commission_percent": "99",  # D32, calculator
     }
     assert messages.AT_MOST.format(le=messages.MAX_VALUES["grams_used"]) == (
         "El máximo es 5.000,0 g."

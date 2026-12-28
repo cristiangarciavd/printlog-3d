@@ -75,7 +75,7 @@ def _change(user: User, current: str, new: str, repeat: str | None = None) -> No
 
 
 async def test_header_links_to_account(user: User, ana):
-    # AC-USR-01
+    # AC-USR-01 (the header order itself is AC-CALC-11, tests/ui/test_calculator.py)
     await log_in(user, "ana", ANA_PASSWORD)
     user.find(messages.NAV_ACCOUNT).click()
     await user.should_see(messages.CHANGE_PASSWORD, retries=RETRIES)
