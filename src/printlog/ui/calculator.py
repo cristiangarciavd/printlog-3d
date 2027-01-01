@@ -10,7 +10,8 @@ reload drops every input (D32 decision 3).
 Markers (line `i` 0-based): `calc-filament_id-{i}`, `calc-grams-{i}`,
 `calc-grams-helper-{i}`, `calc-grams-hint-{i}`, `calc-price-{i}`,
 `calc-price-helper-{i}`, `calc-filament-remove-{i}`, `calc-filament-add`;
-`calc-minutes`, `calc-minutes-helper`; `calc-printer`, `calc-power`,
+`calc-time-mode`, `calc-time-hours`, `calc-time-minutes`, `calc-minutes`,
+`calc-minutes-helper` (the print time, D33, `ui/print_time.py`); `calc-printer`, `calc-power`,
 `calc-spare-parts` (+ `-helper`), `calc-useful-life`, `calc-wear-helper`,
 `calc-kwh` (+ `-helper`), `calc-margin` (+ `-helper`); `calc-supply_id-{i}`,
 `calc-supply-quantity-{i}`, `calc-supply-name-{i}`, `calc-supply-unit_cost-{i}`,
@@ -71,7 +72,8 @@ from printlog.ui.job_form import (
     supply_total_text,
 )
 from printlog.ui.job_modal import _LabourBlock, _SupplyRow
-from printlog.ui.parsing import grams_helper, grams_hint, minutes_helper, money_helper
+from printlog.ui.parsing import grams_helper, grams_hint, money_helper
+from printlog.ui.print_time import PrintTimeInput
 from printlog.ui.variables_section import percent_helper
 
 CALCULATOR_PATH = "/calculator"
@@ -233,10 +235,8 @@ class CalculatorPage:
 
     def _build_time(self) -> None:
         with ui.card().classes("w-full"):
-            ui.label(messages.CALC_TIME).classes(_SECTION)
-            with ui.column().classes("w-full gap-0"):
-                self.minutes = self._input(messages.JOB_MINUTES, "calc-minutes")
-                self.minutes_helper = ui.label().classes(_HELPER).mark("calc-minutes-helper")
+            self.time = PrintTimeInput("calc", _SECTION, self._on_input, self._on_time_convert)
+        self.time.load_mode()
 
     def _build_printer(self, options: _Options) -> None:
         with ui.card().classes("w-full"):
@@ -395,7 +395,7 @@ class CalculatorPage:
     def form(self) -> CalculatorForm:
         return CalculatorForm(
             lines=tuple(row.value() for row in self.rows),
-            minutes=self.minutes.value or "",
+            minutes=self.time.minutes_text(),
             printer=self.printer.value,
             power=self.power.value or "",
             spare_parts=self.spare_parts.value or "",
@@ -422,7 +422,7 @@ class CalculatorPage:
                 row.grams.value = line.grams
                 row.price.value = line.price
             self._after_lines_change()
-            self.minutes.value = form.minutes
+            self.time.fill(form.minutes)  # the mode is kept (D33)
             self.printer.value = form.printer
             self.power.value = form.power
             self.spare_parts.value = form.spare_parts
@@ -444,7 +444,6 @@ class CalculatorPage:
 
     def _scalar_inputs(self) -> dict[str, ui.input]:
         return {
-            "print_time_minutes": self.minutes,
             "power_watts": self.power,
             "spare_parts_cost": self.spare_parts,
             "useful_life_hours": self.useful_life,
@@ -468,7 +467,7 @@ class CalculatorPage:
             row.grams_hint.text = grams_hint(row.grams.value or "")
             row.price_helper.text = money_helper(row.price.value or "")
         self._update_placeholder(self.printer)
-        self.minutes_helper.text = minutes_helper(self.minutes.value or "")
+        self.time.refresh_helper()
         self.spare_parts_helper.text = money_helper(self.spare_parts.value or "")
         self.wear_helper.text = wear_hint(self.spare_parts.value or "", self.useful_life.value or "")
         self.kwh_helper.text = money_helper(self.kwh.value or "")
@@ -499,6 +498,12 @@ class CalculatorPage:
             shown = result.errors.get(key) if id(element) in self._touched else None
             if element.error != shown:
                 element.error = shown
+        time_touched = any(id(e) in self._touched for e in self.time.inputs())
+        split = self.time.split_errors(require=True)
+        self.time.show_errors(
+            result.errors.get("print_time_minutes") if time_touched else None,
+            split if time_touched else {},
+        )
         for marker, text in result_texts(result.costs, result.commission_valid).items():
             self.values[marker].text = text
         self.hint.text = result.hint
@@ -510,6 +515,18 @@ class CalculatorPage:
         if self._filling:
             return
         self._touched.add(id(element))
+        self.refresh()
+
+    def _on_time_convert(
+        self, old: tuple[ui.input, ...], new: tuple[ui.input, ...]
+    ) -> None:
+        """An accepted toggle: the edited state of the old inputs carries over to the new
+        ones, so an error shows at once (D33)."""
+        edited = any(id(e) in self._touched for e in old)
+        for element in (*old, *new):
+            self._touched.discard(id(element))
+        if edited:
+            self._touched.update(id(e) for e in new)
         self.refresh()
 
     def _on_filament(self, row: _LineRow) -> None:

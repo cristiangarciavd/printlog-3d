@@ -14,8 +14,9 @@ The modal is guarded by `guard_unsaved_changes()` (D17). In the edit modal
 the create modal keeps it enabled.
 
 Markers: `job-dialog`, one per input (`job-part_name`, `job-printer_id`,
-`job-minutes`, `job-date` (date only, D22), `job-status`,
-`job-failure_reason`, `job-notes`), `job-minutes-helper`, the filament lines
+`job-date` (date only, D22), `job-status`, `job-failure_reason`,
+`job-notes`), the print time (D33, `ui/print_time.py`: `job-time-mode`,
+`job-time-hours`, `job-time-minutes`, `job-minutes`, `job-minutes-helper`), the filament lines
 (per line `i`, 0-based: `job-filament_id-{i}`, `job-grams-{i}`,
 `job-grams-helper-{i}`, `job-grams-hint-{i}`, `job-filament-remove-{i}`;
 `job-filament-add`, and `job-filaments-error` for a list error under the
@@ -124,6 +125,7 @@ from printlog.ui.job_form import (
 )
 from printlog.ui.formatting import format_int
 from printlog.ui.parsing import grams_helper, grams_hint, minutes_helper, money_helper
+from printlog.ui.print_time import SPLIT_ERROR_KEYS, PrintTimeInput
 
 logger = logging.getLogger(__name__)
 
@@ -399,12 +401,12 @@ class JobModal:
         self._build_filaments()
         self._build_supplies()
         self._build_labour()
+        self.time = PrintTimeInput(
+            "job", "text-caption text-grey-8", self._on_time_input, self._on_time_convert
+        )
         with ui.row().classes("w-full no-wrap gap-4"):
-            with ui.column().classes("col gap-0"):
-                self.minutes = ui.input(messages.JOB_MINUTES).classes("w-full").mark("job-minutes")
-                self.minutes_helper = ui.label().classes(_HELPER).mark("job-minutes-helper")
             self.date = self._date_input()
-        self.minutes.on_value_change(lambda: self._on_change(self.minutes))
+            ui.element("div").classes("col")
         self.date.on_value_change(lambda: self._on_change(self.date))
         ui.label(messages.HEADER_STATUS).classes("text-caption text-grey-8")
         self.status = ui.toggle(STATUS_OPTIONS, value=OK).mark("job-status")
@@ -679,7 +681,6 @@ class JobModal:
         return {
             "part_name": self.part,
             "printer_id": self.printer,
-            "print_time_minutes": self.minutes,
             "printed_at": self.date,
             "failure_reason": self.reason,
             "notes": self.notes,
@@ -694,7 +695,7 @@ class JobModal:
             supplies=tuple(row.value() for row in self.supply_rows),
             design=self.labour["design"].value(),
             postprocess=self.labour["postprocess"].value(),
-            minutes=self.minutes.value or "",
+            minutes=self.time.minutes_text(),
             date=self.date.value or "",
             status=self.status.value or OK,
             failure_reason=self.reason.value or "",
@@ -739,7 +740,7 @@ class JobModal:
     def _fill(self, form: JobForm) -> None:
         self.part.value = form.part_name
         self.printer.value = form.printer_id
-        self.minutes.value = form.minutes
+        self.time.fill(form.minutes)
         self.date.value = form.date
         self.status.value = form.status
         self.reason.value = form.failure_reason
@@ -756,6 +757,10 @@ class JobModal:
         a line error under that line's field, a list error under `Filamentos` / `Insumos`."""
         for key, element in self._error_inputs().items():
             element.error = errors.get(key)
+        self.time.show_errors(
+            errors.get("print_time_minutes"),
+            {k: v for k, v in errors.items() if k in SPLIT_ERROR_KEYS.values()},
+        )
         for index, row in enumerate(self.rows):
             row.select.error = errors.get(line_key(index, "filament_id"))
             row.grams.error = errors.get(line_key(index, "grams_used"))
@@ -782,7 +787,7 @@ class JobModal:
         for row in self.rows:
             row.helper.text = grams_helper(row.grams.value or "")
             row.hint.text = grams_hint(row.grams.value or "")
-        self.minutes_helper.text = minutes_helper(self.minutes.value or "")
+        self.time.refresh_helper()
         for row in self.supply_rows:
             row.otro.set_visibility(row.select.value == OTRO)
             row.unit_cost_helper.text = money_helper(row.unit_cost.value or "")
@@ -791,6 +796,14 @@ class JobModal:
             block.refresh()
         self.refresh_preview()
         self._sync_save_button()
+
+    def _on_time_input(self, element: ui.input) -> None:
+        """A typed print time: as any input (a split field's edit cleared both errors)."""
+        self._on_change(element)
+
+    def _on_time_convert(self, _old: tuple[ui.input, ...], _new: tuple[ui.input, ...]) -> None:
+        """An accepted toggle: errors cleared, new ones show on **Guardar**."""
+        self._on_change(None)
 
     def _on_status_change(self) -> None:
         self.reason.set_visibility(self.status.value == FAILED)
@@ -852,6 +865,7 @@ class JobModal:
             for line in form.supplies
         ]
         self._set_supply_lines(form.supplies, supply_owns)
+        self.time.load_mode()
         self._fill(form)
         self.show_errors({})
         self._on_status_change()
@@ -919,8 +933,13 @@ class JobModal:
             result = build_job_input(self.form(), timezone)
         else:
             result = diff_job_form(loaded, self.form(), self.opened, timezone)
-        self.show_errors(result.errors)
-        if result.errors:
+        errors = dict(result.errors)
+        split = self.time.split_errors(require=True)
+        if split:  # the UI checks of the split pair replace the schema's
+            errors.pop("print_time_minutes", None)
+            errors.update({SPLIT_ERROR_KEYS[k]: v for k, v in split.items()})
+        self.show_errors(errors)
+        if errors:
             return
         image_intent, image_data = self.image.state.to_service()
         payload = result.payload
@@ -961,7 +980,8 @@ class JobModal:
         if field in _SUPPLY_FIELDS:
             in_range = index is not None and index < len(self.supply_rows)
             return supply_key(index, field) if in_range else None  # type: ignore[arg-type]
-        return field if field in self._error_inputs() else None
+        known = field in self._error_inputs() or field == "print_time_minutes"
+        return field if known else None
 
     def _domain_error(self, exc: DomainError) -> None:
         message = messages.ERROR_MESSAGES.get(exc.code, messages.UNEXPECTED_ERROR)

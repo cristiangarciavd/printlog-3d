@@ -270,7 +270,7 @@ async def test_edit_then_delete(user: User, db, ana):
     await _open(user)
     user.find(marker=f"job-{job.id}-edit").click()
     await user.should_see(messages.EDIT_JOB)
-    user.find(marker="job-minutes").clear().type("60")
+    user.find(marker="job-time-hours").clear().type("1")  # 56 min -> 1 h 56 min (D33 split)
     user.find(marker="job-save").click()
     await _notified(user, messages.JOB_SAVED)
     await _ask(user, job.id)
