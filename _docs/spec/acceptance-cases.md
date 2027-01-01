@@ -33,7 +33,7 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F3 | Login, session & access | [`acceptance/f03-login-session.md`](acceptance/f03-login-session.md) | `AC-AUTH-01` to `AC-AUTH-18` (18) |
 | F4 | Catalogs and variables: printers, filaments, supplies & variables | [`acceptance/f04-catalogs.md`](acceptance/f04-catalogs.md) | `AC-CAT-01` to `AC-CAT-52` (52; 05 superseded by D30) |
 | F5 | Pricing & snapshots | [`acceptance/f05-pricing-snapshots.md`](acceptance/f05-pricing-snapshots.md) | `AC-PRC-01` to `AC-PRC-39` (39) |
-| F6 | Print jobs: create, edit, delete | [`acceptance/f06-print-jobs.md`](acceptance/f06-print-jobs.md) | `AC-JOB-01` to `AC-JOB-78` (78; 45 to 49 superseded by D23) |
+| F6 | Print jobs: create, edit, delete | [`acceptance/f06-print-jobs.md`](acceptance/f06-print-jobs.md) | `AC-JOB-01` to `AC-JOB-87` (87; 45 to 49 superseded by D23) |
 | F7 | Dashboard list | [`acceptance/f07-dashboard-list.md`](acceptance/f07-dashboard-list.md) | `AC-DSH-01` to `AC-DSH-94` (94; 02, 03 and 14 superseded by D31) |
 | F8 | Images | [`acceptance/f08-images.md`](acceptance/f08-images.md) | `AC-IMG-01` to `AC-IMG-18` (18) |
 | F9 | Signed image route | [`acceptance/f09-image-route.md`](acceptance/f09-image-route.md) | `AC-RTE-01` to `AC-RTE-14` (14) |
@@ -46,4 +46,4 @@ One file per feature in `acceptance/`; case ids are unchanged. Read only the fil
 | F16 | Logging & privacy | [`acceptance/f16-logging-privacy.md`](acceptance/f16-logging-privacy.md) | `AC-LOG-01` to `AC-LOG-07` (7) |
 | F17 | Data layer, models & migration | [`acceptance/f17-data-layer.md`](acceptance/f17-data-layer.md) | `AC-DB-01` to `AC-DB-21` (21) |
 | F18 | User account in the UI (decision D25) | [`acceptance/f18-users-ui.md`](acceptance/f18-users-ui.md) | `AC-USR-01` to `AC-USR-23` (23) |
-| F19 | Calculadora (decision D32, after the MVP) | [`acceptance/f19-calculator.md`](acceptance/f19-calculator.md) | `AC-CALC-01` to `AC-CALC-30` (30) |
+| F19 | Calculadora (decision D32, after the MVP) | [`acceptance/f19-calculator.md`](acceptance/f19-calculator.md) | `AC-CALC-01` to `AC-CALC-35` (35) |

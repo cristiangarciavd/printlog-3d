@@ -44,6 +44,15 @@ Spec #145 (~6 h). Normative like the M0-M4 tasks: each issue body copies its ent
   * *Tests:* `User` tests for AC-CALC-25 to 29 and the automatable part of AC-CALC-30.
 * Follow-ups, not estimated: #146 (profiles), #147 (job, quote or summary from the result).
 
+### After the MVP — Print time as hours + minutes (#157, decision D33)
+Spec #159 (~1 h). Normative like the M0-M4 tasks: the issue body copies its entry below.
+* **#160 — Print time inputs `Horas` + `Minutos` with a minutes-only switch (~4 h):**
+  * *Read first:* §5 *Print time input*, *Live preview*, *Unsaved changes*, *Edit sends only changes*, `/calculator` *Tiempo de impresión*, *Read once*, *Limpiar*; *UI texts* job modal and `/calculator` rows and the `{le}` map; D33.
+  * *Context:* the job modal (create and edit) and `/calculator` enter the print time as `Horas` + `Minutos` by default, or minutes only with `Cargar solo minutos`; the mode is one per-user preference in `app.storage.general`. Labour time stays in minutes (#158).
+  * *Depends on:* #159.
+  * *Acceptance Criteria:* cases AC-JOB-79 to 87, AC-CALC-31 to 35 and the updated AC-JOB-71, AC-CALC-12, AC-CALC-23, AC-PRS-06; the job modal hint reads *"…gramos y tiempo…"*; no migration and no change to `schemas/` or `services/` (`print_time_minutes` and its bounds unchanged); only `src/printlog/ui/` and `tests/` change; at 1280 px neither screen overflows.
+  * *Tests:* `User` tests for AC-JOB-79 to 87 and AC-CALC-31 to 35; unit tests for the conversion and split-mode validation helper; existing UI tests that type the print time updated to the default split mode (or switch to minutes mode).
+
 ### M0 — Repo & Agent Process
 * **M0.1 — Repository, Agent Process & CI Setup:**
   * *Read first:* header, §2, §7 *CI*, §8 *DoD*, §10.
