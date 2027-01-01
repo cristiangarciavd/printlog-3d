@@ -137,7 +137,12 @@ async def _new(user: User) -> None:
 def _fill(user: User, part="Soporte", grams="27,19", minutes="56") -> None:
     _type(user, "part_name", part)
     _type(user, "grams-0", grams)
-    _type(user, "minutes", minutes)
+    if _el(user, "job-time-mode").value:  # minutes mode (D33)
+        _type(user, "minutes", minutes)
+    else:  # split mode, for modules that import `_fill`
+        total = int(minutes)
+        _type(user, "time-hours", str(total // 60))
+        _type(user, "time-minutes", str(total % 60))
 
 
 async def _notified(user: User, text: str) -> None:
