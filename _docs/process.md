@@ -160,6 +160,14 @@ The manual UI checklist (spec §7).
     `$ 8.200 / $ 9.000 / $ 9.900 / $ 10.700`; the **Resultado** card stays
     visible while the inputs scroll; **Limpiar** removes the supplies, sets
     both labour items to `No`, empties the commission and shows `—`.
+25. Print time (#160, D33): in a 1280 x 720 window open **Nueva impresión**,
+    an existing job's **Editar**, and **Calculadora**, each with
+    `Cargar solo minutos` off and then on; type `2` / `15`, then `135`.
+    Expected: in both modes nothing overflows (the switch sits at the right
+    of `Tiempo de impresión`, `Horas` and `Minutos` side by side), every field
+    shows its visible label (`Horas`, `Minutos`, `Tiempo de impresión (min)`),
+    the helper reads `= 2 h 15 min`, and the mode chosen is the one the next
+    screen opens with, also after logging out and in.
 
 ### Run log
 
@@ -200,6 +208,7 @@ One row per checklist run, plus every manual Windows `uv run pytest` run.
 | 2026-12-28 | f928ad4 (#148) | Windows 11 | none | `uv run pytest -q` on the #148 branch (`compute_piece_costs()`): 2161 passed, 1 skipped (POSIX-only test) | none | software-engineer agent |
 | 2026-12-28 | a9ff566 (#149) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #149 branch (`/calculator` page part 1): 2204 passed, 1 skipped (POSIX-only test); the browser check is the owner's (PR steps) | none | software-engineer agent |
 | 2026-12-28 | task-150 branch (#150) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #150 branch (`/calculator` supplies, labour, commission): 2221 passed, 1 skipped (POSIX-only test); the browser check (item 24) is the owner's | none | software-engineer agent |
+| 2027-01-01 | task-160 branch (#160) | Windows 11 (10.0.26300) | none | `uv run pytest -q` on the #160 branch (print time as `Horas` + `Minutos`, D33): see PR; the browser check (item 25) is the owner's | none | software-engineer agent |
 
 ## MVP closeout (M4.2b, #63)
 

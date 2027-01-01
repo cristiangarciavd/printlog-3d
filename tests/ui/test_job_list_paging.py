@@ -183,7 +183,7 @@ async def test_which_page_after_changes(user: User, db, ana):
 async def _create(user: User, part: str, date_text: str) -> None:
     user.find(marker="new-job").click()
     await user.should_see(messages.JOB_GRAMS)
-    for field, text in (("part_name", part), ("grams-0", "10"), ("minutes", "60"), ("date", date_text)):
+    for field, text in (("part_name", part), ("grams-0", "10"), ("time-hours", "1"), ("date", date_text)):
         user.find(marker=f"job-{field}").clear().type(text)
     user.find(marker="job-save").click()
 

@@ -35,11 +35,24 @@ from printlog.services import supply as supply_service
 from printlog.services.variables import update_variables
 from printlog.services.errors import DomainError, ErrorCode
 from printlog.ui import job_modal, messages
-from tests.helpers import ANA_PASSWORD, assert_no_markers, log_in, set_kwh, set_margin
+from tests.helpers import (
+    ANA_PASSWORD,
+    assert_no_markers,
+    log_in,
+    set_kwh,
+    set_margin,
+    set_print_time_mode,
+)
 
 pytestmark = pytest.mark.asyncio
 
 RETRIES = 50
+
+
+@pytest.fixture(autouse=True)
+def _minutes_mode(user, ana):
+    """These cases type `Tiempo de impresión (min)` (D33 minutes mode; split: `test_job_print_time.py`)."""
+    set_print_time_mode(ana.id, "minutes")
 
 
 def _printer(db, name="Bambu Lab A1", watts=150, wear=100, active=True) -> Printer:
@@ -124,7 +137,12 @@ async def _new(user: User) -> None:
 def _fill(user: User, part="Soporte", grams="27,19", minutes="56") -> None:
     _type(user, "part_name", part)
     _type(user, "grams-0", grams)
-    _type(user, "minutes", minutes)
+    if _el(user, "job-time-mode").value:  # minutes mode (D33)
+        _type(user, "minutes", minutes)
+    else:  # split mode, for modules that import `_fill`
+        total = int(minutes)
+        _type(user, "time-hours", str(total // 60))
+        _type(user, "time-minutes", str(total % 60))
 
 
 async def _notified(user: User, text: str) -> None:
@@ -857,9 +875,9 @@ async def test_reopening_resets_the_save_button(user: User, db, ana, monkeypatch
     await _notified(user, messages.JOB_SAVED)
     await _closed(user)
     await check_reopen()
-    # A no-op save (same value, other text)
+    # A no-op save (same value, other text; `060` minutes compares by total, D33)
     await _edit(user, first.id)
-    _type(user, "minutes", "060")
+    _type(user, "part_name", _el(user, "job-part_name").value + " ")
     _save(user)
     await _closed(user)
     await check_reopen()

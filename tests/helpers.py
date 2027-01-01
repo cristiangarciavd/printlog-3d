@@ -69,3 +69,14 @@ def current_variables() -> CostVariables:
     """The stored `cost_variables` row, read in its own session."""
     with db_session() as db:
         return get_variables(db)
+
+
+def set_print_time_mode(user_id: int, mode: str) -> None:
+    """Store a user's print-time mode (D33: `"split"` or `"minutes"`) in `app.storage.general`.
+
+    Tests written before D33 type `Tiempo de impresión (min)`: they store
+    `"minutes"` for their user before opening the modal or `/calculator`.
+    """
+    from printlog.ui import print_time
+
+    print_time.save_mode(user_id, mode)

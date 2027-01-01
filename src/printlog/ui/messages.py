@@ -367,6 +367,13 @@ EDIT_JOB = "Editar impresión"
 # The create title is `NEW_JOB` ("Nueva impresión").
 JOB_GRAMS = "Gramos usados"
 JOB_MINUTES = "Tiempo de impresión (min)"
+# Print time input (D33, #160): caption / section title, switch, split inputs and their errors
+PRINT_TIME = "Tiempo de impresión"
+PRINT_TIME_MINUTES_ONLY = "Cargar solo minutos"
+PRINT_TIME_HOURS = "Horas"
+PRINT_TIME_MINUTES = "Minutos"
+PRINT_TIME_HOURS_MAX = "El máximo es 336 h."
+PRINT_TIME_MINUTES_MAX = "El máximo es 59."
 JOB_DATE = "Fecha de impresión"
 JOB_FAILURE_REASON = "Motivo de la falla"
 JOB_NOTES = "Notas (opcional)"
@@ -383,7 +390,7 @@ ADD_FILAMENT = "Agregar filamento"
 REMOVE_FILAMENT = "Quitar filamento"
 GRAMS_HINT = "¿Quisiste decir {suggestion}?"
 PREVIEW_COST = "Costo de producción"
-PREVIEW_HINT = "Completá impresora, filamento, gramos y minutos para ver el costo."
+PREVIEW_HINT = "Completá impresora, filamento, gramos y tiempo para ver el costo."
 # Supply lines (D27): section title, add button, remove icon tooltip / `aria-label`,
 # line labels (`Otro` adds `SUPPLY_NAME` / `SUPPLY_UNIT_COST`), preview rows and hint
 JOB_SUPPLIES = "Insumos"

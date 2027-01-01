@@ -29,7 +29,7 @@ from printlog.services.variables import update_variables
 from printlog.ui import messages
 from printlog.ui.calculator import CALCULATOR_PATH
 from printlog.ui.job_form import FIXED, HOURLY, NO, OTRO
-from tests.helpers import ANA_PASSWORD, current_variables, log_in
+from tests.helpers import ANA_PASSWORD, current_variables, log_in, set_print_time_mode
 
 pytestmark = pytest.mark.asyncio
 
@@ -67,7 +67,10 @@ def _variables(db):
 
 
 @pytest.fixture
-def catalog(db, ana):
+def catalog(db, ana, user):
+    # These cases type `Tiempo de impresión (min)` (D33 minutes mode); split mode:
+    # `test_opening_state` and `tests/ui/test_calculator_print_time.py`.
+    set_print_time_mode(ana.id, "minutes")
     _variables(db)
     printers = {"A1": _printer(db, "A1", 150, 500000), "P1S": _printer(db, "P1S", 120, 300000)}
     filaments = {
@@ -185,12 +188,17 @@ async def test_without_session_goes_to_login(user: User):  # AC-CALC-11
 # --- AC-CALC-12: opening state ---
 
 
-async def test_opening_state(user: User, catalog):  # AC-CALC-12
+async def test_opening_state(user: User, catalog, ana):  # AC-CALC-12 (D33: split mode)
+    set_print_time_mode(ana.id, "split")  # as with nothing stored
     await _open(user)
     await user.should_see(kind=ui.label, content=messages.NAV_CALCULATOR)
+    assert _el(user, "calc-time-mode").value is False
+    assert _el(user, "calc-time-hours").value == "" and _el(user, "calc-time-minutes").value == ""
+    assert not _el(user, "calc-minutes").visible
     for text in (
         messages.CALC_FILAMENTS, messages.CALC_TIME, messages.CALC_PRINTER_AND_POWER,
-        messages.CALC_RESULT, messages.JOB_MINUTES, messages.CALC_ROUNDING_NOTE,
+        messages.CALC_RESULT, messages.PRINT_TIME_HOURS, messages.PRINT_TIME_MINUTES,
+        messages.PRINT_TIME_MINUTES_ONLY, messages.CALC_ROUNDING_NOTE,
         messages.CALC_PRICE, messages.CALC_PROFIT, messages.CALC_WITH_COMMISSION,
     ):
         await user.should_see(text)
@@ -452,6 +460,8 @@ async def test_database_unchanged_and_nothing_logged(user: User, db, catalog, se
     user.find(marker="calc-filament-remove-1").click()
     _set(user, "calc-printer", None)
     assert _text(user, "calc-production") == "$ 2.172"
+    _set(user, "calc-time-mode", False)  # D33: the mode goes only to app.storage.general
+    _set(user, "calc-time-mode", True)
     user.find(marker="calc-clear").click()
     await user.open(CALCULATOR_PATH)
     await user.should_see(messages.CALC_HINT, retries=RETRIES)
