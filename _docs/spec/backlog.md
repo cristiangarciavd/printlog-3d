@@ -50,8 +50,8 @@ Spec #159 (~1 h). Normative like the M0-M4 tasks: the issue body copies its entr
   * *Read first:* §5 *Print time input*, *Live preview*, *Unsaved changes*, *Edit sends only changes*, `/calculator` *Tiempo de impresión*, *Read once*, *Limpiar*; *UI texts* job modal and `/calculator` rows and the `{le}` map; D33.
   * *Context:* the job modal (create and edit) and `/calculator` enter the print time as `Horas` + `Minutos` by default, or minutes only with `Cargar solo minutos`; the mode is one per-user preference in `app.storage.general`. Labour time stays in minutes (#158).
   * *Depends on:* #159.
-  * *Acceptance Criteria:* cases AC-JOB-79 to 87, AC-CALC-31 to 35 and the updated AC-JOB-71, AC-CALC-12, AC-CALC-23, AC-PRS-06; the job modal hint reads *"…gramos y tiempo…"*; no migration and no change to `schemas/` or `services/` (`print_time_minutes` and its bounds unchanged); only `src/printlog/ui/` and `tests/` change; at 1280 px neither screen overflows.
-  * *Tests:* `User` tests for AC-JOB-79 to 87 and AC-CALC-31 to 35; unit tests for the conversion and split-mode validation helper; existing UI tests that type the print time updated to the default split mode (or switch to minutes mode).
+  * *Acceptance Criteria:* cases AC-JOB-79 to 87, AC-CALC-31 to 35 and the updated AC-JOB-71, AC-CALC-12, AC-CALC-23, AC-PRS-06; the job modal hint reads *"…gramos y tiempo…"*; no migration and no change to `schemas/` or `services/` (`print_time_minutes` and its bounds unchanged); only `src/printlog/ui/`, `tests/` and `_docs/process.md` change; `_docs/process.md` gets manual checklist item 25 (the job modal and `/calculator` at 1280 × 720 in both modes: no overflow, every field with a visible label) and the owner's run-log row.
+  * *Tests:* `User` tests for AC-JOB-79 to 87 and AC-CALC-31 to 35 (layout: manual item 25); unit tests for the conversion and split-mode validation helper; existing UI tests that type the print time updated to the default split mode (or switch to minutes mode).
 
 ### M0 — Repo & Agent Process
 * **M0.1 — Repository, Agent Process & CI Setup:**
